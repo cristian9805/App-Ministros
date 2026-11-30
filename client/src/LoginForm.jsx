@@ -1,0 +1,39 @@
+import { useState } from 'react'
+import { login } from './api.js'
+
+export default function LoginForm({ onLogin }) {
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(event) {
+    event.preventDefault()
+    const fields = new FormData(event.currentTarget)
+    setPending(true)
+    setError('')
+
+    try {
+      onLogin(await login(fields.get('username'), fields.get('password')))
+    } catch (error) {
+      setError(error.message)
+      setPending(false)
+    }
+  }
+
+  return (
+    <section className="panel login-panel" aria-labelledby="login-title">
+      <h1 id="login-title">Iniciar sesión</h1>
+      <form className="login-form" onSubmit={submit}>
+        <label>
+          Usuario
+          <input autoComplete="username" name="username" autoCapitalize="none" maxLength={32} required />
+        </label>
+        <label>
+          Contraseña
+          <input autoComplete="current-password" name="password" type="password" maxLength={128} required />
+        </label>
+        {error && <p className="error login-error" role="alert">{error}</p>}
+        <button className="button button-main" disabled={pending}>{pending ? 'Ingresando…' : 'Ingresar'}</button>
+      </form>
+    </section>
+  )
+}
