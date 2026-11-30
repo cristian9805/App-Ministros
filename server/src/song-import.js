@@ -1,0 +1,219 @@
+import { execFile } from 'node:child_process';
+import { mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseEnv, promisify } from 'node:util';
+import { alignedHeader, expandTabs, isTone, normalizeImportedRows, normalizeNoteNotation, parseAlignedChart } from './chords.js';
+import { recognizeGeminiImage } from './gemini-song-image.js';
+
+export const importLimit = 10 * 1024 * 1024;
+export const sourceLimit = 48_000;
+export const sourceLimitLabel = '48 000';
+const execute = promisify(execFile);
+const reader = fileURLToPath(new URL('../scripts/read-song-document.ps1', import.meta.url));
+const keyLine = /^\s*(?:tono|tonalidad|key)\s*[:=]\s*((?:[A-G]|do|re|mi|fa|sol|la|si)\s*[#♯b♭]?)(?:\s*(menor|mayor|minor|major|[mM]))?\s*$/iu;
+const metadataLine = /^\s*(t[ií]tulo|artista|int[eé]rprete|cantante|agrupaci[oó]n|grupo)\s*[:=]\s*(.+)$/iu;
+const chartSection = /^\s*\[?(?:intro(?:ducci[oó]n)?|vers[oe]|estrofa|pre[ -]?coro|coro|puente|interludio|outro)\b[\s\]:()\dx×]*$/iu;
+const introLine = /^\s*(?:intro(?:ducci[oó]n)?\s*:|\[intro\])/iu;
+const pageControls = /^(?:principal(?: +m[aá]s)?|cifra club|la cuerda|lacuerda\.net|guardar|compartir|imprimir)$/iu;
+const readers = {
+  docx: (file) => file.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04])),
+  pdf: (file) => file.subarray(0, 1024).includes('%PDF-'),
+  png: (file) => file.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
+  jpg: (file) => file[0] === 255 && file[1] === 216 && file[2] === 255,
+};
+
+export function supportsSongDocument(format) {
+  return Object.hasOwn(readers, format);
+}
+
+function readKey(line) {
+  const key = keyLine.exec(line);
+  if (!key) return null;
+  const note = normalizeNoteNotation(key[1].replace(/\s/gu, ''));
+  const tone = note[0].toUpperCase() + note.slice(1).toLowerCase();
+  if (!isTone(tone)) return null;
+  return { tone, mode: key[2] === 'm' || /^(menor|minor)$/iu.test(key[2] ?? '') ? 'minor' : 'major' };
+}
+
+function cleanMetadata(value) {
+  return typeof value === 'string' && !/[\r\n]/u.test(value) && value.trim().length <= 120 ? value.trim() : '';
+}
+
+export function makeImportDraft(text, metadata = {}, { repairOcr = false } = {}) {
+  // El borrador separa título, artista y tono del contenido que conserva las columnas.
+  const lines = text.split(/\r\n?|\n/u).map(expandTabs);
+  const output = [];
+  let key;
+  let title = cleanMetadata(metadata.title);
+  let artist = cleanMetadata(metadata.artist);
+  for (const line of lines) {
+    const printedKey = readKey(line);
+    if (!key && printedKey) {
+      key = printedKey;
+      continue;
+    }
+    const label = metadataLine.exec(line);
+    if (label && !output.some((value) => value.trim())) {
+      const value = cleanMetadata(label[2]);
+      if (/^t[ií]tulo$/iu.test(label[1])) title ||= value;
+      else artist ||= value;
+      continue;
+    }
+    output.push(line.trimEnd());
+  }
+
+  const body = normalizeImportedRows(output, repairOcr).join('\n').replace(/^\n+|\n+$/gu, '');
+  const source = body ? alignedHeader + body : '';
+  const chordCount = source ? parseAlignedChart(source).reduce((total, { notes }) => total + notes.length, 0) : 0;
+  key ??= readKey(`Tono: ${cleanMetadata(metadata.key)}`);
+  return { source, title, artist, tone: key?.tone ?? null, mode: key?.mode ?? 'major', chordCount };
+}
+
+export function imageChartStart(lines) {
+  const start = lines.findIndex(readKey);
+  // The printed key separates the page header from the chart. Preserve an existing
+  // song section before that line and leave images without a reliable key untouched.
+  if (start <= 0 || start >= lines.length / 2) return 0;
+  const preamble = lines.slice(0, start);
+  if (preamble.some((line) => chartSection.test(line) || introLine.test(line))) return 0;
+  const previous = preamble.findLastIndex((line) => line.trim());
+  return previous >= 0 && /^\s*(?:comp[aá]s|time signature)\s*[:=]/iu.test(preamble[previous]) ? previous : start;
+}
+
+export function imageHeader(lines) {
+  const chartStart = imageChartStart(lines);
+  const beginning = lines.findIndex((line) => line.trim());
+  const intro = lines.findIndex((line) => introLine.test(line) || /^\s*intro(?:\s*\(x\d+\))?\s*$/iu.test(line));
+  const headerEnd = lines.findIndex((line, index) => index === chartStart && chartStart > 0 || index === intro ||
+    pageControls.test(line.trim()) && index > beginning);
+  const metadata = {};
+  if (headerEnd <= 0) return { metadata, start: chartStart };
+
+  const header = lines.slice(0, headerEnd).map((line) => line.trim().replace(/\s{2,}/gu, ' '))
+    .filter(Boolean);
+  for (const text of header) {
+    const label = metadataLine.exec(text);
+    if (!label) continue;
+    const field = /^t[ií]tulo$/iu.test(label[1]) ? 'title' : 'artist';
+    metadata[field] ||= cleanMetadata(label[2]);
+  }
+  const name = (text) => text && /\p{L}{2}/u.test(text) &&
+    !/^(?:comp[aá]s\s*:|subid[oa] por|publicidad|anuncio|precio|[\p{L} ]+\s+\[\d{4}\])/iu.test(text) &&
+    !chartSection.test(text) && !readKey(text) && !metadataLine.test(text);
+  const [first, second] = header.filter((text) => !/^\d+(?:[.,]\d+)?\s*\/\s*\d+(?:\s*\(\d+\))?$/u.test(text));
+  const plausibleHeader = (chartStart > 0 || header.length <= 8) && !header.some((text) => chartSection.test(text)) &&
+    !parseAlignedChart(alignedHeader + header.join('\n')).some(({ notes }) => notes.length);
+  if (plausibleHeader) {
+    if (name(first)) metadata.title ||= cleanMetadata(first);
+    if (metadata.title && name(second) && second.toLowerCase() !== metadata.title.toLowerCase()) metadata.artist ||= cleanMetadata(second);
+  }
+  // Discard the page header when the chart has a clear opening below it.
+  return { metadata, start: chartStart || (plausibleHeader && metadata.title && intro === headerEnd ? intro : 0) };
+}
+
+export function makeGeminiDraft(scan) {
+  const lines = scan.chart.split('\n');
+  const draft = makeImportDraft(lines.slice(imageChartStart(lines)).join('\n'), scan);
+  if (!draft.source || draft.source.length > sourceLimit + alignedHeader.length) return null;
+
+  // Counting the body rows excludes metadata and blank lines that can mask a flattened chart.
+  const bodyRows = draft.source.slice(alignedHeader.length).split('\n').filter((line) => line.trim());
+  return bodyRows.length === 1 && bodyRows[0].length > 120 ? null : draft;
+}
+
+export async function readGeminiDraft(file, format, apiKey) {
+  // Ambos intentos comparten el presupuesto. Si el primero sirve, el segundo coteja ese borrador con la imagen.
+  const budget = AbortSignal.timeout(50_000);
+  const recognize = (preliminary) => recognizeGeminiImage(file, format, apiKey, preliminary,
+    AbortSignal.any([budget, AbortSignal.timeout(35_000)])).catch(() => null);
+  const first = await recognize();
+  const initial = first && makeGeminiDraft(first);
+  const second = await recognize(initial ? first : undefined);
+  const reviewed = second && makeGeminiDraft(second);
+  const accepted = reviewed && (!initial?.chordCount || reviewed.chordCount > 0);
+  const draft = accepted ? reviewed : initial;
+  if (!draft) return null;
+
+  const notice = accepted && initial
+    ? 'Gemini comprobó la transcripción con una segunda lectura.'
+    : 'Gemini completó una lectura. Revisa los acordes en la vista previa.';
+  const uncertainty = draft.source.includes('[?]') ? ' [?] indica un fragmento ilegible en la imagen.' : '';
+  return { draft, notice: notice + uncertainty };
+}
+
+export async function readSongDocument(file, format) {
+  if (process.platform !== 'win32') throw new Error('La importación de archivos requiere el servidor Ministros en Windows.');
+  if (!supportsSongDocument(format) || !readers[format](file)) {
+    throw new Error('El contenido del archivo no coincide con su formato.');
+  }
+  const temporary = await mkdtemp(join(tmpdir(), 'ministros-import-'));
+  // Un directorio exclusivo evita mezclar archivos de solicitudes simultáneas.
+  const path = join(temporary, `cancion.${format}`);
+  try {
+    await writeFile(path, file, { flag: 'wx' });
+    const powershell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const read = async () => (await execute(powershell, [
+      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', reader, '-Path', path, '-Format', format,
+    ], { windowsHide: true, timeout: 45_000, maxBuffer: 512_000 })).stdout;
+    try {
+      let draft;
+      let importNotice;
+      const image = format === 'png' || format === 'jpg';
+      // Gemini solo recibe imágenes. Word, PDF y el respaldo de imágenes usan el lector local.
+      if (image) {
+        const apiKey = await geminiKey();
+        if (apiKey) {
+          const result = await readGeminiDraft(file, format, apiKey);
+          draft = result?.draft;
+          if (draft) {
+            if (!draft.title || !draft.artist) {
+              const text = await read().catch(() => '');
+              const { metadata } = imageHeader(text.split(/\r\n?|\n/u));
+              draft.title ||= metadata.title ?? '';
+              draft.artist ||= metadata.artist ?? '';
+            }
+            importNotice = result.notice;
+          }
+          if (!draft) importNotice = 'Gemini no completó la lectura. Se usó el lector de Windows.';
+        } else {
+          importNotice = 'Gemini no está configurado. Se usó el lector de Windows.';
+        }
+      }
+      if (!draft) {
+        const text = await read();
+        const lines = image ? text.split(/\r\n?|\n/u) : null;
+        const header = lines ? imageHeader(lines) : null;
+        draft = header
+          ? makeImportDraft(lines.slice(header.start).join('\n'), header.metadata, { repairOcr: true })
+          : makeImportDraft(text);
+      }
+      if (!draft.source) throw new Error('No se encontró texto legible en este archivo.');
+      const length = draft.source.length - alignedHeader.length;
+      if (length > sourceLimit) {
+        throw new Error(`El texto extraído tiene ${length} caracteres. El máximo es de ${sourceLimitLabel} caracteres por canción.`);
+      }
+      return importNotice ? { ...draft, importNotice } : draft;
+    } catch (error) {
+      if (!error.code) throw error;
+      if (error.killed) throw new Error('El archivo tardó demasiado en procesarse. Prueba con menos páginas o una imagen más pequeña.');
+      const detail = error.stderr?.trim() ?? '';
+      if (/^(Instala un idioma|El PDF admite)/u.test(detail)) throw new Error(detail);
+      throw new Error('No se pudo leer el archivo. Comprueba que abra correctamente y que no tenga contraseña.');
+    }
+  } finally {
+    await rm(path, { force: true });
+    await rmdir(temporary);
+  }
+}
+
+async function geminiKey() {
+  const serverKey = process.env.GEMINI_API_KEY?.trim();
+  if (serverKey) return serverKey;
+  const config = await readFile(new URL('../.env', import.meta.url), 'utf8').catch((error) => {
+    if (error.code === 'ENOENT') return '';
+    throw error;
+  });
+  return parseEnv(config).GEMINI_API_KEY?.trim();
+}

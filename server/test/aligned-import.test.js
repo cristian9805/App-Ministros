@@ -1,0 +1,308 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { arrangeSong, tones } from '../src/chords.js';
+import { openDatabase } from '../src/database.js';
+import { recognizeGeminiImage } from '../src/gemini-song-image.js';
+import { createRepertoireStore } from '../src/repertoire-store.js';
+import { imageChartStart, imageHeader, makeGeminiDraft, makeImportDraft, readGeminiDraft } from '../src/song-import.js';
+
+const lyrics = 'Extiende tus manos         para recibir';
+const chords = 'E             Asus2            Bsus2';
+const intro = 'Intro:  E  Asus2  E  Bsus2  x2';
+const example = ['Tono: Mi', intro, '', chords, lyrics, '', 'Coro', '       Mi       Si'].join('\n');
+
+function textOf(row) {
+  return row.parts.map(({ text }) => text).join('');
+}
+
+test('preserves chord columns, intro repetitions and exact lyric text at the original and changed key', () => {
+  const draft = makeImportDraft(example);
+  assert.equal(draft.tone, 'E');
+  assert.equal(draft.chordCount, 9);
+  assert.deepEqual(tones.map(({ label }) => label), tones.map(({ id }) => id));
+  const song = { ...draft, title: 'Prueba de columnas' };
+  const original = arrangeSong(song);
+  assert.equal(original.toneLabel, 'E');
+  assert.equal(textOf(original.layout[0]), intro);
+  assert.equal(textOf(original.layout[1]), '');
+  assert.equal(textOf(original.layout[2]), chords);
+  assert.equal(textOf(original.layout[3]), lyrics);
+  assert.equal(original.layout[5].heading, true);
+  assert.deepEqual(original.layout[6].parts.filter((part) => part.chord).map(({ text }) => text), ['E', 'B']);
+  const changed = arrangeSong(song, 'D');
+  assert.equal(changed.toneLabel, 'D');
+  assert.equal(textOf(changed.layout[0]), 'Intro:  D  Gsus2  D  Asus2  x2');
+  assert.equal(textOf(changed.layout[2]), 'D             Gsus2            Asus2');
+  assert.equal(textOf(changed.layout[3]), lyrics);
+});
+
+test('adds imports directly to the current setlist and does not duplicate or reinsert a retry', () => {
+  const db = openDatabase(':memory:');
+  try {
+    const repertoire = createRepertoireStore(db);
+    const before = repertoire.getSetlist();
+    const draft = { ...makeImportDraft(example), title: 'Prueba de importación' };
+    assert.equal(repertoire.importSong('import-test', draft), 'imported');
+    const imported = repertoire.getSetlist();
+    assert.deepEqual(imported.songIds, [...before.songIds, 'import-test']);
+    assert.equal(imported.revision, before.revision + 1);
+    assert.equal(repertoire.importSong('import-test', draft), 'exists');
+    assert.deepEqual(repertoire.getSetlist(), imported);
+    assert.equal(repertoire.updateSetlist(before.songIds, imported.revision), true);
+    assert.equal(repertoire.importSong('import-test', draft), 'exists');
+    assert.deepEqual(repertoire.getSetlist().songIds, before.songIds);
+  } finally {
+    db.close();
+  }
+});
+
+test('uses the same columns for tabs in edited chords and lyrics', () => {
+  const song = { tone: 'C', mode: 'major', source: '#!columnas\nC\tG\nCanta\thoy' };
+  const { layout } = arrangeSong(song);
+  assert.equal(textOf(layout[0]), 'C       G');
+  assert.equal(textOf(layout[1]), 'Canta   hoy');
+  assert.equal(layout[1].columns, 11);
+  assert.equal(textOf(arrangeSong(song, 'D').layout[0]), 'D       A');
+});
+
+test('highlights and transposes chord rows with trailing punctuation without changing their columns', () => {
+  const rows = ['A                 B.    C#m', 'Texto de la primera línea', 'A.               B.          C#m',
+    'Texto de la segunda línea', '( B/D#   E,  F# )', 'A nadie le faltará una B.'];
+  const song = { tone: 'A', mode: 'major', source: '#!columnas\n' + rows.join('\n') };
+  const notes = (row) => row.parts.filter(({ chord }) => chord).map(({ text }) => text);
+  const original = arrangeSong(song).layout;
+  assert.deepEqual(original.map(textOf), rows);
+  assert.deepEqual(notes(original[0]), ['A', 'B', 'C#m']);
+  assert.deepEqual(notes(original[2]), ['A', 'B', 'C#m']);
+  assert.deepEqual(notes(original[4]), ['B/D#', 'E', 'F#']);
+  assert.deepEqual(notes(original[5]), []);
+
+  const changed = arrangeSong(song, 'Bb').layout;
+  assert.deepEqual(notes(changed[0]), ['Bb', 'C', 'Dm']);
+  assert.deepEqual(notes(changed[2]), ['Bb', 'C', 'Dm']);
+  assert.equal(textOf(changed[2]).indexOf('C.'), rows[2].indexOf('B.'));
+  assert.equal(textOf(changed[2]).indexOf('Dm'), rows[2].indexOf('C#m'));
+  assert.equal(textOf(changed[5]), rows[5]);
+  assert.equal(makeImportDraft(rows.join('\n')).chordCount, 9);
+});
+
+test('projects a two-column sheet in reading order on mobile and recognizes chords beside lyrics', () => {
+  const left = ['[Verso 1]', 'A         B.', 'Primera línea del verso', 'C#m', 'Otra línea del verso', 'Última línea del verso', 'Cierra el verso'];
+  const right = ['[Puente 1]', 'Primera línea del puente', 'E         F#m', 'Otra línea del puente', 'Última línea del puente', 'B/D#', 'Cierra el puente'];
+  const mixed = left.map((text, index) => text.padEnd(50) + right[index]);
+  const song = { tone: 'A', mode: 'major', source: '#!columnas\n' + mixed.join('\n') };
+  const draft = makeImportDraft(mixed.join('\n'));
+  const original = arrangeSong(song);
+  assert.equal(draft.chordCount, 6);
+  assert.deepEqual(original.layout.map(textOf), mixed);
+  assert.deepEqual(original.mobileLayout.map(textOf), [...left, '', ...right]);
+  const chordNames = (rows) => rows.flatMap(({ parts }) => parts.filter(({ chord }) => chord).map(({ text }) => text));
+  assert.deepEqual(chordNames(arrangeSong(song, 'Bb').mobileLayout), ['Bb', 'C', 'Dm', 'F', 'Gm', 'C/E']);
+  assert.deepEqual(chordNames(original.layout), ['A', 'B', 'E', 'F#m', 'C#m', 'B/D#']);
+  const withCapo = arrangeSong({ ...song, capo: 2 });
+  assert.equal(withCapo.toneLabel, 'A');
+  assert.equal(withCapo.shapeToneLabel, 'G');
+  assert.deepEqual(chordNames(withCapo.mobileLayout), ['G', 'A', 'Bm', 'D', 'Em', 'A/C#']);
+});
+
+test('recognizes every chord in decorated progressions without transposing lyrics', () => {
+  const rows = ['[Intro] C  F        A- C -F', '( C/E  F      ---     G  Am )',
+    '(C/E F --- G Am G)', 'C7(b9)-F#m7-5', 'A ti te doy gloria', 'G [?] C'];
+  const draft = makeImportDraft(['Tono: C', ...rows].join('\n'));
+  assert.equal(draft.chordCount, 18);
+  const original = arrangeSong(draft).layout;
+  assert.deepEqual(original.map(textOf), rows);
+  const changed = arrangeSong(draft, 'D').layout;
+  const names = (row) => row.parts.filter(({ chord }) => chord).map(({ text }) => text);
+  assert.deepEqual(changed.map(names), [
+    ['D', 'G', 'B-', 'D', 'G'], ['D/F#', 'G', 'A', 'Bm'],
+    ['D/F#', 'G', 'A', 'Bm', 'A'], ['D7(b9)', 'G#m7-5'], [], ['A', 'D'],
+  ]);
+  assert.equal(textOf(changed[4]), rows[4]);
+  assert.equal(textOf(changed[5]), 'A [?] D');
+});
+
+test('recognizes progressions after section labels anywhere in a saved or imported song', () => {
+  const rows = ['[Intro] C  F', '[Solo de guitarra]: F/C  G', 'Puente 2: G7  C',
+    '[Refrán] A ti te doy gloria', '[Am]Canta hoy', '[Final] C  F6  Am7  G7  (F  F  F)'];
+  const legacy = { source: '#!columnas\n' + rows.join('\n'), tone: 'C', mode: 'major' };
+  const draft = makeImportDraft(['Tono: C', ...rows].join('\n'));
+  assert.equal(draft.chordCount, 14);
+  for (const song of [legacy, draft]) {
+    const original = arrangeSong(song).layout;
+    assert.equal(textOf(original.at(-1)), rows.at(-1));
+    const changed = arrangeSong(song, 'D').layout;
+    assert.equal(textOf(changed[3]), rows[3]);
+    assert.equal(textOf(changed[4]), 'Bm');
+    assert.equal(textOf(changed[5]), 'Canta hoy');
+    assert.deepEqual(changed.at(-1).parts.filter(({ chord }) => chord).map(({ text }) => text),
+      ['D', 'G6', 'Bm7', 'A7', 'G', 'G', 'G']);
+  }
+});
+
+test('keeps both columns readable when a right-hand row starts two spaces early', () => {
+  const left = ['C', 'Canta la primera frase', 'Canta la segunda frase', 'G', '[Refrán]'];
+  const right = ['G', 'Suena la primera frase', 'Suena la segunda frase', 'Suena la tercera frase', '[Final] C  F6'];
+  const rows = left.map((line, index) => line.padEnd(index === 3 ? 48 : 50) + right[index]);
+  const draft = makeImportDraft(['Tono: C', ...rows].join('\n'));
+  assert.equal(draft.chordCount, 5);
+  const { layout, mobileLayout } = arrangeSong(draft);
+  assert.deepEqual(layout.map(textOf), rows);
+  assert.deepEqual(mobileLayout.map((row) => textOf(row).trim()), [...left, '', ...right]);
+  assert.deepEqual(arrangeSong(draft, 'D').mobileLayout.at(-1).parts.filter(({ chord }) => chord)
+    .map(({ text }) => text), ['D', 'G6']);
+});
+
+test('restores a chord stuck at the end of the preceding lyric in saved and newly imported sheets', () => {
+  const lyric = 'Línea anterior de la letra';
+  const next = 'Línea donde entra el acorde';
+  const merged = lyric + ' '.repeat(32) + 'A';
+  const otherColumn = ['[Verso]', 'Canta el primer verso', 'Canta el segundo verso', 'Canta el tercer verso', 'Canta el último verso'];
+  const songColumn = ['[Puente 2]', 'E      C#m     B', merged, '', next];
+  const sourceLines = otherColumn.map((text, index) => songColumn[index] ? text.padEnd(50) + songColumn[index] : text);
+  const song = { tone: 'E', mode: 'major', source: '#!columnas\n' + sourceLines.join('\n') };
+  const draft = makeImportDraft('Tono: E\n' + sourceLines.join('\n'));
+  assert.equal(draft.chordCount, 4);
+  assert.doesNotMatch(draft.source, /letra {32}A/u);
+  for (const candidate of [song, draft]) {
+    const { mobileLayout } = arrangeSong(candidate);
+    assert.deepEqual(mobileLayout.slice(-3).map(textOf), [lyric, 'A', next]);
+    assert.deepEqual(mobileLayout.at(-2).parts, [{ text: 'A', chord: true }]);
+    assert.equal(textOf(arrangeSong(candidate, 'F').mobileLayout.at(-2)), 'Bb');
+  }
+  const single = makeImportDraft(['Tono: E', 'E    B', merged, next].join('\n'));
+  assert.deepEqual(arrangeSong(single).layout.map(textOf), ['E    B', lyric, 'A', next]);
+});
+
+test('keeps wide chord positions in a single-column sheet and removes a shared page margin on mobile', () => {
+  const wide = ['A'.padEnd(36) + 'E', 'Primera línea', 'A'.padEnd(36) + 'E', 'Otra línea',
+    'A'.padEnd(36) + 'E', 'Tercera línea', 'A'.padEnd(36) + 'E', 'Cuarta línea'];
+  const song = { tone: 'A', mode: 'major', source: '#!columnas\n' + wide.join('\n') };
+  assert.equal(arrangeSong(song).mobileLayout, undefined);
+  const spaced = ['Capo: 4', ...wide.map((line) => ' '.repeat(80) + line)];
+  assert.deepEqual(arrangeSong({ ...song, source: '#!columnas\n' + spaced.join('\n') }).mobileLayout.map(textOf),
+    ['Capo: 4', ...wide]);
+});
+
+test('repairs Windows OCR slash chords in chord rows while keeping lyrics intact', () => {
+  const text = ['Tono: A', '[Intro] AIC#  D  F#m  E', '         BID*    F#', 'Texto con BID* aquí'].join('\n');
+  const read = makeImportDraft(text, {}, { repairOcr: true });
+  assert.equal(read.chordCount, 6);
+  const original = arrangeSong(read).layout;
+  assert.equal(textOf(original[0]), '[Intro] A/C#  D  F#m  E');
+  assert.equal(textOf(original[1]), '         B/D#    F#');
+  assert.equal(textOf(original[2]), 'Texto con BID* aquí');
+  assert.equal(textOf(arrangeSong(read, 'Bb').layout[1]), '         C/E     G');
+  assert.match(makeImportDraft(text).source, /AIC#|BID\*/u);
+});
+
+test('preserves leading spaces, repeated rows and chord columns from Gemini through projection', async (t) => {
+  const rows = ['Tonalidad: D', '[Intro] D    A', '', '      Dm    A#', 'Canta hoy    otra vez',
+    '      Dm    A#', 'Canta hoy    otra vez', '                        G/B', '                        Canta'];
+  const metadata = { title: 'Prueba', artist: 'Grupo', key: 'D' };
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const request = JSON.parse(options.body);
+    assert.equal(request.generationConfig.responseJsonSchema.properties.rows.type, 'array');
+    return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ ...metadata, rows }) }] } }] });
+  });
+  const result = await recognizeGeminiImage(Buffer.from([1]), 'png', 'test');
+  assert.deepEqual(result, { ...metadata, chart: rows.join('\n') });
+  const draft = makeGeminiDraft(result);
+  assert.equal(draft.tone, 'D');
+  assert.equal(draft.chordCount, 7);
+  const { layout } = arrangeSong(draft);
+  assert.deepEqual(layout.map(textOf), rows.slice(1));
+  assert.deepEqual(arrangeSong(draft, 'E').layout[2].parts.filter(({ chord }) => chord).map(({ text }) => text),
+    ['Em', 'C']);
+});
+
+test('rejects a long flattened song even when a key line and blank rows are present', () => {
+  const flattened = 'D     F#m Prueba de letra E     A Otra frase '.repeat(15);
+  assert.equal(makeGeminiDraft({ key: 'A', chart: '\nTono: A\n\n' + flattened }), null);
+  assert.equal(makeGeminiDraft({ key: 'A', chart: flattened }), null);
+  assert.ok(makeGeminiDraft({ key: 'A', chart: 'A     D     E' }));
+});
+
+test('checks the original image in a second request and imports the reviewed chords', async (t) => {
+  let calls = 0;
+  const image = Buffer.from([1, 2, 3]);
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const [prompt, attachment] = JSON.parse(options.body).contents[0].parts;
+    assert.equal(attachment.inlineData.data, image.toString('base64'));
+    if (calls) assert.match(prompt.text, /segunda lectura[\s\S]+\[Intro\] C/u);
+    const rows = ['[Intro] C', 'G', 'Canta hoy'];
+    if (calls++) rows[0] = '[Intro] C -F';
+    return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{
+      text: JSON.stringify({ title: 'Prueba', artist: 'Grupo', key: 'C', rows }),
+    }] } }] });
+  });
+  const result = await readGeminiDraft(image, 'png', 'test');
+  assert.equal(calls, 2);
+  assert.equal(result.draft.chordCount, 3);
+  assert.match(result.notice, /segunda lectura/u);
+});
+
+test('removes the banner above a printed key without removing chart rows', () => {
+  const lines = ['MEGA', 'Precio regular 17.900', 'Compás: 4/4', 'Tonalidad: D', 'Intro (x3)', 'D    A    C    G', 'Canta hoy', 'Fin'];
+  const draft = makeImportDraft(lines.slice(imageChartStart(lines)).join('\n'));
+  assert.equal(draft.tone, 'D');
+  assert.equal(draft.chordCount, 4);
+  assert.match(draft.source, /Compás: 4\/4\nIntro \(x3\)/u);
+  assert.doesNotMatch(draft.source, /MEGA|Precio regular/u);
+  assert.equal(imageChartStart(['Intro: C', 'Tono: C', 'Canto', 'Letra']), 0);
+  assert.equal(imageChartStart(['Suena la canción', 'D   A', 'Fin']), 0);
+});
+
+test('imports editable metadata separately from the chart and prefers the printed key', () => {
+  const draft = makeImportDraft('Tonalidad: Si♭ menor\n  Fm\nCanta hoy', {
+    title: ' Eres fiel ', artist: ' Coalo Zamorano ', key: 'D',
+  });
+  assert.equal(draft.title, 'Eres fiel');
+  assert.equal(draft.artist, 'Coalo Zamorano');
+  assert.equal(draft.tone, 'Bb');
+  assert.equal(draft.mode, 'minor');
+  assert.equal(draft.source, '#!columnas\n  Fm\nCanta hoy');
+  assert.equal(makeImportDraft('Am  F\nCanta hoy', { key: 'F#m' }).mode, 'minor');
+  assert.equal(makeImportDraft('Am  F\nCanta hoy').tone, null);
+});
+
+test('reads unlabeled image headings and keeps secondary credits out of the song', () => {
+  assert.deepEqual(imageHeader(['Cristo    Eres Hermoso', '', 'Marcos   Brunet', '', 'Principal', 'A      B']).metadata,
+    { title: 'Cristo Eres Hermoso', artist: 'Marcos Brunet' });
+  const centered = ['    CRISTO', '   Americas Som do Reino & Toma tu Lugar', '', 'Intro : G G/B', 'Verso 1:', 'Canta hoy'];
+  const header = imageHeader(centered);
+  const draft = makeImportDraft(centered.slice(header.start).join('\n'), header.metadata);
+  assert.equal(draft.title, 'CRISTO');
+  assert.equal(draft.artist, 'Americas Som do Reino & Toma tu Lugar');
+  assert.equal(draft.chordCount, 2);
+  const page = ['Cristo eres hermoso', 'Marcos Brunet', 'Marcos Brunet', 'Día y Noche [2021]', '', 'Intro:', 'G      A', 'Canta hoy'];
+  assert.deepEqual(imageHeader(page), { metadata: { title: 'Cristo eres hermoso', artist: 'Marcos Brunet' }, start: 5 });
+  const rated = ['Eres fiel', '8.11/10(27)', 'Coalo Zamorano', 'Coalo Zamorano', 'Tonalidad: D', 'Compás: 4/4', 'Verso 1:', 'D   A', 'Canta hoy'];
+  assert.deepEqual(imageHeader(rated).metadata, { title: 'Eres fiel', artist: 'Coalo Zamorano' });
+  assert.deepEqual(imageHeader(['G     A', 'Canta hoy', 'Intro:']), { metadata: {}, start: 0 });
+});
+
+test('migrates existing songs and saves artist edits without losing legacy data', () => {
+  const db = openDatabase(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE repertoire (id TEXT PRIMARY KEY, title TEXT NOT NULL, tone TEXT NOT NULL,
+        mode TEXT NOT NULL, source TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1) STRICT;
+      INSERT INTO repertoire (id, title, tone, mode, source) VALUES ('old', 'Eres fiel', 'D', 'major', '[D]Canta hoy');
+    `);
+    const store = createRepertoireStore(db);
+    const old = store.get('old');
+    assert.equal(old.artist, '');
+    assert.equal(old.capo, 0);
+    assert.equal(old.source, '[D]Canta hoy');
+    assert.equal(store.update(old.id, { ...old, artist: 'Coalo Zamorano', capo: 4 }), true);
+    assert.equal(store.list().find(({ id }) => id === old.id).artist, 'Coalo Zamorano');
+    assert.equal(arrangeSong(store.get(old.id)).artist, 'Coalo Zamorano');
+    const { artist, capo, ...legacyEdit } = store.get(old.id);
+    assert.equal(store.update(old.id, legacyEdit), true);
+    assert.equal(createRepertoireStore(db).get(old.id).artist, artist);
+    assert.equal(store.get(old.id).capo, capo);
+  } finally {
+    db.close();
+  }
+});

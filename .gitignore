@@ -1,0 +1,20 @@
+# Configuración local, claves y archivos de cuentas.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# SQLite y archivos de trabajo de la app.
+/server/data/
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.zip
+
+# Salidas que se reconstruyen desde el código.
+node_modules/
+dist/
+coverage/
+*.log

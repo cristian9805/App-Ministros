@@ -1,0 +1,365 @@
+const toneNames = ['C', 'C#', 'Db', 'D', 'D#', 'Eb', 'E', 'F', 'F#', 'Gb', 'G', 'G#', 'Ab', 'A', 'A#', 'Bb', 'B'];
+const sharps = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const flats = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+const majorKeys = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+const minorKeys = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'G#', 'A', 'Bb', 'B'];
+const natural = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+const chordPattern = /^([A-G](?:#|b)?)([0-9a-zA-Z+#b°øΔ(),-]*)(?:\/([A-G](?:#|b)?))?$/u;
+const qualityPattern = /^(?:(?:maj|min|dim|aug|sus|add|omit|no|m|M|°|ø|Δ|[0-9+#b(),-]))*$/u;
+const flatMajor = new Set(['F', 'Bb', 'Eb', 'Ab', 'Db', 'Gb']);
+const flatMinor = new Set(['D', 'G', 'C', 'F', 'Bb', 'Eb', 'Ab']);
+const spanishNotes = { do: 'C', re: 'D', mi: 'E', fa: 'F', sol: 'G', la: 'A', si: 'B' };
+const sectionLabel = /(?:intro(?:ducci[oó]n)?|estrofa|vers[oe]|pre[ -]?coro|coro|refr[aá]n|puente|interludio|instrumental|solo|final|outro|(?:primera|segunda|tercera) parte)(?:\s+\d+)?/iu.source;
+const sectionName = new RegExp('^\\s*' + sectionLabel + '\\s*:?\\s*$', 'iu');
+const namedPrefix = new RegExp('^\\s*' + sectionLabel + '\\s*:\\s*', 'iu');
+export const alignedHeader = '#!columnas\n';
+
+export const tones = toneNames.map((id) => ({ id, label: id }));
+
+export function expandTabs(line) {
+  let result = '';
+  for (const character of line) {
+    result += character === '\t' ? ' '.repeat(8 - result.length % 8) : character;
+  }
+  return result;
+}
+
+export function isTone(value) {
+  return toneNames.includes(value);
+}
+
+function semitone(note) {
+  const accidental = note.endsWith('#') ? 1 : note.endsWith('b') ? -1 : 0;
+  return (natural[note[0]] + accidental + 12) % 12;
+}
+
+function parseChord(text) {
+  const chord = chordPattern.exec(text.replaceAll('♯', '#').replaceAll('♭', 'b'));
+  return chord && qualityPattern.test(chord[2]) ? chord : null;
+}
+
+export function isChord(text) {
+  return text === 'N.C.' || Boolean(parseChord(text));
+}
+
+export function normalizeNoteNotation(token) {
+  return token.replaceAll('♯', '#').replaceAll('♭', 'b')
+    .replace(/(^|\/)(do|re|mi|fa|sol|la|si)/giu, (_, separator, note) => separator + spanishNotes[note.toLowerCase()]);
+}
+
+function alignedRow(line, repairOcr = false) {
+  const bracketed = /^\s*\[([^[\]]*\p{L}[^[\]]*)\]\s*:?\s*/u.exec(line);
+  // A bracketed label may precede a progression, but [Am] is a chord marker.
+  const prefix = bracketed && !isChord(normalizeNoteNotation(bracketed[1].trim()))
+    ? bracketed[0]
+    : namedPrefix.exec(line)?.[0] ?? '';
+  const notes = [];
+  // Mask separators for recognition only, keeping the printed offsets and text.
+  const tokens = line.slice(prefix.length)
+    .replace(/-{2,}|-+(?=[A-G])|[\u2013\u2014]/gu, (separator) => ' '.repeat(separator.length))
+    .matchAll(/[^\s()]+(?:\([0-9+#b,-]+\))?/gu);
+  for (const token of tokens) {
+    if (/^(?:[x×]\d+|\d+[x×]|[|/:%.,;()]+|-|\[\?\])$/iu.test(token[0])) continue;
+    const notation = token[0];
+    // Keep the punctuation in the printed row while identifying just the chord.
+    const bare = notation === 'N.C.' ? notation : notation.replace(/[.,;:]+$/u, '');
+    let chord = normalizeNoteNotation(bare);
+    if (repairOcr && !isChord(chord)) {
+      // Windows OCR can confuse a slash with I or | and a sharp with *.
+      chord = chord.replace(/^([A-G][#b]?(?:m|maj7|m7|7)?)[I|/]([A-G])([#*])$/u, '$1/$2#');
+    }
+    if (!isChord(chord)) return [];
+    notes.push({ start: prefix.length + token.index, length: bare.length, chord });
+  }
+  return notes;
+}
+
+function normalizeAlignedLine(line, repairOcr = false) {
+  const notes = alignedRow(line, repairOcr);
+  if (!notes.length) {
+    return line.replace(/\[([^[\]]+)\]/gu, (marker, value) => {
+      const chord = normalizeNoteNotation(value.trim());
+      return isChord(chord) ? `[${chord}]` : marker;
+    });
+  }
+  let result = '';
+  let offset = 0;
+  for (const { start, length, chord } of notes) {
+    result += line.slice(offset, start) + chord.padEnd(length);
+    offset = start + length;
+  }
+  return (result + line.slice(offset)).trimEnd();
+}
+
+function alignedLines(source) {
+  return source.slice(alignedHeader.length).split(/\r?\n/u).map(expandTabs);
+}
+
+function columnBoundary(lines) {
+  // Una separación repetida sugiere una segunda columna solo si parte renglones completos.
+  const candidates = new Map();
+  for (const line of lines) {
+    for (const gap of line.matchAll(/ {7,}(?=\S)/gu)) {
+      const start = gap.index + gap[0].length;
+      if (start < 24 || gap.index === 0) continue;
+      candidates.set(start, (candidates.get(start) ?? 0) + 1);
+    }
+  }
+
+  const isText = (value) => /\p{L}{2} +\p{L}{2}/u.test(value) && !alignedRow(value).length;
+  const isBoundary = (boundary) => {
+    let pairedText = 0;
+    for (const line of lines) {
+      const left = line.slice(0, boundary);
+      const right = line.slice(boundary);
+      if (!left.trim() || !right.trim()) continue;
+      if (!left.endsWith('   ')) return false;
+      if (isText(left) && isText(right)) pairedText++;
+    }
+    return pairedText >= 2;
+  };
+  for (const [start, count] of [...candidates].sort((a, b) => b[1] - a[1])) {
+    if (count < 4) break;
+    // Leave room for rows the reader indented slightly less than the rest of the column.
+    for (let boundary = start; boundary >= Math.max(24, start - 3); boundary--) {
+      if (isBoundary(boundary)) return boundary;
+    }
+  }
+  return null;
+}
+
+function repairTrailingChords(lines) {
+  // Repara una separación anómala entre una letra y un acorde que pertenece a la línea siguiente.
+  const rows = lines.map((line) => [line]);
+  const isLyric = (line) => /^\s*\p{L}/u.test(line) && /\p{L}{2} +\p{L}{2}/u.test(line) && !alignedRow(line).length;
+  for (let index = 1; index < lines.length - 1; index++) {
+    const previous = alignedRow(lines[index - 1]);
+    if (!previous.length) continue;
+    const misplaced = /^(.+?\S) {12,}(\S+)\s*$/u.exec(lines[index]);
+    if (!misplaced || !isLyric(misplaced[1]) || alignedRow(misplaced[2]).length !== 1) continue;
+
+    const next = lines[index + 1].trim() ? index + 1 : index + 2;
+    if (next >= lines.length || !isLyric(lines[next])) continue;
+    const chord = ' '.repeat(previous[0].start) + misplaced[2];
+    rows[index] = [misplaced[1]];
+    if (next === index + 1) rows[next].unshift(chord);
+    else rows[index + 1] = [chord];
+  }
+  return rows;
+}
+
+function prepareAlignedColumns(lines) {
+  const boundary = columnBoundary(lines);
+  if (boundary === null) return { boundary, left: repairTrailingChords(lines) };
+  return {
+    boundary,
+    left: repairTrailingChords(lines.map((line) => line.slice(0, boundary).trimEnd())),
+    right: repairTrailingChords(lines.map((line) => line.slice(boundary))),
+  };
+}
+
+function pairColumns(left, right, merge) {
+  return left.flatMap((first, row) => {
+    const second = right[row];
+    const count = Math.max(first.length, second.length);
+    return Array.from({ length: count }, (_, index) =>
+      merge(first[first.length - count + index], second[second.length - count + index]));
+  });
+}
+
+export function normalizeImportedRows(lines, repairOcr) {
+  const { boundary, left, right } = prepareAlignedColumns(lines);
+  if (boundary === null) return left.flat().map((line) => normalizeAlignedLine(line, repairOcr));
+  return pairColumns(left, right, (first, second) => {
+    const leftLine = normalizeAlignedLine(first ?? '', repairOcr);
+    const rightLine = normalizeAlignedLine(second ?? '', repairOcr);
+    return rightLine ? leftLine.padEnd(boundary) + rightLine : leftLine;
+  });
+}
+
+function removeWideMargins(lines) {
+  const result = [...lines];
+  for (let start = 0; start < lines.length;) {
+    let end = start;
+    let margin = Infinity;
+    let nonempty = 0;
+    while (end < lines.length) {
+      const line = lines[end];
+      if (line.trim()) {
+        const indent = line.length - line.trimStart().length;
+        if (indent < 24) break;
+        margin = Math.min(margin, indent);
+        nonempty++;
+      }
+      end++;
+    }
+    if (nonempty >= 2) {
+      for (let index = start; index < end; index++) result[index] = lines[index].slice(margin);
+    }
+    start = Math.max(start + 1, end);
+  }
+  return result;
+}
+
+function parseAlignedRows(lines) {
+  // Un acorde entre corchetes se proyecta en una fila separada, encima de la letra.
+  const rows = [];
+  for (const line of lines) {
+    const markers = Array.from(line.matchAll(/\[([^[\]]+)\]/gu));
+    const notes = [];
+    let text = '';
+    let offset = 0;
+    for (const marker of markers) {
+      const chord = normalizeNoteNotation(marker[1].trim());
+      if (!isChord(chord)) continue;
+      text += line.slice(offset, marker.index);
+      notes.push({ start: text.length, length: 0, chord, original: marker[1].trim() });
+      offset = marker.index + marker[0].length;
+    }
+    if (notes.length) {
+      rows.push({ text: '', notes }, { text: text + line.slice(offset), notes: [] });
+      continue;
+    }
+    rows.push({ text: line, notes: alignedRow(line), heading: sectionName.test(line) });
+  }
+  return rows;
+}
+
+export function parseAlignedChart(source) {
+  const { left, right } = prepareAlignedColumns(alignedLines(source));
+  return [...parseAlignedRows(left.flat()), ...parseAlignedRows(right?.flat() ?? [])];
+}
+
+export function parseChart(source) {
+  const result = [];
+  let section;
+  for (const [index, rawLine] of source.split(/\r?\n/).entries()) {
+    const line = rawLine.replace(/\s+$/u, '');
+    if (!line.trim()) continue;
+    const heading = /^\s*\{([^{}]+)\}\s*$/u.exec(line);
+    if (heading) {
+      section = { name: heading[1].trim(), lines: [] };
+      result.push(section);
+      continue;
+    }
+    if (!section) {
+      section = { name: '', lines: [] };
+      result.push(section);
+    }
+    // Cada marcador queda unido al fragmento siguiente para mantener su posición al transponer.
+    const segments = [];
+    let offset = 0;
+    let currentChord = '';
+    for (const marker of line.matchAll(/\[([^[\]]*)\]/gu)) {
+      const lyric = line.slice(offset, marker.index);
+      const chord = marker[1].trim();
+      if (/[[\]]/u.test(lyric) || !isChord(chord)) {
+        throw new Error(`Revisa el acorde entre corchetes en la línea ${index + 1}.`);
+      }
+      if (lyric || currentChord) segments.push({ lyric, chord: currentChord });
+      currentChord = chord;
+      offset = marker.index + marker[0].length;
+    }
+    const lyric = line.slice(offset);
+    if (/[[\]]/u.test(lyric)) throw new Error(`Cierra los corchetes en la línea ${index + 1}.`);
+    if (lyric || currentChord) segments.push({ lyric, chord: currentChord });
+    section.lines.push(segments);
+  }
+  return result.filter(({ lines }) => lines.length);
+}
+
+export function arrangeSong(song, targetTone = song.tone) {
+  const capo = song.capo ?? 0;
+  const keys = song.mode === 'minor' ? minorKeys : majorKeys;
+  // The capo raises the pitch, so the written guitar shapes move down by the same amount.
+  const shapeTone = capo % 12 === 0 ? targetTone : keys[(semitone(targetTone) - capo + 12) % 12];
+  const difference = (semitone(shapeTone) - semitone(song.tone) + 12) % 12;
+  const preferFlats = (song.mode === 'minor' ? flatMinor : flatMajor).has(shapeTone);
+  const sameTone = shapeTone === song.tone;
+  const modeLabel = song.mode === 'minor' ? ' menor' : '';
+
+  function transpose(note) {
+    if (semitone(note) === semitone(song.tone)) return shapeTone;
+    return (preferFlats ? flats : sharps)[(semitone(note) + difference) % 12];
+  }
+
+  function transposeChord(chord, original = chord) {
+    const parsed = sameTone ? null : parseChord(chord);
+    if (!parsed) return original;
+    const [, root, quality, bass] = parsed;
+    return transpose(root) + quality + (bass ? '/' + transpose(bass) : '');
+  }
+
+  const details = {
+    id: song.id,
+    title: song.title,
+    artist: song.artist ?? '',
+    originalTone: song.tone,
+    capo,
+    tone: targetTone,
+    toneLabel: targetTone + modeLabel,
+    shapeToneLabel: shapeTone + modeLabel,
+  };
+  if (song.source.startsWith(alignedHeader)) {
+    const arrangeRow = ({ text, notes, heading }) => {
+      const parts = [];
+      let offset = 0;
+      let columns = 0;
+      for (const { start, length, chord, original } of notes) {
+        const gap = text.slice(offset, start);
+        const separator = gap.trimEnd();
+        if (separator) {
+          parts.push({ text: separator });
+          columns += separator.length;
+        }
+        const padding = Math.max(gap.length > separator.length ? 1 : 0, start - columns);
+        if (padding) parts.push({ text: ' '.repeat(padding) });
+        columns += padding;
+        const value = transposeChord(chord, normalizeNoteNotation(original ?? text.slice(start, start + length)));
+        parts.push({ text: value, chord: true });
+        columns += value.length;
+        offset = start + length;
+      }
+      const tail = text.slice(offset);
+      const tailPadding = tail ? Math.max(0, offset - columns) : 0;
+      if (tailPadding) parts.push({ text: ' '.repeat(tailPadding) });
+      if (tail) parts.push({ text: tail });
+      return { parts, columns: columns + tailPadding + tail.length, heading };
+    };
+
+    const { boundary, left, right } = prepareAlignedColumns(alignedLines(song.source));
+    if (boundary === null) {
+      const lines = left.flat();
+      const layout = parseAlignedRows(lines).map(arrangeRow);
+      const mobileLines = removeWideMargins(lines);
+      const mobileLayout = mobileLines.some((line, index) => line !== lines[index])
+        ? parseAlignedRows(mobileLines).map(arrangeRow) : undefined;
+      return { ...details, layout, mobileLayout };
+    }
+
+    // Keep the desktop columns aligned even if transposition makes the last chord wider.
+    const arrangedLeft = left.map((lines) => parseAlignedRows(lines).map(arrangeRow));
+    const arrangedRight = right.map((lines) => parseAlignedRows(lines).map(arrangeRow));
+    const layout = pairColumns(arrangedLeft, arrangedRight, (first, second) => {
+      if (!second?.columns) return first ?? second;
+      const leftWidth = Math.max(boundary, (first?.columns ?? 0) + 1);
+      const padding = { text: ' '.repeat(leftWidth - (first?.columns ?? 0)) };
+      return { parts: [...(first?.parts ?? []), padding, ...second.parts], columns: leftWidth + second.columns };
+    });
+    const compact = (column) => {
+      const rows = column.flat();
+      const start = rows.findIndex((row) => row.columns > 0);
+      return start < 0 ? [] : rows.slice(start, rows.findLastIndex((row) => row.columns > 0) + 1);
+    };
+    const mobileLayout = [...compact(arrangedLeft), { parts: [], columns: 0 }, ...compact(arrangedRight)];
+    return { ...details, layout, mobileLayout };
+  }
+
+  return {
+    ...details,
+    sections: parseChart(song.source).map(({ name, lines }) => ({
+      name,
+      lines: lines.map((line) => line.map(({ lyric, chord }) => ({ lyric, chord: transposeChord(chord) }))),
+    })),
+  };
+}
