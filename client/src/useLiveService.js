@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { getChatMessages, getSession } from './api.js'
+import { mergeLiveSnapshot } from './live-snapshot.js'
 
 function parseMessageId(value) {
   const id = Number(value)
@@ -73,7 +74,7 @@ export function useLiveService(userId, onSessionChange) {
   function applySetlist({ setlist, repertoire }) {
     // Ignora una respuesta de importación anterior a una revisión ya recibida por SSE.
     setSnapshot((previous) => {
-      if (!previous || previous.setlist?.serviceId !== setlist.serviceId || (previous.setlist?.revision ?? 0) > setlist.revision) return previous
+      if (!previous?.setlist || previous.setlist.revision > setlist.revision) return previous
       return { ...previous, setlist, repertoire }
     })
   }
@@ -94,13 +95,7 @@ export function useLiveService(userId, onSessionChange) {
     function receiveSnapshot(event) {
       // Cada mensaje contiene el estado vigente para el rol y puede reemplazar el anterior.
       const next = JSON.parse(event.data)
-      setSnapshot((previous) => {
-        if (previous?.setlist?.serviceId === next.setlist?.serviceId &&
-            (previous?.setlist?.revision ?? 0) > (next.setlist?.revision ?? 0)) {
-          return { ...next, setlist: previous.setlist, repertoire: previous.repertoire }
-        }
-        return next
-      })
+      setSnapshot((previous) => mergeLiveSnapshot(previous, next))
       setConnected(true)
     }
 

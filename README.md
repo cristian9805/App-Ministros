@@ -63,10 +63,10 @@ La configuración de Nginx y systemd está en [deploy/README.md](deploy/README.m
 
 ### Conceptos del proyecto
 
-- **Sincronización.** El coordinador envía órdenes por HTTP. El servidor guarda los cambios en SQLite y envía el estado autorizado a cada dispositivo mediante Server-Sent Events. Los músicos se incorporan automáticamente al servicio. Si el canal se corta, el visor conserva la última canción recibida mientras la app siga abierta. En pantalla completa avisa que está reconectando. Cuando llega un estado nuevo, muestra la canción vigente del coordinador.
+- **Sincronización.** El coordinador envía órdenes por HTTP. El servidor guarda los cambios en SQLite y envía el estado autorizado a cada dispositivo mediante Server-Sent Events. Los músicos se incorporan automáticamente al servicio. Si el canal se corta, el visor conserva la última canción recibida mientras la app siga abierta. En pantalla completa avisa que está reconectando. Cuando llega un estado nuevo, muestra la canción vigente del coordinador y reutiliza las filas si la canción, su revisión, el tono y el capo coinciden.
 - **Visor.** El coordinador y los músicos pueden ampliar la canción al área visible. El visor intenta usar la pantalla completa del navegador y mantener la pantalla encendida cuando el dispositivo lo permite. Al cerrar el visor se libera esa solicitud. La letra se muestra en negrita y los acordes en azul, con espaciado monoespaciado para conservar la alineación.
 - **Edición musical.** El repertorio acepta acordes entre corchetes y hojas importadas con columnas de texto. La transposición conserva las posiciones relativas, la letra y los bajos de acordes invertidos. Con capo, las posiciones escritas bajan los semitonos necesarios para que la canción suene en el tono elegido. La tonalidad se muestra abreviada, por ejemplo `A` o `Am`. Los ajustes de tono y capo en vivo duran hasta el cambio de canción.
-- **Importación.** El editor recibe un borrador para revisar antes de guardar. Si Gemini está configurado, hace una segunda lectura de la imagen. Windows lee DOCX y PDF, y también puede leer las imágenes si Gemini no completa la lectura.
+- **Importación.** El editor recibe un borrador para revisar antes de guardar. Si Gemini está configurado, hace una segunda lectura de la imagen. Windows lee DOCX y PDF, y también puede leer las imágenes si Gemini no completa la lectura. Guardar la canción y añadirla a la lista son parte de la misma transacción.
 - **Eventos.** El calendario es visible para todo el grupo, incluidas las cuentas nuevas, y muestra primero el próximo evento. El coordinador administra los eventos y elige los recordatorios para el calendario del teléfono. El archivo de Apple contiene los avisos elegidos y en Google Calendar se confirman al guardar. El servicio se inicia desde Inicio y usa la lista general de Canciones.
 - **Portadas.** El navegador reconoce JPEG, PNG, WebP, HEIC, HEIF y AVIF por los bytes del archivo y reduce la foto antes de subirla. El decodificador [heic-to](https://github.com/hoppergee/heic-to) se carga cuando el navegador necesita ayuda para abrir un archivo HEIF o AVIF. Si la portada del próximo evento es pequeña, el servidor la envía dentro de la respuesta del calendario. Las demás se descargan al acercarse a la zona visible.
 
@@ -81,4 +81,4 @@ npm --prefix client run lint
 npm --prefix client run build
 ```
 
-Las pruebas del servidor usan bases aisladas. Cubren cuentas, autorización, servicio en vivo, repertorio, transposición, importación y calendario.
+Las pruebas del servidor usan bases aisladas. Cubren cuentas, permisos, servicio en vivo, repertorio, transposición, importación, calendario y chat. También comprueban la reutilización del visor y simulan la recepción de notificaciones web.

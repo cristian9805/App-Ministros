@@ -20,6 +20,12 @@ test('leaves the existing live service active if storage receives two starts', (
     const active = store.getActive();
     assert.equal(store.start(), false);
     assert.deepEqual(store.getActive(), active);
+    assert.equal(store.setTone(active.id, 'A'), true);
+    assert.equal(store.setTone(active.id, 'A'), false);
+    assert.equal(store.setTone(active.id, 'G'), true);
+    assert.equal(store.getTone(active.id), 'G');
+    assert.equal(store.setTone(active.id, null), true);
+    assert.equal(store.setTone(active.id, null), false);
     store.end(active.id);
     assert.equal(store.start(), true);
     assert.notEqual(store.getActive().id, active.id);
@@ -328,6 +334,7 @@ test('edits the repertoire, orders the setlist and transposes a live song for si
     const joined = (await musician.next()).value.song;
     assert.equal(joined.tone, 'G');
     assert.equal(joined.capo, 2);
+    assert.equal(joined.revision, saved.revision + 1);
 
     const capo = { serviceId, songId: id, capo: 5 };
     assert.equal((await app.action('capo', ana.cookie, capo)).status, 403);

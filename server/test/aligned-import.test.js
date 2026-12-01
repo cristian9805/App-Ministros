@@ -42,6 +42,9 @@ test('adds imports directly to the current setlist and does not duplicate or rei
     const repertoire = createRepertoireStore(db);
     const before = repertoire.getSetlist();
     const draft = { ...makeImportDraft(example), title: 'Prueba de importación' };
+    assert.throws(() => repertoire.importSong('import-test', { ...draft, mode: 'invalid' }));
+    assert.equal(repertoire.get('import-test'), undefined);
+    assert.deepEqual(repertoire.getSetlist(), before);
     assert.equal(repertoire.importSong('import-test', draft), 'imported');
     const imported = repertoire.getSetlist();
     assert.deepEqual(imported.songIds, [...before.songIds, 'import-test']);

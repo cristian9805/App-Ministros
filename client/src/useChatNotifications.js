@@ -75,6 +75,7 @@ export function useChatNotifications(onSessionChange) {
   }, [attempt, onSessionChange, supported])
 
   async function toggle() {
+    if (!device || busy) return
     setBusy(true)
     setError('')
     const { registration, publicKey } = device
@@ -86,20 +87,18 @@ export function useChatNotifications(onSessionChange) {
           await subscription.unsubscribe().catch(() => {})
         }
         setEnabled(false)
-        const notices = await registration.getNotifications().catch(() => [])
+        const notices = await (registration.getNotifications?.().catch(() => []) ?? [])
         for (const notice of notices) {
           if (notice.tag === 'ministros-chat' || notice.tag.startsWith('ministros-chat:')) notice.close()
         }
-        return true
+        return
       }
       const subscription = await subscribeToNotifications(registration, publicKey)
       await updateChatNotifications({ action: 'enable', subscription: subscription.toJSON() })
       setEnabled(true)
-      return true
     } catch (error) {
       if (error.status === 401) onSessionChange(null)
       else setError(error.message)
-      return false
     } finally {
       setBusy(false)
     }

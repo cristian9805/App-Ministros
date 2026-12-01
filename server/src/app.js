@@ -184,9 +184,9 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     const capo = store.getCapo(service.id) ?? song.capo;
     if (projectedChart?.id !== song.id || projectedChart.revision !== song.revision ||
         projectedChart.tone !== tone || projectedChart.capo !== capo) {
-      projectedChart = { id: song.id, revision: song.revision, tone, capo, value: arrangeSong(song, tone, capo) };
+      projectedChart = { revision: song.revision, ...arrangeSong(song, tone, capo) };
     }
-    return { service, song: projectedChart.value };
+    return { service, song: projectedChart };
   }
 
   function stateEvent({ service: active, song }, user, catalog) {
@@ -254,7 +254,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   }
 
   async function login(request, response, previousToken) {
-    const { username, password } = (await readJson(request)) ?? {};
+    const { username, password } = await readJson(request);
     if (typeof username !== 'string' || !username.trim() || username.trim().length > 80 ||
         typeof password !== 'string' || password.length < 1 || password.length > 128) {
       throw new RequestError(400, 'Ingresa un usuario y una contraseña válidos.');
@@ -300,7 +300,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   }
 
   async function registerMember(request, response, token) {
-    const { name, username, position, password, confirmation } = (await readJson(request)) ?? {};
+    const { name, username, position, password, confirmation } = await readJson(request);
     if (auth.getSession(token)) throw new RequestError(409, 'Cierra sesión para crear otra cuenta.');
     const displayName = typeof name === 'string' ? name.trim().replace(/\s+/gu, ' ') : '';
     const memberPosition = typeof position === 'string' ? position.trim() : '';
@@ -474,7 +474,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         return;
       }
       if (!isTone(body.tone)) throw new RequestError(422, 'Elige un tono válido.');
-      store.setTone(active.id, body.tone === song.tone ? null : body.tone);
+      if (!store.setTone(active.id, body.tone === song.tone ? null : body.tone)) return;
     } else {
       store.end(active.id);
     }
@@ -509,7 +509,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         if (method === 'GET') return sendJson(response, 200, { publicKey: chatPush.publicKey });
         const body = await readJson(request, 8192);
         if (!auth.getSession(token)) throw new RequestError(401, 'Inicia sesión para continuar.');
-        const { action, endpoint } = body ?? {};
+        const { action, endpoint } = body;
         if (action === 'enable') {
           const subscription = validPushSubscription(body.subscription ?? {});
           if (!subscription) throw new RequestError(422, 'El servicio de notificaciones de este navegador no es compatible.');

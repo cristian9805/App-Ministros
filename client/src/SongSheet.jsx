@@ -30,7 +30,7 @@ function legacyLayout(sections) {
   const rows = []
   for (const { name, lines } of sections) {
     if (rows.length) rows.push({ parts: [], columns: 0 })
-    if (name) rows.push({ parts: [{ text: name }], columns: name.length, heading: true })
+    if (name) rows.push({ parts: [{ text: name }], columns: name.length })
     for (const line of lines) {
       const parts = []
       let lyrics = ''

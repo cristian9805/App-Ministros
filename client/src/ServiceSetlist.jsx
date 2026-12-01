@@ -69,14 +69,14 @@ export default function ServiceSetlist({ service, setlist, repertoire, disabled,
   return (
     <section className="setlist-panel" aria-labelledby="setlist-title">
       <PageHeading id="setlist-title" title="Canciones">
-        {!readOnly && <IconButton icon="upload" label="Importar canción" className="button-main" disabled={busy} onClick={onImport} />}
+        {!readOnly && <IconButton icon="plus" label="Añadir canción" className="button-main" disabled={busy} onClick={onImport} />}
       </PageHeading>
       <div className="setlist-search">
         <input type="search" aria-label="Canción, cantante o agrupación" placeholder="Canción, cantante o agrupación"
           value={query} onChange={(event) => setQuery(event.target.value)} disabled={Boolean(drag)} />
       </div>
       {visibleIds.length ? (
-        <ol ref={list} className={drag ? 'panel panel-list setlist-reordering' : 'panel panel-list'} aria-label="Lista del servicio">
+        <ol ref={list} className={drag ? 'setlist-list setlist-reordering' : 'setlist-list'} aria-label="Lista del servicio">
           {visibleIds.map((id, index) => {
             const song = songsById.get(id)
             const selected = service?.songId === id
@@ -86,8 +86,11 @@ export default function ServiceSetlist({ service, setlist, repertoire, disabled,
                 style={{ '--setlist-offset': `${offsetAt(index)}px` }}>
                 <div className="row-text setlist-song">
                   <strong>{song.title}</strong>
-              <small>{song.artist && `${song.artist} · `}{formatSongKey(song.tone, song.mode)}</small>
-                  {selected && <span className="badge success">En pantalla</span>}
+                  <div className="setlist-song-meta">
+                    <span className="badge setlist-tone" title="Tonalidad">{formatSongKey(song.tone, song.mode)}</span>
+                    {song.artist && <small>{song.artist}</small>}
+                    {selected && <span className="badge success">En pantalla</span>}
+                  </div>
                 </div>
                 {readOnly ? (
                   <IconButton icon="details" label={'Ver detalles de ' + song.title} onClick={() => onDetails(song)} />

@@ -12,7 +12,7 @@ let pendingChatNotification = Promise.resolve()
 
 async function showChatNotification(message) {
   const tag = message.authorId ? `${chatTag}:${message.authorId}` : chatTag
-  const [previous] = await self.registration.getNotifications({ tag }).catch(() => [])
+  const [previous] = await (self.registration.getNotifications?.({ tag }).catch(() => []) ?? [])
   const latest = {
     id: message.id,
     author: message.author || 'Ministros',
@@ -33,7 +33,12 @@ async function showChatNotification(message) {
 }
 
 self.addEventListener('push', (event) => {
-  const message = event.data?.json()
+  let message
+  try {
+    message = event.data?.json()
+  } catch {
+    return
+  }
   if (message?.type === 'member') {
     event.waitUntil(self.registration.showNotification('Nuevo miembro en Ministros', {
       body: `${message.name} se unió como ${message.position}.`,

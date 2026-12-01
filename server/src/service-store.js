@@ -39,6 +39,7 @@ export function createServiceStore(db) {
   const updateTone = db.prepare(`
     INSERT INTO service_tones (service_id, tone) VALUES (?, ?)
     ON CONFLICT(service_id) DO UPDATE SET tone = excluded.tone
+    WHERE service_tones.tone <> excluded.tone
   `);
   const findCapo = db.prepare('SELECT capo_override AS capo FROM services WHERE id = ?');
   const updateCapo = db.prepare('UPDATE services SET capo_override = ? WHERE id = ? AND ended_at IS NULL AND capo_override IS NOT ?');
@@ -77,8 +78,7 @@ export function createServiceStore(db) {
       return findTone.get(serviceId)?.tone;
     },
     setTone(serviceId, tone) {
-      if (tone) updateTone.run(serviceId, tone);
-      else removeTone.run(serviceId);
+      return (tone ? updateTone.run(serviceId, tone) : removeTone.run(serviceId)).changes > 0;
     },
     getCapo(serviceId) {
       return findCapo.get(serviceId)?.capo;

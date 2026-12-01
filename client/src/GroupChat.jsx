@@ -23,6 +23,7 @@ export default function GroupChat({ user, connected, chatVersion, readId, onSess
   const [ready, setReady] = useState(false)
   const [hasOlder, setHasOlder] = useState(false)
   const [loadingOlder, setLoadingOlder] = useState(false)
+  const [olderError, setOlderError] = useState('')
   const [loadError, setLoadError] = useState('')
   const [sendError, setSendError] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -166,10 +167,11 @@ export default function GroupChat({ user, connected, chatVersion, readId, onSess
   }
 
   async function loadOlder() {
+    if (!connected || loadingOlder || !messages.length) return
     const controller = new AbortController()
     request.current = controller
     setLoadingOlder(true)
-    setLoadError('')
+    setOlderError('')
     try {
       const result = await getChatMessages({ before: messages[0].id }, controller.signal)
       if (controller.signal.aborted) return
@@ -180,7 +182,7 @@ export default function GroupChat({ user, connected, chatVersion, readId, onSess
     } catch (error) {
       if (controller.signal.aborted) return
       if (error.status === 401) onSessionChange(null)
-      else setLoadError(error.message)
+      else setOlderError(error.message)
     } finally {
       if (!controller.signal.aborted) setLoadingOlder(false)
     }
@@ -242,9 +244,10 @@ export default function GroupChat({ user, connected, chatVersion, readId, onSess
           follow.current = box.scrollHeight - box.scrollTop - box.clientHeight < 48
           markVisibleMessages()
         }}>
+          {olderError && <p className="chat-status" role="alert">{olderError}</p>}
           {hasOlder && (
             <button type="button" className="button button-quiet chat-older" onClick={loadOlder} disabled={loadingOlder || !connected}>
-              {loadingOlder ? 'Cargando…' : 'Mensajes anteriores'}
+              {loadingOlder ? 'Cargando…' : olderError ? 'Reintentar mensajes anteriores' : 'Mensajes anteriores'}
             </button>
           )}
           {loadError && (

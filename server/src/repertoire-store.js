@@ -60,7 +60,7 @@ export function createRepertoireStore(db) {
 
   const list = db.prepare('SELECT id, title, artist, tone, mode FROM repertoire ORDER BY title COLLATE NOCASE, id');
   const find = db.prepare('SELECT * FROM repertoire WHERE id = ?');
-  const importSong = db.prepare('INSERT OR IGNORE INTO repertoire (id, title, artist, tone, mode, capo, source) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const insertSong = db.prepare('INSERT INTO repertoire (id, title, artist, tone, mode, capo, source) VALUES (?, ?, ?, ?, ?, ?, ?)');
   const update = db.prepare(`
     UPDATE repertoire SET title = ?, artist = COALESCE(?, artist), tone = ?, mode = ?, capo = COALESCE(?, capo),
       source = ?, revision = revision + 1
@@ -88,8 +88,8 @@ export function createRepertoireStore(db) {
           if (songIds.length >= setlistLimit) {
             result = 'full';
           } else {
-            importSong.run(id, title, artist, tone, mode, capo, source);
-            writeSetlist([...songIds, id], revision);
+            insertSong.run(id, title, artist, tone, mode, capo, source);
+            if (!writeSetlist([...songIds, id], revision)) throw new Error('La lista cambió durante la importación.');
             result = 'imported';
           }
         }

@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { mergeLiveSnapshot } from '../../client/src/live-snapshot.js';
+
+test('reuses only an unchanged projection and does not restore a withdrawn catalog', () => {
+  const song = { id: 'ensayo', revision: 3, tone: 'G', capo: 0 };
+  const previous = { service: { song }, setlist: { revision: 7 }, repertoire: [] };
+  const incoming = { service: { song: { ...song }, joined: true }, setlist: { revision: 6 } };
+  const next = mergeLiveSnapshot(previous, incoming);
+  assert.equal(next.service.song, song);
+  assert.equal(next.service.joined, true);
+  assert.equal(next.setlist, previous.setlist);
+  for (const change of [{ revision: 4 }, { tone: 'A' }, { capo: 2 }, { revision: undefined }]) {
+    const updatedSong = { ...song, ...change };
+    const update = { service: { song: updatedSong }, setlist: { revision: 7 } };
+    assert.equal(mergeLiveSnapshot(previous, update).service.song, updatedSong);
+  }
+  assert.deepEqual(mergeLiveSnapshot(previous, { service: null }), { service: null });
+});
+
+test('delivers chat push without reading previous notifications and ignores malformed payloads', async () => {
+  const handlers = new Map();
+  const notices = [];
+  const source = readFileSync(new URL('../../client/public/sw.js', import.meta.url), 'utf8');
+  runInNewContext(source, {
+    self: {
+      addEventListener: (name, handler) => handlers.set(name, handler),
+      registration: {
+        async showNotification(title, options) { notices.push({ title, body: options.body }); },
+      },
+    },
+  });
+
+  const push = handlers.get('push');
+  push({ data: { json: () => { throw new SyntaxError('invalid JSON'); } } });
+  const jobs = [];
+  push({
+    data: { json: () => ({ type: 'chat', id: 1, author: 'Ana', body: 'Ensayo a las siete' }) },
+    waitUntil: (job) => jobs.push(job),
+  });
+  await Promise.all(jobs);
+  assert.deepEqual(notices, [{ title: 'Ana', body: 'Ensayo a las siete' }]);
+});

@@ -33,12 +33,14 @@ export function useSetlistDrag({ revision, disabled, move }) {
     const rows = Array.from(list.current.children, (row) => row.getBoundingClientRect())
     const row = rows[index]
     if (!row) return
+    // Las filas desplazadas dejan espacio tanto para la tarjeta como para su separación.
+    const slotHeight = row.height + (Number.parseFloat(getComputedStyle(list.current).rowGap) || 0)
     event.currentTarget.setPointerCapture(event.pointerId)
     gesture.current = {
-      pointerId: event.pointerId, revision, index, target: index, rows, height: row.height,
+      pointerId: event.pointerId, revision, index, target: index, rows, height: row.height, slotHeight,
       scroll: window.scrollY, startY: event.clientY, pointerY: event.clientY, offset: 0,
     }
-    setDrag({ index, target: index, height: row.height, offset: 0 })
+    setDrag({ index, target: index, slotHeight, offset: 0 })
   }
 
   function track() {
@@ -54,7 +56,7 @@ export function useSetlistDrag({ revision, disabled, move }) {
     if (target !== active.target || offset !== active.offset) {
       active.target = target
       active.offset = offset
-      setDrag({ index: active.index, target, height: active.height, offset })
+      setDrag({ index: active.index, target, slotHeight: active.slotHeight, offset })
     }
   }
 
@@ -102,8 +104,8 @@ export function useSetlistDrag({ revision, disabled, move }) {
   function offsetAt(index) {
     if (!drag) return 0
     if (index === drag.index) return drag.offset
-    if (index > drag.index && index <= drag.target) return -drag.height
-    if (index < drag.index && index >= drag.target) return drag.height
+    if (index > drag.index && index <= drag.target) return -drag.slotHeight
+    if (index < drag.index && index >= drag.target) return drag.slotHeight
     return 0
   }
 
