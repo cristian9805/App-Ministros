@@ -37,7 +37,9 @@ export function createCalendarStore(db) {
       cover_type TEXT,
       cover BLOB,
       cover_thumbnail BLOB,
-      revision INTEGER NOT NULL DEFAULT 1
+      revision INTEGER NOT NULL DEFAULT 1,
+      song_ids TEXT NOT NULL DEFAULT '[]',
+      setlist_revision INTEGER NOT NULL DEFAULT 1
     ) STRICT;
     CREATE INDEX IF NOT EXISTS calendar_starts_at ON calendar_events (starts_at);
   `);
@@ -47,6 +49,12 @@ export function createCalendarStore(db) {
   }
   if (!columns.includes('revision')) {
     db.exec('ALTER TABLE calendar_events ADD COLUMN revision INTEGER NOT NULL DEFAULT 1');
+  }
+  if (!columns.includes('song_ids')) {
+    db.exec("ALTER TABLE calendar_events ADD COLUMN song_ids TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!columns.includes('setlist_revision')) {
+    db.exec('ALTER TABLE calendar_events ADD COLUMN setlist_revision INTEGER NOT NULL DEFAULT 1');
   }
   const list = db.prepare(`SELECT ${fields} FROM calendar_events WHERE ${visibleTo} ORDER BY starts_at, id`);
   const findCover = db.prepare(`
@@ -70,9 +78,24 @@ export function createCalendarStore(db) {
     WHERE id = :id AND revision = :revision RETURNING ${fields}
   `);
   const exists = db.prepare('SELECT 1 FROM calendar_events WHERE id = ?');
+  const findSetlist = db.prepare(`
+    SELECT name, participant_ids, song_ids, setlist_revision FROM calendar_events WHERE id = ? AND ${visibleTo}
+  `);
+  const updateSetlist = db.prepare(`
+    UPDATE calendar_events SET song_ids = ?, setlist_revision = setlist_revision + 1
+    WHERE id = ? AND setlist_revision = ?
+  `);
   const remove = db.prepare('DELETE FROM calendar_events WHERE id = ? AND revision = ?');
 
   return {
+    getSetlist(id, userId) {
+      const row = findSetlist.get(id, userId, userId);
+      return row && { name: row.name, participantIds: JSON.parse(row.participant_ids),
+        songIds: JSON.parse(row.song_ids), revision: row.setlist_revision };
+    },
+    updateSetlist(id, songIds, revision) {
+      return updateSetlist.run(JSON.stringify(songIds), id, revision).changes > 0;
+    },
     list(userId, now = Date.now()) {
       const events = list.all(userId, userId).map(eventFromRow);
       const next = events.find((event) => event.startsAt >= now);

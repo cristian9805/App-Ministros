@@ -43,6 +43,9 @@
 .connection.online::before { background: var(--accent); }
 
 .layout { padding: 1.3rem 0 3.5rem; }
+.page-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; }
+.page-heading h1 { font-size: clamp(1.7rem, 6vw, 2.5rem); line-height: 1.15; }
+.layout > .page-heading { margin-bottom: 1rem; }
 .musician-layout { max-width: 820px; }
 .account-bar {
   flex-wrap: wrap;
@@ -70,7 +73,7 @@
   box-shadow: 0 8px 24px #0004;
 }
 .banner-content { max-width: 42rem; }
-.service-banner h1 { margin-block: .75rem .4rem; }
+.service-banner h2 { margin-block: .75rem .4rem; font-size: clamp(1.5rem, 4.5vw, 2.4rem); line-height: 1.15; }
 h1 { font-size: clamp(1.85rem, 5vw, 3.25rem); line-height: 1.08; letter-spacing: -.045em; }
 .service-banner p { color: var(--muted); }
 .badge {
@@ -190,8 +193,8 @@ h1 { font-size: clamp(1.85rem, 5vw, 3.25rem); line-height: 1.08; letter-spacing:
   flex-wrap: wrap;
   gap: .5rem;
 }
-.setlist-empty { padding: 1rem 1.25rem; }
-.setlist-search { padding: .75rem 1.25rem; }
+.setlist-panel { display: grid; gap: 1rem; }
+.setlist-empty { color: var(--muted); }
 .setlist-search input {
   width: 100%;
   min-height: 44px;

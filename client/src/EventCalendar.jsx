@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { createCalendarEvent, deleteCalendarEvent, getCalendar, getCalendarReminders, updateCalendarEvent } from './api.js'
+import { createCalendarEvent, deleteCalendarEvent, getCalendar, updateCalendarEvent } from './api.js'
 import { detectCalendarPlatform, googleCalendarUrl, openCalendarFile } from './calendar-export.js'
 import { eventCoverAccept, eventCoverLimit, prepareEventCover } from './event-cover.js'
+import EventSetlist from './EventSetlist.jsx'
 import IconButton from './IconButton.jsx'
+import PageHeading from './PageHeading.jsx'
 import './EventCalendar.css'
 
 const reminderOptions = new Map([[15, '15 minutos antes'], [30, '30 minutos antes'],
@@ -108,7 +110,7 @@ function EventForm({ musicians, original, onClose, onSave, onDelete }) {
           </fieldset>
           <fieldset className="event-options">
             <legend>Recordatorios</legend>
-            <p className="meta">Los participantes los verán al abrir la app.</p>
+            <p className="meta">Se usan al agregar el evento al calendario del teléfono.</p>
             {[...reminderOptions].map(([minutes, label]) => (
               <label key={minutes}><input type="checkbox" name="reminder" value={minutes} defaultChecked={original?.reminderMinutes.includes(minutes)} />{label}</label>
             ))}
@@ -163,7 +165,7 @@ function CalendarAction({ event, reminderLabels }) {
   )
 }
 
-function EventCard({ event, musicians, featured = false, onEdit, accent }) {
+function EventCard({ event, musicians, featured = false, onEdit, onSetlist, accent }) {
   const participants = musicians?.filter(({ id }) => event.participantIds.includes(id))
   const reminderLabels = event.reminderMinutes.map((minutes) => reminderOptions.get(minutes)).join(', ')
   return (
@@ -181,19 +183,22 @@ function EventCard({ event, musicians, featured = false, onEdit, accent }) {
         <time dateTime={new Date(event.startsAt).toISOString()}>{eventDate.format(event.startsAt)}</time>
         <p className="meta">{event.location}</p>
         {participants?.length > 0 && <p className="meta">{participants.map(({ name }) => name).join(', ')}</p>}
-        {reminderLabels && <p className="meta">Recordatorios · {reminderLabels}</p>}
-        <CalendarAction event={event} reminderLabels={reminderLabels} />
+        <div className="editor-actions event-card-actions">
+          <button type="button" className="button button-quiet" onClick={() => onSetlist(event)}>Canciones del evento</button>
+          <CalendarAction event={event} reminderLabels={reminderLabels} />
+        </div>
       </div>
     </li>
   )
 }
 
-export default function EventCalendar({ musicians, onSessionChange }) {
+export default function EventCalendar({ musicians, startDisabled, onStarted, onSessionChange }) {
   const [events, setEvents] = useState(null)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [query, setQuery] = useState('')
   const [editor, setEditor] = useState(null)
+  const [eventSetlist, setEventSetlist] = useState(null)
   const [now, setNow] = useState(Date.now)
 
   useEffect(() => {
@@ -257,13 +262,12 @@ export default function EventCalendar({ musicians, onSessionChange }) {
 
   return (
     <section className="event-calendar" aria-labelledby="calendar-title">
-      <header className="event-header">
-        <h1 id="calendar-title">Eventos</h1>
+      <PageHeading id="calendar-title" title="Eventos">
         {musicians && hasUpcoming && (
           <button type="button" className="button button-main" onClick={() => setEditor({})}>Crear evento</button>
         )}
-      </header>
-      <div className="setlist-search event-search">
+      </PageHeading>
+      <div className="setlist-search">
         <input type="search" aria-label="Buscar eventos" value={query} placeholder="Buscar por nombre o ubicación"
           onChange={(event) => setQuery(event.target.value)} />
       </div>
@@ -277,7 +281,7 @@ export default function EventCalendar({ musicians, onSessionChange }) {
           {upcoming.length > 0 ? (
             <ul className="event-list" aria-label="Próximos eventos">
               {upcoming.map((event, index) => (
-                <EventCard key={event.id} event={event} musicians={musicians} featured={index === 0} onEdit={setEditor}
+                <EventCard key={event.id} event={event} musicians={musicians} featured={index === 0} onEdit={setEditor} onSetlist={setEventSetlist}
                   accent={accents.get(event.id)} />
               ))}
             </ul>
@@ -294,7 +298,8 @@ export default function EventCalendar({ musicians, onSessionChange }) {
             {past.length > 0 ? (
               <ul className="event-list">
                 {past.map((event) => (
-                  <EventCard key={event.id} event={event} musicians={musicians} onEdit={setEditor} accent={accents.get(event.id)} />
+                  <EventCard key={event.id} event={event} musicians={musicians} onEdit={setEditor}
+                    onSetlist={setEventSetlist} accent={accents.get(event.id)} />
                 ))}
               </ul>
             ) : !term && <p className="meta">Todavía no hay eventos pasados.</p>}
@@ -303,42 +308,8 @@ export default function EventCalendar({ musicians, onSessionChange }) {
       )}
       {editor && <EventForm musicians={musicians} original={editor.id ? editor : undefined} onClose={() => setEditor(null)}
         onSave={save} onDelete={remove} />}
+      {eventSetlist && <EventSetlist event={eventSetlist} canEdit={Boolean(musicians)} startDisabled={startDisabled}
+        onClose={() => setEventSetlist(null)} onStarted={onStarted} onSessionChange={onSessionChange} />}
     </section>
-  )
-}
-
-export function EventReminders() {
-  const [reminders, setReminders] = useState([])
-
-  useEffect(() => {
-    const controller = new AbortController()
-    let timer
-    async function refresh() {
-      // Programa la siguiente consulta después de la actual para que nunca se superpongan.
-      try {
-        const next = await getCalendarReminders(controller.signal)
-        if (!controller.signal.aborted) setReminders(next)
-      } catch {
-        if (!controller.signal.aborted) setReminders([])
-      } finally {
-        if (!controller.signal.aborted) timer = setTimeout(refresh, 30_000)
-      }
-    }
-    refresh()
-    return () => {
-      controller.abort()
-      clearTimeout(timer)
-    }
-  }, [])
-
-  return (
-    <div aria-live="polite" className="event-reminders">
-      {reminders.map(({ id, name, startsAt, minutes }) => (
-        <p key={id} className="panel event-reminder">
-          <strong>Recordatorio · {name}</strong>
-          <span className="meta">{eventDate.format(startsAt)} · {reminderOptions.get(minutes)}</span>
-        </p>
-      ))}
-    </div>
   )
 }

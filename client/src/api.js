@@ -11,16 +11,26 @@ async function requestJson(url, options) {
   return data
 }
 
-function post(url, body = {}) {
+function post(url, body = {}, signal) {
   return requestJson(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal,
   })
 }
 
 export function getSession(signal) {
   return requestJson('/api/session', { signal })
+}
+
+export function getChatMessages(cursor, signal) {
+  const query = new URLSearchParams(cursor)
+  return requestJson('/api/chat?' + query, { signal })
+}
+
+export function sendChatMessage(text, clientId) {
+  return post('/api/chat', { text, clientId })
 }
 
 export function login(username, password) {
@@ -31,12 +41,28 @@ export function logout() {
   return post('/api/logout')
 }
 
-export function sendAction(action, body) {
-  return post(`/api/service/${action}`, body)
+export function sendAction(action, body, signal) {
+  return post(`/api/service/${action}`, body, signal)
 }
 
 export function getSong(id, signal) {
   return requestJson(`/api/repertoire/songs/${id}`, { signal })
+}
+
+export function getSongDetails(id, signal) {
+  return requestJson('/api/service/songs/' + encodeURIComponent(id), { signal })
+}
+
+export function getEventSetlist(eventId, signal) {
+  return requestJson('/api/calendar/' + encodeURIComponent(eventId) + '/setlist', { signal })
+}
+
+export function saveEventSetlist(eventId, data) {
+  return post('/api/calendar/' + encodeURIComponent(eventId) + '/setlist', data)
+}
+
+export function getEventSong(eventId, songId, signal) {
+  return requestJson('/api/calendar/' + encodeURIComponent(eventId) + '/songs/' + encodeURIComponent(songId), { signal })
 }
 
 export function saveSong(id, song) {
@@ -79,6 +105,3 @@ export function deleteCalendarEvent(id, revision) {
   return post('/api/calendar/' + id + '/delete', { revision })
 }
 
-export function getCalendarReminders(signal) {
-  return requestJson('/api/calendar/reminders', { signal })
-}

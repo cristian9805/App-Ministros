@@ -94,6 +94,7 @@ async function* states(app, cookie, includeCatalog = false) {
     while ((boundary = buffer.indexOf('\n\n')) !== -1) {
       const message = buffer.slice(0, boundary);
       buffer = buffer.slice(boundary + 2);
+      if (message.startsWith('event:')) continue;
       const data = message.split('\n').find((line) => line.startsWith('data: '));
       if (data) {
         const state = JSON.parse(data.slice(6));
@@ -207,6 +208,8 @@ test('requires a valid session and invitation and blocks conductor actions for m
     const guest = await app.login('invitado');
     assert.equal(guest.session.invited, false);
     assert.deepEqual(guest.session.tones, []);
+    assert.deepEqual((await states(app, guest.cookie, true).next()).value, { service: null });
+    assert.equal((await app.request('/api/service/songs/nuevo-dia', undefined, guest.cookie)).status, 403);
     assert.equal((await app.request('/api/service/start', {}, admin.cookie, 'https://other.example')).status, 403);
     const insecureOrigin = await app.request('/api/service/start', {}, admin.cookie, app.url);
     assert.equal(insecureOrigin.status, 403);
@@ -295,6 +298,19 @@ test('edits the repertoire, orders the setlist and transposes a live song for si
     const songIds = [id, 'nuevo-dia'];
     assert.equal((await send('setlist', { songIds, revision: initial.setlist.revision })).status, 204);
     assert.equal((await send('setlist', initial.setlist)).status, 409);
+    const readOnly = (await states(app, ana.cookie, true).next()).value;
+    assert.equal(readOnly.service, null);
+    assert.deepEqual(readOnly.setlist.songIds, songIds);
+    assert.deepEqual(readOnly.repertoire.map((song) => song.id).sort(), [...songIds].sort());
+    assert.ok(readOnly.repertoire.every((song) => !Object.hasOwn(song, 'source')));
+    const detailsPath = '/api/service/songs/' + id;
+    assert.equal((await app.request(detailsPath)).status, 401);
+    assert.equal((await app.request('/api/service/songs/en-tu-presencia', undefined, ana.cookie)).status, 404);
+    const details = await (await app.request(detailsPath, undefined, ana.cookie)).json();
+    assert.equal(details.title, edited.title);
+    assert.equal(details.sections[0].lines[0][1].chord, 'C/E');
+    assert.equal((await app.request(detailsPath, edited, ana.cookie)).status, 404);
+    assert.equal((await send('setlist', { songIds, revision: readOnly.setlist.revision }, ana.cookie)).status, 403);
     assert.equal((await app.action('start', admin.cookie)).status, 204);
     const coordinator = states(app, admin.cookie, true);
     const active = (await coordinator.next()).value;
@@ -334,8 +350,11 @@ test('edits the repertoire, orders the setlist and transposes a live song for si
       [{ lyric: 'Canta al ', chord: 'E' }, { lyric: 'Señor', chord: 'B/D#' }],
       [{ lyric: 'Hosanna, ', chord: 'C#m' }, { lyric: 'amén.', chord: 'A' }],
     ]);
-    assert.equal((await (await send('songs/' + id)).json()).source, chart.source);
-    assert.equal((await (await send('songs/' + id)).json()).tone, 'G');
+    const original = await (await send('songs/' + id)).json();
+    assert.equal(original.source, chart.source);
+    assert.equal(original.tone, 'G');
+    assert.equal(original.capo, 2);
+    assert.equal(original.revision, saved.revision + 1);
     await app.close();
 
     app = await openApp(database);
@@ -344,12 +363,18 @@ test('edits the repertoire, orders the setlist and transposes a live song for si
     assert.equal(restored.service.song.tone, 'A');
     assert.equal(restored.service.song.capo, 5);
     assert.equal((await app.action('capo', admin.cookie, { ...capo, capo: 0 })).status, 204);
-    assert.equal((await (await send('songs/' + id)).json()).capo, 0);
+    assert.equal((await (await send('songs/' + id)).json()).capo, 2);
     const withoutCapo = (await states(app, ana.cookie).next()).value.song;
     assert.equal(withoutCapo.shapeToneLabel, 'A');
     assert.equal(withoutCapo.sections[0].lines[0][1].chord, 'E/G#');
     assert.equal((await app.action('song', admin.cookie, { serviceId, songId: 'nuevo-dia' })).status, 204);
-    assert.equal((await states(app, ana.cookie).next()).value.song.tone, 'G');
+    const nextSong = (await states(app, ana.cookie).next()).value.song;
+    assert.equal(nextSong.tone, 'G');
+    assert.equal(nextSong.capo, 0);
+    assert.equal((await app.action('song', admin.cookie, { serviceId, songId: id })).status, 204);
+    const originalProjection = (await states(app, ana.cookie).next()).value.song;
+    assert.deepEqual(originalProjection, joined);
+    assert.deepEqual(await (await send('songs/' + id)).json(), original);
   } finally {
     await app.close();
   }
@@ -443,6 +468,131 @@ test('stores upcoming and past calendar events, covers and participant reminders
     assert.deepEqual(await (await app.request(endpoint + '/reminders', undefined, daniel)).json(), []);
     assert.deepEqual((await (await app.request(endpoint, undefined, coordinator)).json()).map(({ name }) => name),
       ['Servicio anterior']);
+  } finally {
+    await app.close();
+  }
+});
+
+test('plans independent event setlists and starts a private live copy without replacing the default list', async (t) => {
+  const database = await fixture(t, [['cristian', 'coordinator'], ['ana', 'musician'], ['daniel', 'musician']]);
+  let app = await openApp(database);
+  try {
+    const admin = (await app.login('cristian')).cookie;
+    const ana = (await app.login('ana')).cookie;
+    const daniel = (await app.login('daniel')).cookie;
+    const event = { name: 'Ensayo', location: 'Templo', date: '2026-12-06', time: '19:00',
+      participantIds: ['ana'], reminderMinutes: [] };
+    const first = await (await app.request('/api/calendar', event, admin)).json();
+    const second = await (await app.request('/api/calendar', { ...event, name: 'Domingo', participantIds: ['daniel'] }, admin)).json();
+    const endpoint = '/api/calendar/' + first.id;
+    const other = '/api/calendar/' + second.id + '/setlist';
+    const path = endpoint + '/setlist';
+    const chart = endpoint + '/songs/en-tu-presencia';
+    const initial = (await states(app, admin, true).next()).value.setlist;
+    const manual = ['nuevo-dia'];
+    assert.equal((await app.request('/api/repertoire/setlist', { songIds: manual, revision: initial.revision }, admin)).status, 204);
+    const plan = { songIds: ['en-tu-presencia', 'nuevo-dia'], revision: 1 };
+    assert.equal((await app.action('start', admin, { eventId: first.id })).status, 422);
+    assert.equal((await app.request(path, plan, ana)).status, 403);
+    assert.equal((await app.request(path, undefined, daniel)).status, 404);
+    assert.equal((await app.request(path, { ...plan, songIds: ['unknown'] }, admin)).status, 422);
+    assert.equal((await app.request(path, plan, admin)).status, 200);
+    assert.equal((await app.request(path, plan, admin)).status, 409);
+    const visible = await (await app.request(path, undefined, ana)).json();
+    assert.deepEqual(visible.songIds, plan.songIds);
+    assert.equal(visible.repertoire.length, 2);
+    assert.equal((await app.request(chart, undefined, ana)).status, 200);
+    assert.equal((await app.request(chart, undefined, daniel)).status, 404);
+    assert.deepEqual((await (await app.request(other, undefined, admin)).json()).songIds, []);
+
+    assert.equal((await app.action('start', ana, { eventId: first.id })).status, 403);
+    assert.equal((await app.action('start', admin, { eventId: first.id, setlistRevision: plan.revision })).status, 409);
+    assert.equal((await app.action('start', admin, { eventId: first.id, setlistRevision: visible.revision })).status, 204);
+    const live = (await states(app, admin, true).next()).value;
+    const id = live.service.id;
+    assert.equal(live.service.event.name, 'Ensayo');
+    assert.deepEqual(live.setlist.songIds, plan.songIds);
+    assert.equal(live.setlist.serviceId, id);
+    assert.equal((await app.action('start', admin, { eventId: first.id })).status, 204);
+    assert.equal((await app.action('start', admin, { eventId: second.id })).status, 409);
+    const excluded = (await states(app, daniel, true).next()).value;
+    assert.equal(excluded.service, null);
+    assert.deepEqual(excluded.setlist.songIds, manual);
+    assert.equal((await app.action('join', daniel, { serviceId: id })).status, 403);
+    assert.equal((await app.request('/api/service/songs/en-tu-presencia', undefined, daniel)).status, 404);
+    assert.equal((await app.action('join', ana, { serviceId: id })).status, 204);
+    const scope = { serviceId: id, revision: live.setlist.revision };
+    assert.equal((await app.request('/api/repertoire/setlist', { songIds: manual, revision: scope.revision }, admin)).status, 409);
+    assert.equal((await app.request('/api/repertoire/setlist', { songIds: [...plan.songIds].reverse(), ...scope }, admin)).status, 204);
+    assert.equal((await app.action('song', admin, { serviceId: id, songId: 'en-tu-presencia' })).status, 204);
+    await app.close();
+    app = await openApp(database);
+    const restored = (await states(app, ana, true).next()).value;
+    assert.equal(restored.service.song.id, 'en-tu-presencia');
+    assert.deepEqual(restored.setlist.songIds, [...plan.songIds].reverse());
+    assert.equal((await app.action('end', admin, { serviceId: id })).status, 204);
+    assert.deepEqual((await states(app, admin, true).next()).value.setlist.songIds, manual);
+    assert.deepEqual((await (await app.request(path, undefined, ana)).json()).songIds, plan.songIds);
+  } finally {
+    await app.close();
+  }
+});
+
+test('shares a private group chat through live notices and preserves ordered history across restarts', async (t) => {
+  const database = await fixture(t, [['cristian', 'coordinator'], ['ana', 'musician'], ['invitado', 'musician']]);
+  let app = await openApp(database);
+  try {
+    const admin = (await app.login('cristian')).cookie;
+    const ana = (await app.login('ana')).cookie;
+    const guest = (await app.login('invitado')).cookie;
+    const endpoint = '/api/chat';
+    const payload = { text: '  Hola, equipo  ', clientId: 'a'.repeat(32), authorId: 'invitado' };
+    assert.equal((await app.request(endpoint)).status, 401);
+    assert.equal((await app.request(endpoint, undefined, guest)).status, 403);
+    assert.equal((await app.request(endpoint, payload, guest)).status, 403);
+    assert.equal((await app.request(endpoint, { ...payload, text: '   ' }, admin)).status, 422);
+    assert.equal((await app.request(endpoint + '?before=2&after=1', undefined, ana)).status, 422);
+
+    const stream = await app.request('/api/events', undefined, ana);
+    const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
+    try {
+      const posted = await app.request(endpoint, payload, admin);
+      assert.equal(posted.status, 201);
+      const first = await posted.json();
+      assert.equal(first.authorId, 'cristian');
+      assert.equal(first.body, 'Hola, equipo');
+      let chunk = '';
+      while (!chunk.includes('event: chat\ndata: 1\n\n')) {
+        const next = await reader.read();
+        assert.equal(next.done, false);
+        chunk += next.value;
+      }
+      assert.match(chunk, /"service":null/u);
+      const retry = await app.request(endpoint, payload, admin);
+      assert.equal(retry.status, 200);
+      assert.deepEqual(await retry.json(), first);
+      const reply = await app.request(endpoint, { ...payload, text: 'Aquí estamos' }, ana);
+      assert.equal(reply.status, 201);
+      assert.equal((await reply.json()).authorId, 'ana');
+    } finally {
+      await reader.cancel();
+    }
+
+    for (let index = 0; index < 60; index++) {
+      const clientId = index.toString(16).padStart(32, '0');
+      assert.equal((await app.request(endpoint, { text: 'Mensaje ' + index, clientId }, admin)).status, 201);
+    }
+    const page = await (await app.request(endpoint, undefined, ana)).json();
+    assert.equal(page.messages.length, 60);
+    assert.equal(page.hasMore, true);
+    const earlier = await (await app.request(endpoint + '?before=' + page.messages[0].id, undefined, ana)).json();
+    assert.deepEqual(earlier.messages.map(({ body }) => body), ['Hola, equipo', 'Aquí estamos']);
+    assert.equal(earlier.hasMore, false);
+    await app.close();
+    app = await openApp(database);
+    const catchup = await (await app.request(endpoint + '?after=' + (page.messages.at(-1).id - 1), undefined, ana)).json();
+    assert.deepEqual(catchup.messages, [page.messages.at(-1)]);
+    assert.equal(catchup.hasMore, false);
   } finally {
     await app.close();
   }

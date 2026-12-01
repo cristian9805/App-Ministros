@@ -1,7 +1,4 @@
 .event-calendar { display: grid; gap: 1rem; }
-.event-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; }
-.event-header h1 { font-size: clamp(1.7rem, 6vw, 2.5rem); line-height: 1.15; }
-.event-search.setlist-search { padding: 0; }
 .event-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
@@ -25,18 +22,27 @@
 .event-calendar-export summary { width: fit-content; align-content: center; cursor: pointer; }
 .event-calendar-export summary:hover, a.calendar-action:hover { background: var(--surface-hover); }
 .event-calendar-links { display: flex; flex-wrap: wrap; gap: .45rem; margin: .55rem 0 .35rem; }
+.event-card-actions { margin-top: .35rem; align-items: flex-start; }
+.event-card-actions .event-calendar-export { margin-top: 0; }
+.event-setlist { display: grid; gap: 1rem; }
+.event-setlist .event-song-picker {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: .5rem;
+}
+.event-song-row { flex-wrap: wrap; justify-content: space-between; gap: .5rem; padding: .6rem 0; }
 .calendar-action { justify-self: start; }
 a.calendar-action { display: inline-flex; align-items: center; text-decoration: none; }
-.event-card-featured, .event-empty {
-  display: grid;
-  gap: 1rem;
-  padding: clamp(1rem, 4vw, 2rem) 0;
-}
 .event-card.event-card-featured {
+  display: grid;
   grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1fr);
+}
+.event-card-featured .event-card-content {
+  align-content: center;
+  gap: .5rem;
   padding: clamp(1rem, 4vw, 2rem);
 }
-.event-card-featured .event-card-content { align-content: center; gap: .5rem; padding: 0; }
 .event-card-featured h2, .event-empty h2 {
   color: var(--gold);
   font-size: clamp(1.7rem, 6vw, 2.8rem);
@@ -45,21 +51,27 @@ a.calendar-action { display: inline-flex; align-items: center; text-decoration: 
 }
 .event-card-featured h2, .event-card-featured .event-feature-label { color: var(--event-accent); }
 .event-card-featured time { font-weight: 650; }
-.event-card-featured .event-cover { order: 1; width: min(100%, 15rem); height: 8rem; border-radius: 12px; }
+.event-card-featured .event-cover {
+  order: 1;
+  height: clamp(8rem, 38vw, 13rem);
+  mask-image: linear-gradient(to bottom, transparent, #000 24%, #000 74%, transparent),
+    linear-gradient(to right, transparent, #000 10%, #000 90%, transparent);
+  mask-composite: intersect;
+}
 .event-feature-label { color: var(--gold); font-size: .875rem; font-weight: 700; }
-.event-empty { justify-items: start; align-content: center; min-height: 12rem; }
+.event-empty {
+  display: grid;
+  gap: 1rem;
+  padding: clamp(1rem, 4vw, 2rem) 0;
+  justify-items: start;
+  align-content: center;
+  min-height: 12rem;
+}
 .event-history { display: grid; gap: .6rem; margin-top: .5rem; }
 .event-history > h2 { color: var(--muted); font-size: .875rem; font-weight: 650; }
 
-@media (min-width: 42rem) {
-  .event-card-featured:has(.event-cover) { grid-template-columns: minmax(0, 1fr) minmax(0, 15rem); }
-  .event-card-featured .event-cover { align-self: center; height: 8.5rem; }
-}
 .event-editor .event-options { gap: .45rem; }
 .event-delete-confirmation { display: grid; gap: 1rem; }
 .event-options legend { margin-bottom: .4rem; font-weight: 650; }
 .event-editor .event-options label { display: flex; align-items: center; gap: .5rem; min-height: 32px; font-weight: 400; }
 .event-options input[type="checkbox"] { width: 1.1rem; min-height: 0; margin: 0; padding: 0; accent-color: var(--accent); }
-.event-reminders:empty { display: none; }
-.event-reminders { display: grid; gap: .5rem; }
-.event-reminder { display: grid; gap: .2rem; padding: .65rem .9rem; overflow-wrap: anywhere; }

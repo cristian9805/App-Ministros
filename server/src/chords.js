@@ -268,8 +268,7 @@ export function parseChart(source) {
   return result.filter(({ lines }) => lines.length);
 }
 
-export function arrangeSong(song, targetTone = song.tone) {
-  const capo = song.capo ?? 0;
+export function arrangeSong(song, targetTone = song.tone, capo = song.capo ?? 0) {
   const keys = song.mode === 'minor' ? minorKeys : majorKeys;
   // The capo raises the pitch, so the written guitar shapes move down by the same amount.
   const shapeTone = capo % 12 === 0 ? targetTone : keys[(semitone(targetTone) - capo + 12) % 12];

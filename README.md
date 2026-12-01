@@ -52,11 +52,13 @@ La configuración de Nginx y systemd está en [deploy/README.md](deploy/README.m
 
 ### Conceptos del proyecto
 
-- **Sincronización.** El coordinador envía órdenes por HTTP. El servidor guarda los cambios en SQLite y envía el estado autorizado a cada dispositivo mediante Server-Sent Events. Un músico recibe la canción después de unirse. Al reconectarse recibe el estado actual.
+- **Sincronización.** El coordinador envía órdenes por HTTP. El servidor guarda los cambios en SQLite y envía el estado autorizado a cada dispositivo mediante Server-Sent Events. Los músicos convocados se incorporan automáticamente al servicio y reciben la canción. Al reconectarse recibe el estado actual.
 - **Edición musical.** El repertorio acepta acordes entre corchetes y hojas importadas con columnas de texto. La transposición conserva las posiciones relativas, la letra y los bajos de acordes invertidos. Con capo, las posiciones escritas bajan los semitonos necesarios para que la canción suene en el tono elegido.
 - **Importación.** El editor recibe un borrador para revisar antes de guardar. Si Gemini está configurado, hace una segunda lectura de la imagen. Windows lee DOCX y PDF, y también puede leer las imágenes si Gemini no completa la lectura.
-- **Eventos.** El coordenador selecciona participantes y recordatorios. Los avisos internos aparecen con la aplicación abierta. El calendario del teléfono guarda una copia personal del evento. El archivo de Apple contiene los avisos elegidos y en Google Calendar se confirman al guardar.
+- **Eventos.** La sección Eventos muestra primero el próximo evento. El coordinador elige los participantes y los recordatorios para el calendario del teléfono. El archivo de Apple contiene los avisos elegidos y en Google Calendar se confirman al guardar. En **Canciones del evento**, el coordinador prepara y guarda el repertorio. Los participantes pueden consultar las letras y los acordes. Al iniciar desde esa pantalla, el servicio usa una copia independiente y solo convoca a los participantes seleccionados.
 - **Portadas.** El navegador reconoce JPEG, PNG, WebP, HEIC, HEIF y AVIF por los bytes del archivo y reduce la foto antes de subirla. El decodificador [heic-to](https://github.com/hoppergee/heic-to) se carga cuando el navegador necesita ayuda para abrir un archivo HEIF o AVIF. Si la portada del próximo evento es pequeña, el servidor la envía dentro de la respuesta del calendario. Las demás se descargan al acercarse a la zona visible.
+
+- **Chat del equipo.** El coordinador y los músicos convocados pueden enviar mensajes. SQLite conserva la conversación y el canal en vivo avisa a los dispositivos cuando hay mensajes nuevos.
 
 ## Verificar cambios
 

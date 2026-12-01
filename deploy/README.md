@@ -22,7 +22,7 @@ La importación de archivos requiere el servidor de Windows.
 ## Prueba de aceptación
 
 1. Inicia sesión como coordinador en la PC y como músico en un teléfono con el Wi‑Fi apagado y los datos móviles activos. Anota el navegador y las dos redes usadas.
-2. Inicia el servicio desde la PC. Verifica que aparezca **Unirme** en el teléfono y que el panel del coordinador registre el ingreso.
+2. Inicia el servicio desde la PC. Verifica que el teléfono se incorpore automáticamente y que el panel del coordinador registre el ingreso.
 3. Cambia varias veces de canción y anota cuánto tarda en actualizarse la letra en el teléfono. Para una estimación más precisa, graba ambas pantallas en un mismo video y revisa el tiempo entre la selección y el cambio en pantalla.
 4. Desconecta temporalmente el teléfono, cambia de canción y reconéctalo. Comprueba que vuelva a la canción activa y que su asistencia siga registrada una sola vez.
 5. Finaliza el servicio y comprueba que el teléfono vuelva a la pantalla de espera.

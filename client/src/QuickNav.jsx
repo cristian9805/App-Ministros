@@ -2,10 +2,10 @@ import { Icon } from './IconButton.jsx'
 
 const views = [
   { id: 'home', label: 'Inicio' },
-  { id: 'search', label: 'Buscar' },
   { id: 'list', label: 'Canciones' },
   { id: 'events', label: 'Eventos' },
   { id: 'chat', label: 'Chat' },
+  { id: 'settings', label: 'Ajustes' },
 ]
 
 export default function QuickNav({ view, onNavigate }) {

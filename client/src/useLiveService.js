@@ -4,11 +4,12 @@ import { getSession } from './api.js'
 export function useLiveService(userId, onSessionChange) {
   const [snapshot, setSnapshot] = useState(null)
   const [connected, setConnected] = useState(false)
+  const [chatVersion, setChatVersion] = useState(0)
 
   function applySetlist({ setlist, repertoire }) {
     // Ignora una respuesta de importación anterior a una revisión ya recibida por SSE.
     setSnapshot((previous) => {
-      if (!previous || (previous.setlist?.revision ?? 0) > setlist.revision) return previous
+      if (!previous || previous.setlist?.serviceId !== setlist.serviceId || (previous.setlist?.revision ?? 0) > setlist.revision) return previous
       return { ...previous, setlist, repertoire }
     })
   }
@@ -17,12 +18,14 @@ export function useLiveService(userId, onSessionChange) {
     const controller = new AbortController()
     const events = new EventSource('/api/events')
     let checkingSession = false
+    events.addEventListener('chat', () => setChatVersion((version) => version + 1))
 
     events.onmessage = (event) => {
       // Cada mensaje contiene el estado vigente para el rol y puede reemplazar el anterior.
       const next = JSON.parse(event.data)
       setSnapshot((previous) => {
-        if ((previous?.setlist?.revision ?? 0) > (next.setlist?.revision ?? 0)) {
+        if (previous?.setlist?.serviceId === next.setlist?.serviceId &&
+            (previous?.setlist?.revision ?? 0) > (next.setlist?.revision ?? 0)) {
           return { ...next, setlist: previous.setlist, repertoire: previous.repertoire }
         }
         return next
@@ -52,5 +55,5 @@ export function useLiveService(userId, onSessionChange) {
     }
   }, [userId, onSessionChange])
 
-  return { snapshot, connected, applySetlist }
+  return { snapshot, connected, applySetlist, chatVersion }
 }

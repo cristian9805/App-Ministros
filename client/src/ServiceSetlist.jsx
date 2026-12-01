@@ -1,23 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import IconButton from './IconButton.jsx'
+import PageHeading from './PageHeading.jsx'
 import { useSetlistDrag } from './useSetlistDrag.js'
 
 function searchText(value) {
   return value.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
 }
 
-export default function ServiceSetlist({ service, setlist, repertoire, disabled, act, changeSetlist, onImport, onEdit, searchable }) {
+export default function ServiceSetlist({ service, setlist, repertoire, disabled, act, changeSetlist, onImport, onEdit, onDetails }) {
   const [queuedOrder, setQueuedOrder] = useState(null)
   const [removal, setRemoval] = useState(null)
   const [query, setQuery] = useState('')
   const confirmation = useRef(null)
+  const readOnly = Boolean(onDetails)
   const songsById = useMemo(() => new Map(repertoire.map((song) => [song.id, song])), [repertoire])
   // El orden optimista solo se aplica mientras el servidor conserve la misma revisión.
-  const optimisticOrder = queuedOrder?.revision === setlist.revision ? queuedOrder : null
+  const optimisticOrder = queuedOrder?.revision === setlist.revision && queuedOrder?.serviceId === setlist.serviceId ? queuedOrder : null
   const orderedIds = optimisticOrder?.ids ?? setlist.songIds
   const songIds = orderedIds.filter((id) => songsById.has(id))
-  const terms = searchable ? searchText(query).trim().split(/\s+/u).filter(Boolean) : []
-  const visibleIds = terms.length ? songIds.filter((id) => {
+  const terms = searchText(query).trim().split(/\s+/u).filter(Boolean)
+  const filtering = terms.length > 0
+  const visibleIds = filtering ? songIds.filter((id) => {
     const { title, artist } = songsById.get(id)
     const searchableText = searchText(`${title} ${artist ?? ''}`)
     return terms.every((term) => searchableText.includes(term))
@@ -25,7 +28,7 @@ export default function ServiceSetlist({ service, setlist, repertoire, disabled,
 
   function update(ids) {
     // El servidor valida esta revisión antes de escribir para proteger el orden compartido.
-    return changeSetlist({ songIds: ids, revision: setlist.revision })
+    return changeSetlist({ songIds: ids, revision: setlist.revision, serviceId: setlist.serviceId })
   }
 
   async function move(from, to) {
@@ -33,12 +36,13 @@ export default function ServiceSetlist({ service, setlist, repertoire, disabled,
     const ids = [...songIds]
     const [id] = ids.splice(from, 1)
     ids.splice(to, 0, id)
-    setQueuedOrder({ ids, revision: setlist.revision })
+    setQueuedOrder({ ids, revision: setlist.revision, serviceId: setlist.serviceId })
     if (!await update(ids)) setQueuedOrder(null)
   }
 
   const { list, drag, start, follow, finish, offsetAt } = useSetlistDrag({
-    revision: setlist.revision, disabled: disabled || searchable || Boolean(optimisticOrder), move,
+    revision: setlist.serviceId ? setlist.serviceId + ':' + setlist.revision : setlist.revision,
+    disabled: readOnly || disabled || filtering || Boolean(optimisticOrder), move,
   })
   const busy = disabled || Boolean(drag || optimisticOrder)
   const canRemove = removal && !busy && service?.songId !== removal.id && songIds.includes(removal.id)
@@ -57,19 +61,16 @@ export default function ServiceSetlist({ service, setlist, repertoire, disabled,
   }
 
   return (
-    <section className="panel setlist-panel" aria-label={searchable ? 'Buscar canciones' : 'Lista del servicio'}>
-      <div className="panel-header">
-        <h2>{searchable ? 'Buscar canciones' : 'Lista del servicio'}</h2>
-        {!searchable && <IconButton icon="upload" label="Importar canción" className="button-main" disabled={busy} onClick={onImport} />}
+    <section className="setlist-panel" aria-labelledby="setlist-title">
+      <PageHeading id="setlist-title" title="Canciones">
+        {!readOnly && <IconButton icon="upload" label="Importar canción" className="button-main" disabled={busy} onClick={onImport} />}
+      </PageHeading>
+      <div className="setlist-search">
+        <input type="search" aria-label="Canción, cantante o agrupación" placeholder="Canción, cantante o agrupación"
+          value={query} onChange={(event) => setQuery(event.target.value)} disabled={Boolean(drag)} />
       </div>
-      {searchable && (
-        <div className="setlist-search">
-          <input type="search" aria-label="Canción, cantante o agrupación" placeholder="Canción, cantante o agrupación"
-            value={query} onChange={(event) => setQuery(event.target.value)} />
-        </div>
-      )}
       {visibleIds.length ? (
-        <ol ref={list} className={drag ? 'panel-list setlist-reordering' : 'panel-list'}>
+        <ol ref={list} className={drag ? 'panel panel-list setlist-reordering' : 'panel panel-list'} aria-label="Lista del servicio">
           {visibleIds.map((id, index) => {
             const song = songsById.get(id)
             const selected = service?.songId === id
@@ -82,12 +83,14 @@ export default function ServiceSetlist({ service, setlist, repertoire, disabled,
                   <small>{song.artist && `${song.artist} · `}{song.tone} {song.mode === 'minor' ? 'menor' : 'mayor'}</small>
                   {selected && <span className="badge success">En pantalla</span>}
                 </div>
-                <div className="setlist-controls">
+                {readOnly ? (
+                  <IconButton icon="details" label={'Ver detalles de ' + song.title} onClick={() => onDetails(song)} />
+                ) : <div className="setlist-controls">
                   <IconButton icon="project" label={`Proyectar ${song.title}`} disabled={busy || !service || selected} onClick={() => act('song', { songId: id })} />
                   <IconButton icon="edit" label={`Editar ${song.title}`} disabled={busy} onClick={() => onEdit(id)} />
                   <IconButton icon="trash" label={`Quitar ${song.title} de la lista`} className="button-quiet button-trash"
                     disabled={busy || selected} onClick={() => setRemoval({ id, title: song.title })} />
-                  {!searchable && <IconButton icon="grip" label={`Reordenar ${song.title}`} className="button-quiet setlist-grip"
+                  {!filtering && <IconButton icon="grip" label={`Reordenar ${song.title}`} className="button-quiet setlist-grip"
                     disabled={disabled || Boolean(optimisticOrder) || songIds.length < 2}
                     aria-keyshortcuts="ArrowUp ArrowDown"
                     onPointerDown={(event) => start(event, index)} onPointerMove={follow}
@@ -98,12 +101,13 @@ export default function ServiceSetlist({ service, setlist, repertoire, disabled,
                       event.preventDefault()
                       move(index, index + step)
                     }} />}
-                </div>
+                </div>}
               </li>
             )
           })}
         </ol>
-      ) : <p className="setlist-empty" role="status">{terms.length ? 'No hay canciones que coincidan.' : 'Importa una canción para preparar el servicio.'}</p>}
+      ) : <p className="setlist-empty" role="status">{filtering ? 'No hay canciones que coincidan.'
+        : readOnly ? 'Todavía no hay canciones en la lista del servicio.' : 'Importa una canción para preparar el servicio.'}</p>}
       {removal && (
         <dialog ref={confirmation} className="remove-dialog" aria-labelledby="remove-song-title" aria-describedby="remove-song-message"
           onCancel={(event) => { event.preventDefault(); setRemoval(null) }}>
