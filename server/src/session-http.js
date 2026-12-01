@@ -2,11 +2,16 @@ import { sessionSeconds } from './auth-store.js';
 
 const cookieName = 'ministros_session';
 
-export function readSessionToken(request) {
-  const value = (request.headers.cookie ?? '').split(';')
+
+function cookieValue(request, name) {
+  return (request.headers.cookie ?? '').split(';')
     .map((part) => part.trim())
-    .find((part) => part.startsWith(`${cookieName}=`))
-    ?.slice(cookieName.length + 1);
+    .find((part) => part.startsWith(`${name}=`))
+    ?.slice(name.length + 1);
+}
+
+export function readSessionToken(request) {
+  const value = cookieValue(request, cookieName);
   return /^[a-f0-9]{64}$/.test(value ?? '') ? value : undefined;
 }
 

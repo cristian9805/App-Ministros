@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { createCalendarEvent, deleteCalendarEvent, getCalendar, updateCalendarEvent } from './api.js'
 import { detectCalendarPlatform, googleCalendarUrl, openCalendarFile } from './calendar-export.js'
 import { eventCoverAccept, eventCoverLimit, prepareEventCover } from './event-cover.js'
-import EventSetlist from './EventSetlist.jsx'
 import IconButton from './IconButton.jsx'
+import { dialogExit, dismissWithMotion } from './motion.js'
 import PageHeading from './PageHeading.jsx'
 import './EventCalendar.css'
 
@@ -18,7 +18,7 @@ function searchable(text) {
   return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 }
 
-function EventForm({ musicians, original, onClose, onSave, onDelete }) {
+function EventForm({ original, onClose, onSave, onDelete }) {
   const dialog = useRef(null)
   const cancelDeleteButton = useRef(null)
   const [pending, setPending] = useState(false)
@@ -42,7 +42,12 @@ function EventForm({ musicians, original, onClose, onSave, onDelete }) {
     setConfirming(false)
   }
 
+  function dismiss() {
+    if (!pending) dismissWithMotion(dialog.current, dialogExit, onClose)
+  }
+
   async function remove() {
+    if (pending || dialog.current.hasAttribute('data-dismissing')) return
     setPending(true)
     setError('')
     try {
@@ -56,6 +61,7 @@ function EventForm({ musicians, original, onClose, onSave, onDelete }) {
 
   async function submit(event) {
     event.preventDefault()
+    if (pending || dialog.current.hasAttribute('data-dismissing')) return
     const fields = new FormData(event.currentTarget)
     const cover = fields.get('cover')
     if (cover.size > eventCoverLimit) {
@@ -68,7 +74,6 @@ function EventForm({ musicians, original, onClose, onSave, onDelete }) {
       await onSave({
         name: fields.get('name'), location: fields.get('location'),
         date: fields.get('date'), time: fields.get('time'),
-        participantIds: fields.getAll('participant'),
         reminderMinutes: fields.getAll('reminder').map(Number),
         cover: cover.size ? await prepareEventCover(cover) : undefined,
       })
@@ -80,15 +85,15 @@ function EventForm({ musicians, original, onClose, onSave, onDelete }) {
   }
 
   return (
-    <dialog className="song-editor event-editor" ref={dialog} aria-labelledby="event-editor-title" onCancel={(event) => {
+    <dialog className="song-editor event-editor detail-dialog" ref={dialog} aria-labelledby="event-editor-title" onCancel={(event) => {
       event.preventDefault()
       if (pending) return
       if (confirming) cancelDelete()
-      else onClose()
+      else dismiss()
     }}>
       <div className="panel-header">
         <h2 id="event-editor-title">{original ? 'Editar evento' : 'Crear evento'}</h2>
-        <button type="button" className="button button-quiet" onClick={onClose} disabled={pending}>Cerrar</button>
+        <button type="button" className="button button-quiet" onClick={dismiss} disabled={pending}>Cerrar</button>
       </div>
       <form className="editor-form" onSubmit={submit} hidden={confirming}>
         <fieldset disabled={pending || confirming}>
@@ -102,12 +107,6 @@ function EventForm({ musicians, original, onClose, onSave, onDelete }) {
             <label>Hora<input type="time" name="time" defaultValue={startsAt.slice(11, 16)} required /></label>
           </div>
           <p className="meta">Hora de Costa Rica.</p>
-          <fieldset className="event-options">
-            <legend>Participantes</legend>
-            {musicians.map(({ id, name }) => (
-              <label key={id}><input type="checkbox" name="participant" value={id} defaultChecked={original?.participantIds.includes(id)} />{name}</label>
-            ))}
-          </fieldset>
           <fieldset className="event-options">
             <legend>Recordatorios</legend>
             <p className="meta">Se usan al agregar el evento al calendario del teléfono.</p>
@@ -129,7 +128,7 @@ function EventForm({ musicians, original, onClose, onSave, onDelete }) {
       </form>
       {confirming && (
         <div className="editor-form event-delete-confirmation">
-          <p>¿Quieres eliminar «{original.name}»? Se quitará de Ministros para todos los participantes.</p>
+          <p>¿Quieres eliminar «{original.name}»? Se quitará del calendario de todo el grupo.</p>
           {error && <p className="error" role="alert">{error}</p>}
           <div className="editor-actions">
             <button ref={cancelDeleteButton} type="button" className="button button-quiet" onClick={cancelDelete} disabled={pending}>Cancelar</button>
@@ -165,8 +164,7 @@ function CalendarAction({ event, reminderLabels }) {
   )
 }
 
-function EventCard({ event, musicians, featured = false, onEdit, onSetlist, accent }) {
-  const participants = musicians?.filter(({ id }) => event.participantIds.includes(id))
+function EventCard({ event, featured = false, onEdit, accent }) {
   const reminderLabels = event.reminderMinutes.map((minutes) => reminderOptions.get(minutes)).join(', ')
   return (
     <li className={featured ? 'panel event-card event-card-featured' : 'panel event-card'} style={{ '--event-accent': accent }}>
@@ -178,27 +176,22 @@ function EventCard({ event, musicians, featured = false, onEdit, onSetlist, acce
         {featured && <p className="event-feature-label">Próximo evento</p>}
         <div className="event-card-title">
           <h2>{event.name}</h2>
-          {musicians && <IconButton icon="edit" label={'Editar ' + event.name} onClick={() => onEdit(event)} />}
+          {onEdit && <IconButton icon="edit" label={'Editar ' + event.name} onClick={() => onEdit(event)} />}
         </div>
         <time dateTime={new Date(event.startsAt).toISOString()}>{eventDate.format(event.startsAt)}</time>
         <p className="meta">{event.location}</p>
-        {participants?.length > 0 && <p className="meta">{participants.map(({ name }) => name).join(', ')}</p>}
-        <div className="editor-actions event-card-actions">
-          <button type="button" className="button button-quiet" onClick={() => onSetlist(event)}>Canciones del evento</button>
-          <CalendarAction event={event} reminderLabels={reminderLabels} />
-        </div>
+        <CalendarAction event={event} reminderLabels={reminderLabels} />
       </div>
     </li>
   )
 }
 
-export default function EventCalendar({ musicians, startDisabled, onStarted, onSessionChange }) {
+export default function EventCalendar({ canManage = false, onSessionChange }) {
   const [events, setEvents] = useState(null)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [query, setQuery] = useState('')
   const [editor, setEditor] = useState(null)
-  const [eventSetlist, setEventSetlist] = useState(null)
   const [now, setNow] = useState(Date.now)
 
   useEffect(() => {
@@ -258,12 +251,12 @@ export default function EventCalendar({ musicians, startDisabled, onStarted, onS
   const hasUpcoming = events?.some((event) => event.startsAt >= now)
   // Asigna colores antes de filtrar para que el buscador no cambie el color de las tarjetas.
   const accents = new Map((events ?? []).map(({ id }) => id).sort().map((id, index) =>
-    [id, 'hsl(' + ((45 + index * 137.508) % 360) + ' 66% 71%)']))
+    [id, 'hsl(' + ((45 + index * 137.508) % 360) + ' 66% var(--event-accent-lightness))']))
 
   return (
     <section className="event-calendar" aria-labelledby="calendar-title">
       <PageHeading id="calendar-title" title="Eventos">
-        {musicians && hasUpcoming && (
+        {canManage && hasUpcoming && (
           <button type="button" className="button button-main" onClick={() => setEditor({})}>Crear evento</button>
         )}
       </PageHeading>
@@ -281,7 +274,7 @@ export default function EventCalendar({ musicians, startDisabled, onStarted, onS
           {upcoming.length > 0 ? (
             <ul className="event-list" aria-label="Próximos eventos">
               {upcoming.map((event, index) => (
-                <EventCard key={event.id} event={event} musicians={musicians} featured={index === 0} onEdit={setEditor} onSetlist={setEventSetlist}
+                <EventCard key={event.id} event={event} featured={index === 0} onEdit={canManage ? setEditor : undefined}
                   accent={accents.get(event.id)} />
               ))}
             </ul>
@@ -289,7 +282,7 @@ export default function EventCalendar({ musicians, startDisabled, onStarted, onS
             <section className="event-empty" aria-labelledby="no-upcoming-title">
               <p className="event-feature-label">Próximo evento</p>
               <h2 id="no-upcoming-title">Aún no hay un próximo evento</h2>
-              {musicians && <button type="button" className="button button-main" onClick={() => setEditor({})}>Crear evento</button>}
+              {canManage && <button type="button" className="button button-main" onClick={() => setEditor({})}>Crear evento</button>}
             </section>
           )}
           {term && !shown.length && <p role="status" className="meta">No se encontraron eventos para esta búsqueda.</p>}
@@ -298,18 +291,16 @@ export default function EventCalendar({ musicians, startDisabled, onStarted, onS
             {past.length > 0 ? (
               <ul className="event-list">
                 {past.map((event) => (
-                  <EventCard key={event.id} event={event} musicians={musicians} onEdit={setEditor}
-                    onSetlist={setEventSetlist} accent={accents.get(event.id)} />
+                  <EventCard key={event.id} event={event} onEdit={canManage ? setEditor : undefined}
+                    accent={accents.get(event.id)} />
                 ))}
               </ul>
             ) : !term && <p className="meta">Todavía no hay eventos pasados.</p>}
           </section>
         </>
       )}
-      {editor && <EventForm musicians={musicians} original={editor.id ? editor : undefined} onClose={() => setEditor(null)}
+      {canManage && editor && <EventForm original={editor.id ? editor : undefined} onClose={() => setEditor(null)}
         onSave={save} onDelete={remove} />}
-      {eventSetlist && <EventSetlist event={eventSetlist} canEdit={Boolean(musicians)} startDisabled={startDisabled}
-        onClose={() => setEventSetlist(null)} onStarted={onStarted} onSessionChange={onSessionChange} />}
     </section>
   )
 }

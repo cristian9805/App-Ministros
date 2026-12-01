@@ -1,22 +1,13 @@
-const preferencesKey = 'ministros.chat.sound'
-
-export function readChatSoundPreference() {
-  try {
-    return localStorage.getItem(preferencesKey) !== 'off'
-  } catch {
-    return true
-  }
-}
-
-export function saveChatSoundPreference(enabled) {
-  try {
-    localStorage.setItem(preferencesKey, enabled ? 'on' : 'off')
-  } catch {
-    // El control sigue funcionando aunque el navegador bloquee el almacenamiento.
-  }
-}
-
 export function unlockChatAudio(context) {
+  const session = navigator.audioSession
+  if (!context && session && 'type' in session) {
+    try {
+      // El sistema puede silenciar los avisos ambientales al activar su modo de silencio.
+      session.type = 'ambient'
+    } catch {
+      // Si el navegador no acepta esta categoría, conserva su comportamiento de audio.
+    }
+  }
   try {
     const AudioContext = window.AudioContext ?? window.webkitAudioContext
     context ??= AudioContext ? new AudioContext() : null

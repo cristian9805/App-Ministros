@@ -1,10 +1,74 @@
-import { useEffect, useState } from 'react'
-import { getSession } from './api.js'
+import { useCallback, useEffect, useState } from 'react'
+import { getChatMessages, getSession } from './api.js'
+
+function parseMessageId(value) {
+  const id = Number(value)
+  return Number.isSafeInteger(id) && id > 0 ? id : 0
+}
+
+function readChatCursor(key) {
+  try {
+    return parseMessageId(localStorage.getItem(key))
+  } catch {
+    return 0
+  }
+}
 
 export function useLiveService(userId, onSessionChange) {
   const [snapshot, setSnapshot] = useState(null)
   const [connected, setConnected] = useState(false)
   const [chatVersion, setChatVersion] = useState(0)
+  const [latestIncomingId, setLatestIncomingId] = useState(0)
+  const [chatHistoryFloor, setChatHistoryFloor] = useState(0)
+  const readKey = 'ministros.chat.read.' + userId
+  const [savedReadId, setReadId] = useState(() => readChatCursor(readKey))
+  const readId = Math.max(savedReadId, chatHistoryFloor)
+  const [unreadCount, setUnreadCount] = useState(0)
+  const hasUnread = latestIncomingId > readId
+
+  const applyChatHistoryFloor = useCallback((id) => {
+    setChatHistoryFloor((previous) => Math.max(previous, id))
+  }, [])
+
+  useEffect(() => {
+    if (!connected || !hasUnread) return
+    const controller = new AbortController()
+    let retry
+
+    function refreshUnreadCount() {
+      getChatMessages({ countAfter: readId }, controller.signal).then(({ count }) => {
+        if (!controller.signal.aborted) setUnreadCount(count)
+      }).catch((error) => {
+        if (controller.signal.aborted) return
+        if (error.status === 401) onSessionChange(null)
+        else if (!error.status || error.status >= 500) retry = setTimeout(refreshUnreadCount, 2000)
+      })
+    }
+
+    refreshUnreadCount()
+    return () => {
+      controller.abort()
+      clearTimeout(retry)
+    }
+  }, [connected, hasUnread, latestIncomingId, onSessionChange, readId])
+
+  const markChatRead = useCallback((id) => {
+    setReadId((previous) => Math.max(previous, id))
+    // Otra pestaña puede haber leído mensajes posteriores.
+    try {
+      if (id > readChatCursor(readKey)) localStorage.setItem(readKey, String(id))
+    } catch {
+      // El indicador funciona durante la sesión aunque el navegador bloquee el almacenamiento.
+    }
+  }, [readKey])
+
+  useEffect(() => {
+    function syncChatRead(event) {
+      if (event.key === readKey) setReadId((previous) => Math.max(previous, parseMessageId(event.newValue)))
+    }
+    window.addEventListener('storage', syncChatRead)
+    return () => window.removeEventListener('storage', syncChatRead)
+  }, [readKey])
 
   function applySetlist({ setlist, repertoire }) {
     // Ignora una respuesta de importación anterior a una revisión ya recibida por SSE.
@@ -16,11 +80,18 @@ export function useLiveService(userId, onSessionChange) {
 
   useEffect(() => {
     const controller = new AbortController()
-    const events = new EventSource('/api/events')
+    const { signal } = controller
+    let events
+    let reconnect
     let checkingSession = false
-    events.addEventListener('chat', () => setChatVersion((version) => version + 1))
 
-    events.onmessage = (event) => {
+    function receiveChat(event) {
+      const id = parseMessageId(event.data)
+      setLatestIncomingId((previous) => Math.max(previous, id))
+      setChatVersion((version) => version + 1)
+    }
+
+    function receiveSnapshot(event) {
       // Cada mensaje contiene el estado vigente para el rol y puede reemplazar el anterior.
       const next = JSON.parse(event.data)
       setSnapshot((previous) => {
@@ -33,27 +104,45 @@ export function useLiveService(userId, onSessionChange) {
       setConnected(true)
     }
 
-    events.onerror = async () => {
+    async function handleDisconnect(event) {
+      if (signal.aborted) return
+      // Conserva la última canción y su posición mientras se restablece la conexión.
       setConnected(false)
+      // Si una respuesta HTTP cerró el canal, el navegador ya no reintenta por sí solo.
+      if (event.currentTarget.readyState === EventSource.CLOSED) {
+        clearTimeout(reconnect)
+        reconnect = setTimeout(connect, 2000)
+      }
       if (checkingSession) return
 
-      // EventSource reintenta la conexión. La API distingue una caída de red de una sesión vencida.
       checkingSession = true
       try {
-        const session = await getSession(controller.signal)
-        if (!controller.signal.aborted && session.user.id !== userId) onSessionChange(session)
+        const session = await getSession(signal)
+        if (!signal.aborted && session.user.id !== userId) onSessionChange(session)
       } catch (error) {
-        if (!controller.signal.aborted && error.status === 401) onSessionChange(null)
+        if (!signal.aborted && error.status === 401) onSessionChange(null)
       } finally {
         checkingSession = false
       }
     }
 
+    function connect() {
+      if (signal.aborted) return
+      events = new EventSource('/api/events')
+      events.addEventListener('chat-history', (event) => applyChatHistoryFloor(parseMessageId(event.data)))
+      events.addEventListener('chat', receiveChat)
+      events.onmessage = receiveSnapshot
+      events.onerror = handleDisconnect
+    }
+
+    connect()
     return () => {
       controller.abort()
+      clearTimeout(reconnect)
       events.close()
     }
-  }, [userId, onSessionChange])
+  }, [applyChatHistoryFloor, userId, onSessionChange])
 
-  return { snapshot, connected, applySetlist, chatVersion }
+  return { snapshot, connected, applySetlist, chatVersion, chatHistoryFloor, applyChatHistoryFloor,
+    chatReadId: readId, unreadCount: hasUnread ? unreadCount : 0, markChatRead }
 }

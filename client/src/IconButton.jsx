@@ -1,6 +1,8 @@
 const icons = {
   play: <path d="m8 5 12 7-12 7Z" />,
   project: <><rect x="3" y="4" width="18" height="13" rx="2" /><path d="M12 17v3m-4 0h8m-5-12 4 2.5-4 2.5Z" /></>,
+  expand: <path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5" />,
+  collapse: <path d="M4 9h5V4m11 5h-5V4M4 15h5v5m11-5h-5v5" />,
   stop: <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" />,
   edit: <path d="m14 6 4 4M4 20l4-.8L20 7 17 4 4.8 16Z" />,
   details: <><circle cx="12" cy="12" r="9" /><path d="M12 11v5m0-8h.01" /></>,
@@ -16,8 +18,6 @@ const icons = {
   events: <><rect x="4" y="6" width="16" height="14" rx="2" /><path d="M8 4v4m8-4v4M4 11h16" /></>,
   chat: <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-1-2V7a2 2 0 0 1 2-2Zm2 4h10m-10 4h7" />,
   send: <path d="m3 4 18 8-18 8 3-8Zm3 8h15" />,
-  sound: <path d="M3 9h4l5-4v14l-5-4H3Zm12 0a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12" />,
-  soundOff: <path d="M3 9h4l5-4v14l-5-4H3Zm13 1 4 4m0-4-4 4" />,
   settings: <><circle cx="12" cy="12" r="3" /><path d="M10 3h4l.6 2.4 1.3.8 2.4-.7 2 3.5-1.7 1.7v1.6l1.7 1.7-2 3.5-2.4-.7-1.3.8L14 21h-4l-.6-2.4-1.3-.8-2.4.7-2-3.5 1.7-1.7v-1.6L3.7 9l2-3.5 2.4.7 1.3-.8Z" /></>,
 }
 

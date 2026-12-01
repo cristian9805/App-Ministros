@@ -1,4 +1,5 @@
 const pageSize = 60;
+const contextSize = 8;
 const fields = 'id, author_id AS authorId, author_name AS authorName, body, sent_at AS sentAt';
 
 export function createChatStore(db) {
@@ -12,9 +13,31 @@ export function createChatStore(db) {
       sent_at INTEGER NOT NULL,
       UNIQUE (author_id, client_id)
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS group_chat_history (
+      account_id TEXT PRIMARY KEY REFERENCES accounts(id),
+      hidden_through INTEGER NOT NULL
+    ) STRICT;
+    -- Captura el límite en la misma transacción que crea la cuenta.
+    CREATE TRIGGER IF NOT EXISTS group_chat_start_at_registration
+    AFTER INSERT ON accounts
+    BEGIN
+      INSERT INTO group_chat_history (account_id, hidden_through)
+      VALUES (NEW.id, COALESCE((SELECT MAX(id) FROM group_chat_messages), 0));
+    END;
   `);
-  const latest = db.prepare(`SELECT ${fields} FROM group_chat_messages ORDER BY id DESC LIMIT ?`);
-  const older = db.prepare(`SELECT ${fields} FROM group_chat_messages WHERE id < ? ORDER BY id DESC LIMIT ?`);
+  const latest = db.prepare(`SELECT ${fields} FROM group_chat_messages WHERE id > ? ORDER BY id DESC LIMIT ?`);
+  const latestIncoming = db.prepare('SELECT id FROM group_chat_messages WHERE id > ? AND author_id <> ? ORDER BY id DESC LIMIT 1');
+  const findHistory = db.prepare('SELECT hidden_through FROM group_chat_history WHERE account_id = ?');
+  const updateHistory = db.prepare(`
+    INSERT INTO group_chat_history (account_id, hidden_through)
+    VALUES (?, COALESCE((SELECT MAX(id) FROM group_chat_messages), 0))
+    ON CONFLICT(account_id) DO UPDATE SET hidden_through = MAX(hidden_through, excluded.hidden_through)
+    RETURNING hidden_through
+  `);
+  const unread = db.prepare(`
+    SELECT count(*) AS count, min(id) AS firstId FROM group_chat_messages WHERE id > ? AND author_id <> ?
+  `);
+  const older = db.prepare(`SELECT ${fields} FROM group_chat_messages WHERE id > ? AND id < ? ORDER BY id DESC LIMIT ?`);
   const newer = db.prepare(`SELECT ${fields} FROM group_chat_messages WHERE id > ? ORDER BY id LIMIT ?`);
   const find = db.prepare(`SELECT ${fields} FROM group_chat_messages WHERE author_id = ? AND client_id = ?`);
   const insert = db.prepare(`
@@ -22,17 +45,39 @@ export function createChatStore(db) {
     VALUES (?, ?, ?, ?, ?) ON CONFLICT(author_id, client_id) DO NOTHING RETURNING ${fields}
   `);
 
+  const hiddenThrough = (userId) => findHistory.get(userId)?.hidden_through ?? 0;
+
+  function list(floor, { before, after }) {
+    const rows = after !== undefined ? newer.all(Math.max(floor, after), pageSize + 1)
+      : before !== undefined ? older.all(floor, before, pageSize + 1) : latest.all(floor, pageSize + 1);
+    const messages = rows.slice(0, pageSize);
+    if (after === undefined) messages.reverse();
+    return { messages, hasMore: rows.length > pageSize };
+  }
+
   return {
-    list({ before, after }) {
-      const rows = after !== undefined ? newer.all(after, pageSize + 1)
-        : before !== undefined ? older.all(before, pageSize + 1) : latest.all(pageSize + 1);
-      const messages = rows.slice(0, pageSize);
-      if (after === undefined) messages.reverse();
-      return { messages, hasMore: rows.length > pageSize };
+    hiddenThrough,
+    clear: (userId) => updateHistory.get(userId).hidden_through,
+    latestIncomingId: (userId) => latestIncoming.get(hiddenThrough(userId), userId)?.id ?? 0,
+    unreadCount: (userId, readId) => unread.get(Math.max(hiddenThrough(userId), readId), userId).count,
+    list: (userId, cursor) => list(hiddenThrough(userId), cursor),
+    open(userId, readId) {
+      const floor = hiddenThrough(userId);
+      const { firstId, count } = unread.get(Math.max(floor, readId), userId);
+      if (firstId !== null) {
+        const page = list(floor, { after: firstId - 1 });
+        const context = older.all(floor, firstId, contextSize + 1);
+        const messages = [...context.slice(0, contextSize).reverse(), ...page.messages];
+        return { ...page, messages, firstUnreadId: firstId, unreadCount: count, hasOlder: context.length > contextSize };
+      }
+      const { messages, hasMore } = list(floor, {});
+      return { messages, hasMore: false, firstUnreadId: null, unreadCount: 0, hasOlder: hasMore };
     },
     send(user, clientId, body) {
       const message = insert.get(user.id, user.name, clientId, body, Date.now());
-      return { message: message ?? find.get(user.id, clientId), created: Boolean(message) };
+      if (message) return { message, created: true };
+      const previous = find.get(user.id, clientId);
+      return { message: previous.id > hiddenThrough(user.id) ? previous : null, created: false };
     },
   };
 }

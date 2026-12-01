@@ -24,13 +24,29 @@ export function getSession(signal) {
   return requestJson('/api/session', { signal })
 }
 
+export function register(details) {
+  return post('/api/register', details)
+}
+
 export function getChatMessages(cursor, signal) {
   const query = new URLSearchParams(cursor)
   return requestJson('/api/chat?' + query, { signal })
 }
 
+export function clearChatHistory() {
+  return post('/api/chat/clear')
+}
+
 export function sendChatMessage(text, clientId) {
   return post('/api/chat', { text, clientId })
+}
+
+export function getChatNotificationKey(signal) {
+  return requestJson('/api/chat/notifications', { signal })
+}
+
+export function updateChatNotifications(settings, signal) {
+  return post('/api/chat/notifications', settings, signal)
 }
 
 export function login(username, password) {
@@ -51,18 +67,6 @@ export function getSong(id, signal) {
 
 export function getSongDetails(id, signal) {
   return requestJson('/api/service/songs/' + encodeURIComponent(id), { signal })
-}
-
-export function getEventSetlist(eventId, signal) {
-  return requestJson('/api/calendar/' + encodeURIComponent(eventId) + '/setlist', { signal })
-}
-
-export function saveEventSetlist(eventId, data) {
-  return post('/api/calendar/' + encodeURIComponent(eventId) + '/setlist', data)
-}
-
-export function getEventSong(eventId, songId, signal) {
-  return requestJson('/api/calendar/' + encodeURIComponent(eventId) + '/songs/' + encodeURIComponent(songId), { signal })
 }
 
 export function saveSong(id, song) {

@@ -1,8 +1,12 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import IconButton from './IconButton.jsx'
+import { dismissWithMotion, motionAllowed } from './motion.js'
+import { keepScreenAwake } from './screen-wake-lock.js'
 
 const defaultZoom = 100
 const minimumZoom = 60
 const maximumZoom = 200
+const fullSheetClip = 'inset(0% 0% 0% 0% round 0px)'
 const mobileScreen = window.matchMedia('(max-width: 767px), (hover: none) and (pointer: coarse)')
 
 function subscribeToScreen(callback) {
@@ -12,6 +16,13 @@ function subscribeToScreen(callback) {
 
 function isMobileScreen() {
   return mobileScreen.matches
+}
+
+function sheetOrigin(element) {
+  const { top, right, bottom, left } = element.getBoundingClientRect()
+  const { clientWidth: width, clientHeight: height } = document.documentElement
+  const inset = (distance, axis) => Math.max(0, Math.min(90, 100 * distance / axis)) + '%'
+  return `inset(${inset(top, height)} ${inset(width - right, width)} ${inset(height - bottom, height)} ${inset(left, width)} round 14px)`
 }
 
 function legacyLayout(sections) {
@@ -45,8 +56,8 @@ function AlignedChart({ layout, zoom, onZoom }) {
   const currentZoom = useEffectEvent(() => zoom)
   // El gesto de zoom solo modifica la escala. La estructura de la partitura se mantiene.
   const columns = useMemo(() => layout.reduce((width, row) => Math.max(width, row.columns), 1), [layout])
-  const chart = useMemo(() => layout.map(({ parts, heading }, index) => (
-    <div key={index} className={heading ? 'aligned-heading' : undefined}>
+  const chart = useMemo(() => layout.map(({ parts }, index) => (
+    <div key={index}>
       {parts.length ? parts.map(({ text, chord }, partIndex) => (
         <span className={chord ? 'aligned-chord' : undefined} key={partIndex}>{text}</span>
       )) : '\u00a0'}
@@ -100,20 +111,85 @@ function AlignedChart({ layout, zoom, onZoom }) {
   )
 }
 
-export default function SongSheet({ song, className = '', showFit = false, toneControl }) {
+export default function SongSheet({ song, className = '', showFit = false, toneControl, allowFullscreen = false, reconnecting = false }) {
   const [zoom, setZoom] = useState(defaultZoom)
+  const [nativeFullscreen, setNativeFullscreen] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const fullscreen = nativeFullscreen || expanded
+  const [expansionOrigin, setExpansionOrigin] = useState(fullSheetClip)
+  const sheet = useRef(null)
+  const dialog = useRef(null)
+  const fullscreenButton = useRef(null)
+  const restoreFocus = useRef(false)
   const mobile = useSyncExternalStore(subscribeToScreen, isMobileScreen)
   const alignedLayout = (mobile ? song.mobileLayout : null) ?? song.layout
   const layout = useMemo(() => alignedLayout ?? legacyLayout(song.sections), [alignedLayout, song.sections])
-  return (
-    <article className={`panel song-sheet ${className}`} aria-label={song.title}>
+
+  useEffect(() => {
+    if (!allowFullscreen) return
+
+    function syncFullscreen() {
+      setNativeFullscreen(document.fullscreenElement === sheet.current && Boolean(sheet.current))
+    }
+
+    document.addEventListener('fullscreenchange', syncFullscreen)
+    return () => document.removeEventListener('fullscreenchange', syncFullscreen)
+  }, [allowFullscreen])
+
+  useEffect(() => {
+    if (fullscreen) return keepScreenAwake()
+  }, [fullscreen])
+
+  useLayoutEffect(() => {
+    if (expanded && !dialog.current.open) {
+      dialog.current.showModal()
+      fullscreenButton.current?.focus({ preventScroll: true })
+    }
+    if (!expanded && restoreFocus.current) {
+      restoreFocus.current = false
+      fullscreenButton.current?.focus({ preventScroll: true })
+    }
+  }, [expanded])
+
+  async function toggleFullscreen() {
+    const element = sheet.current
+    if (expanded || document.fullscreenElement === element) {
+      dismissWithMotion(element, [
+        { clipPath: fullSheetClip },
+        { clipPath: expansionOrigin },
+      ], () => {
+        if (expanded) dialog.current?.close()
+        else if (document.fullscreenElement === element) document.exitFullscreen().catch(() => {})
+      })
+      return
+    }
+    if (motionAllowed()) setExpansionOrigin(sheetOrigin(element))
+    if (document.fullscreenEnabled && element.requestFullscreen) {
+      try {
+        await element.requestFullscreen()
+        return
+      } catch {
+        // Si el navegador rechaza la pantalla completa, usamos toda su área visible.
+      }
+    }
+    if (element.isConnected) setExpanded(true)
+  }
+
+  function closeExpanded() {
+    restoreFocus.current = true
+    setExpanded(false)
+  }
+
+  const chart = (
+    <article ref={sheet} className={`panel song-sheet ${className}${allowFullscreen ? ' expandable-sheet' : ''}${expanded ? ' song-sheet-expanded' : ''}`}
+      style={allowFullscreen ? { '--sheet-origin': expansionOrigin } : undefined} aria-label={song.title}>
       <div className="sheet-header">
         <div>
           <h2>{song.title}</h2>
           {song.artist && <span className="meta">{song.artist}</span>}
         </div>
         <div className="sheet-tools">
-          {toneControl ?? <span className="badge neutral">Tono {song.toneLabel}</span>}
+          {toneControl ?? <span className="badge neutral" title="Tonalidad">{song.toneLabel}</span>}
           {!toneControl && song.capo > 0 && <span className="badge neutral">Capo {song.capo}</span>}
           {song.capo > 0 && song.shapeToneLabel && (
             <span className="badge neutral">Acordes {song.shapeToneLabel}</span>
@@ -121,8 +197,25 @@ export default function SongSheet({ song, className = '', showFit = false, toneC
           {showFit && <button type="button" className="button button-quiet" aria-label="Ajustar al ancho"
             onClick={() => setZoom(defaultZoom)}>Ajustar</button>}
         </div>
+        {allowFullscreen && (
+          <IconButton ref={fullscreenButton} className="button-quiet sheet-fullscreen-button"
+            icon={fullscreen ? 'collapse' : 'expand'}
+            label={fullscreen ? 'Salir de pantalla completa' : 'Ver canción a pantalla completa'}
+            onClick={toggleFullscreen} />
+        )}
+        {fullscreen && <p className="sheet-reconnecting" role="status">{reconnecting ? 'Sin conexión. Reconectando…' : ''}</p>}
       </div>
       <AlignedChart key={song.id} layout={layout} zoom={zoom} onZoom={setZoom} />
     </article>
   )
+
+  return expanded ? (
+    <dialog ref={dialog} className="song-fullscreen-dialog" aria-label={song.title} onClose={closeExpanded}
+      onCancel={(event) => {
+        event.preventDefault()
+        toggleFullscreen()
+      }}>
+      {chart}
+    </dialog>
+  ) : chart
 }

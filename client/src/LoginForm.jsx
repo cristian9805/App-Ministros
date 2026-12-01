@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { login } from './api.js'
 
-export default function LoginForm({ onLogin }) {
+export default function LoginForm({ onLogin, onCreateAccount }) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
 
@@ -25,7 +25,7 @@ export default function LoginForm({ onLogin }) {
       <form className="login-form" onSubmit={submit}>
         <label>
           Usuario
-          <input autoComplete="username" name="username" autoCapitalize="none" maxLength={32} required />
+          <input autoComplete="username" name="username" autoCapitalize="none" maxLength={80} required />
         </label>
         <label>
           Contraseña
@@ -34,6 +34,8 @@ export default function LoginForm({ onLogin }) {
         {error && <p className="error login-error" role="alert">{error}</p>}
         <button className="button button-main" disabled={pending}>{pending ? 'Ingresando…' : 'Ingresar'}</button>
       </form>
+      <p className="meta login-alternative">¿No tienes cuenta? <button type="button" className="login-link"
+        disabled={pending} onClick={onCreateAccount}>Crea una cuenta</button></p>
     </section>
   )
 }

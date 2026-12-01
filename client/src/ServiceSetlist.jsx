@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import IconButton from './IconButton.jsx'
+import { dialogExit, dismissWithMotion } from './motion.js'
 import PageHeading from './PageHeading.jsx'
+import { formatSongKey } from './song-key.js'
 import { useSetlistDrag } from './useSetlistDrag.js'
 
 function searchText(value) {
@@ -15,7 +17,7 @@ export default function ServiceSetlist({ service, setlist, repertoire, disabled,
   const readOnly = Boolean(onDetails)
   const songsById = useMemo(() => new Map(repertoire.map((song) => [song.id, song])), [repertoire])
   // El orden optimista solo se aplica mientras el servidor conserve la misma revisión.
-  const optimisticOrder = queuedOrder?.revision === setlist.revision && queuedOrder?.serviceId === setlist.serviceId ? queuedOrder : null
+  const optimisticOrder = queuedOrder?.revision === setlist.revision ? queuedOrder : null
   const orderedIds = optimisticOrder?.ids ?? setlist.songIds
   const songIds = orderedIds.filter((id) => songsById.has(id))
   const terms = searchText(query).trim().split(/\s+/u).filter(Boolean)
@@ -28,7 +30,7 @@ export default function ServiceSetlist({ service, setlist, repertoire, disabled,
 
   function update(ids) {
     // El servidor valida esta revisión antes de escribir para proteger el orden compartido.
-    return changeSetlist({ songIds: ids, revision: setlist.revision, serviceId: setlist.serviceId })
+    return changeSetlist({ songIds: ids, revision: setlist.revision })
   }
 
   async function move(from, to) {
@@ -36,12 +38,12 @@ export default function ServiceSetlist({ service, setlist, repertoire, disabled,
     const ids = [...songIds]
     const [id] = ids.splice(from, 1)
     ids.splice(to, 0, id)
-    setQueuedOrder({ ids, revision: setlist.revision, serviceId: setlist.serviceId })
+    setQueuedOrder({ ids, revision: setlist.revision })
     if (!await update(ids)) setQueuedOrder(null)
   }
 
   const { list, drag, start, follow, finish, offsetAt } = useSetlistDrag({
-    revision: setlist.serviceId ? setlist.serviceId + ':' + setlist.revision : setlist.revision,
+    revision: setlist.revision,
     disabled: readOnly || disabled || filtering || Boolean(optimisticOrder), move,
   })
   const busy = disabled || Boolean(drag || optimisticOrder)
@@ -55,9 +57,13 @@ export default function ServiceSetlist({ service, setlist, repertoire, disabled,
   }, [removal])
 
   function confirmRemoval() {
-    if (!canRemove) return
+    if (!canRemove || confirmation.current.hasAttribute('data-dismissing')) return
     setRemoval(null)
     update(songIds.filter((id) => id !== removal.id))
+  }
+
+  function cancelRemoval() {
+    dismissWithMotion(confirmation.current, dialogExit, () => setRemoval(null))
   }
 
   return (
@@ -80,7 +86,7 @@ export default function ServiceSetlist({ service, setlist, repertoire, disabled,
                 style={{ '--setlist-offset': `${offsetAt(index)}px` }}>
                 <div className="row-text setlist-song">
                   <strong>{song.title}</strong>
-                  <small>{song.artist && `${song.artist} · `}{song.tone} {song.mode === 'minor' ? 'menor' : 'mayor'}</small>
+              <small>{song.artist && `${song.artist} · `}{formatSongKey(song.tone, song.mode)}</small>
                   {selected && <span className="badge success">En pantalla</span>}
                 </div>
                 {readOnly ? (
@@ -110,11 +116,11 @@ export default function ServiceSetlist({ service, setlist, repertoire, disabled,
         : readOnly ? 'Todavía no hay canciones en la lista del servicio.' : 'Importa una canción para preparar el servicio.'}</p>}
       {removal && (
         <dialog ref={confirmation} className="remove-dialog" aria-labelledby="remove-song-title" aria-describedby="remove-song-message"
-          onCancel={(event) => { event.preventDefault(); setRemoval(null) }}>
+          onCancel={(event) => { event.preventDefault(); cancelRemoval() }}>
           <h2 id="remove-song-title">Quitar canción</h2>
           <p id="remove-song-message">¿Deseas quitar «{removal.title}» de la lista del servicio?</p>
           <div className="editor-actions">
-            <button type="button" className="button button-quiet" onClick={() => setRemoval(null)}>Cancelar</button>
+            <button type="button" className="button button-quiet" onClick={cancelRemoval}>Cancelar</button>
             <button type="button" className="button button-danger" disabled={!canRemove} onClick={confirmRemoval}>Quitar</button>
           </div>
         </dialog>

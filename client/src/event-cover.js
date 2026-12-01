@@ -8,7 +8,7 @@ const pngHeader = [137, 80, 78, 71, 13, 10, 26, 10]
 const thumbnailLimit = 32 * 1024
 const heifBrands = new Set(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs', 'mif1', 'msf1', 'mif2'])
 
-export async function coverFormat(file) {
+async function coverFormat(file) {
   const bytes = new Uint8Array(await file.slice(0, 64).arrayBuffer())
   const text = new TextDecoder('latin1').decode(bytes)
   if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return 'image/jpeg'

@@ -12,9 +12,11 @@ const contentTypes = new Map([
 const installFiles = new Set([
   '/manifest.webmanifest',
   '/sw.js',
+  '/apple-touch-icon.png',
   '/icons/ministros-180.png',
   '/icons/ministros-192.png',
   '/icons/ministros-512.png',
+  '/icons/ministros-notification.png',
 ]);
 
 export function createPilotFrontend(directory) {
@@ -25,7 +27,8 @@ export function createPilotFrontend(directory) {
     const asset = /^\/assets\/[\w.-]+\.(js|css)$/.test(path);
     if (!index && !asset && !installFiles.has(path)) return false;
 
-    const filename = index ? 'index.html' : path.slice(1);
+    // Safari también puede buscar el icono de inicio en la raíz.
+    const filename = index ? 'index.html' : path === '/apple-touch-icon.png' ? 'icons/ministros-180.png' : path.slice(1);
     let content;
     try {
       content = await readFile(join(directory, filename));

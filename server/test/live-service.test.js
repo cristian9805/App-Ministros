@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createECDH, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -41,8 +42,8 @@ async function fixture(t, users) {
   return path;
 }
 
-async function openApp(database, secureCookies = false, publicOrigin) {
-  const server = createApp({ database, secureCookies, publicOrigin }).listen(0, '127.0.0.1');
+async function openApp(database, secureCookies = false, publicOrigin, deliverChatPush) {
+  const server = createApp({ database, secureCookies, publicOrigin, deliverChatPush }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   const base = `http://127.0.0.1:${server.address().port}`;
 
@@ -281,7 +282,9 @@ test('edits the repertoire, orders the setlist and transposes a live song for si
     assert.equal(preview.toneLabel, 'G');
     assert.equal(preview.shapeToneLabel, 'F');
     const minorPreview = await (await send('preview', { ...chart, tone: 'C', mode: 'minor', capo: 1 })).json();
-    assert.equal(minorPreview.shapeToneLabel, 'B menor');
+    assert.equal(minorPreview.mode, 'minor');
+    assert.equal(minorPreview.toneLabel, 'Cm');
+    assert.equal(minorPreview.shapeToneLabel, 'Bm');
     const octavePreview = await (await send('preview', { ...chart, tone: 'Gb', capo: 12 })).json();
     assert.equal(octavePreview.shapeToneLabel, 'Gb');
 
@@ -380,7 +383,7 @@ test('edits the repertoire, orders the setlist and transposes a live song for si
   }
 });
 
-test('stores upcoming and past calendar events, covers and participant reminders', async (t) => {
+test('shares upcoming and past events, covers and reminders with existing and newly registered members', async (t) => {
   const database = await fixture(t, [['cristian', 'coordinator'], ['ana', 'musician'], ['daniel', 'musician']]);
   let app = await openApp(database);
   try {
@@ -395,11 +398,10 @@ test('stores upcoming and past calendar events, covers and participant reminders
     const startsAt = Math.floor(Date.now() / 60_000) * 60_000 + 10 * 60_000;
     const cover = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6YQAAAAASUVORK5CYII=';
     const event = { name: 'Servicio del domingo', location: 'Templo', ...times(startsAt),
-      participantIds: ['ana'], reminderMinutes: [1440, 15], cover };
+      reminderMinutes: [1440, 15], cover };
     assert.equal((await app.request(endpoint)).status, 401);
     assert.equal((await app.request(endpoint, event, ana)).status, 403);
     assert.equal((await app.request(endpoint, { ...event, date: '2026-02-30' }, coordinator)).status, 422);
-    assert.equal((await app.request(endpoint, { ...event, participantIds: ['inexistente'] }, coordinator)).status, 422);
     assert.equal((await app.request(endpoint, { ...event, cover: 'RkFLRQ==' }, coordinator)).status, 422);
     const oversized = Buffer.alloc(32 * 1024 + 4);
     oversized.set([255, 216, 255]);
@@ -412,6 +414,7 @@ test('stores upcoming and past calendar events, covers and participant reminders
     assert.equal(saved.coverPreview, 'data:image/png;base64,' + cover);
     assert.deepEqual(saved.reminderMinutes, [15, 1440]);
     assert.equal(Object.hasOwn(saved, 'cover'), false);
+    assert.equal(Object.hasOwn(saved, 'participantIds'), false);
     const previous = await app.request(endpoint, { ...event, ...times(startsAt - 86_400_000),
       name: 'Servicio anterior', cover: undefined }, coordinator);
     assert.equal(previous.status, 201);
@@ -426,23 +429,35 @@ test('stores upcoming and past calendar events, covers and participant reminders
       headers: { cookie, 'If-None-Match': etag }, signal: AbortSignal.timeout(8000),
     });
     assert.equal((await cachedCover(ana)).status, 304);
-    assert.equal((await cachedCover(daniel)).status, 404);
-    assert.equal((await app.request(filePath, undefined, daniel)).status, 404);
-    assert.deepEqual(await (await app.request(endpoint, undefined, daniel)).json(), []);
+    assert.equal((await cachedCover(daniel)).status, 304);
+    assert.equal((await app.request(filePath)).status, 401);
+    assert.equal((await app.request(filePath, undefined, daniel)).status, 200);
     const visibleEvents = await (await app.request(endpoint, undefined, ana)).json();
     assert.equal(visibleEvents.find((item) => item.id === saved.id).coverPreview, saved.coverPreview);
     assert.equal(visibleEvents.filter((item) => item.coverPreview).length, 1);
-    assert.deepEqual(await (await app.request(endpoint + '/reminders', undefined, daniel)).json(), []);
-    assert.deepEqual(await (await app.request(endpoint + '/reminders', undefined, ana)).json(), [
-      { id: saved.id, name: event.name, startsAt, minutes: 15 },
-    ]);
+    const danielEvents = await (await app.request(endpoint, undefined, daniel)).json();
+    assert.deepEqual(danielEvents.find(({ id }) => id === saved.id).reminderMinutes, [15, 1440]);
     await app.close();
+
+    // Simula datos creados cuando cada evento se limitaba a una lista de participantes.
+    const db = openDatabase(database);
+    try {
+      db.prepare('UPDATE calendar_events SET participant_ids = ?').run('["ana"]');
+    } finally {
+      db.close();
+    }
+
     app = await openApp(database);
-    assert.deepEqual((await (await app.request(endpoint, undefined, ana)).json()).map(({ name }) => name),
+    const registration = await app.request('/api/register', { name: 'Nuevo Miembro', username: 'nuevo42',
+      position: 'Pianista', password: testPassword, confirmation: testPassword });
+    assert.equal(registration.status, 201);
+    const newMember = registration.headers.get('set-cookie').split(';')[0];
+    assert.deepEqual((await (await app.request(endpoint, undefined, newMember)).json()).map(({ name }) => name),
       ['Servicio anterior', 'Servicio del domingo']);
+    assert.equal((await app.request(filePath, undefined, newMember)).status, 200);
 
     const updatePath = endpoint + '/' + saved.id;
-    const changed = { ...event, name: 'Servicio reprogramado', participantIds: ['daniel'],
+    const changed = { ...event, name: 'Servicio reprogramado',
       reminderMinutes: [30], cover: undefined, revision: saved.revision };
     assert.equal((await app.request(updatePath, changed, ana)).status, 403);
     const edited = await app.request(updatePath, changed, coordinator);
@@ -452,11 +467,10 @@ test('stores upcoming and past calendar events, covers and participant reminders
     assert.equal(update.revision, saved.revision + 1);
     assert.equal(update.coverPreview, saved.coverPreview);
     assert.equal((await app.request(updatePath, changed, coordinator)).status, 409);
-    assert.equal((await app.request(filePath, undefined, ana)).status, 404);
+    assert.equal((await app.request(filePath, undefined, ana)).status, 200);
     assert.equal((await app.request(filePath, undefined, daniel)).status, 200);
-    assert.deepEqual(await (await app.request(endpoint + '/reminders', undefined, daniel)).json(), [
-      { id: saved.id, name: changed.name, startsAt, minutes: 30 },
-    ]);
+    const updatedEvents = await (await app.request(endpoint, undefined, daniel)).json();
+    assert.deepEqual(updatedEvents.find(({ id }) => id === saved.id).reminderMinutes, [30]);
 
     const deletePath = updatePath + '/delete';
     assert.equal((await app.request(deletePath, { revision: update.revision })).status, 401);
@@ -465,7 +479,6 @@ test('stores upcoming and past calendar events, covers and participant reminders
     assert.equal((await app.request(deletePath, { revision: update.revision }, coordinator)).status, 204);
     assert.equal((await app.request(deletePath, { revision: update.revision }, coordinator)).status, 204);
     assert.equal((await app.request(filePath, undefined, daniel)).status, 404);
-    assert.deepEqual(await (await app.request(endpoint + '/reminders', undefined, daniel)).json(), []);
     assert.deepEqual((await (await app.request(endpoint, undefined, coordinator)).json()).map(({ name }) => name),
       ['Servicio anterior']);
   } finally {
@@ -473,66 +486,179 @@ test('stores upcoming and past calendar events, covers and participant reminders
   }
 });
 
-test('plans independent event setlists and starts a private live copy without replacing the default list', async (t) => {
+test('uses the general setlist and rejects requests for the removed event song feature', async (t) => {
   const database = await fixture(t, [['cristian', 'coordinator'], ['ana', 'musician'], ['daniel', 'musician']]);
-  let app = await openApp(database);
+  const app = await openApp(database);
+  try {
+    const admin = (await app.login('cristian')).cookie;
+    const daniel = (await app.login('daniel')).cookie;
+    const event = { name: 'Ensayo', location: 'Templo', date: '2026-12-06', time: '19:00',
+      reminderMinutes: [] };
+    const saved = await (await app.request('/api/calendar', event, admin)).json();
+    const endpoint = '/api/calendar/' + saved.id;
+    const initial = (await states(app, admin, true).next()).value.setlist;
+    const selected = { songIds: ['nuevo-dia'], revision: initial.revision };
+    assert.equal((await app.request(endpoint + '/setlist', undefined, admin)).status, 404);
+    assert.equal((await app.request(endpoint + '/setlist', selected, admin)).status, 404);
+    assert.equal((await app.request(endpoint + '/songs/en-tu-presencia', undefined, admin)).status, 404);
+    assert.equal((await app.action('start', admin, { eventId: saved.id })).status, 422);
+    assert.equal((await states(app, admin, true).next()).value.service, null);
+    assert.equal((await app.request('/api/repertoire/setlist', selected, admin)).status, 204);
+
+    assert.equal((await app.action('start', admin)).status, 204);
+    const { service, setlist } = (await states(app, admin, true).next()).value;
+    assert.deepEqual(setlist.songIds, selected.songIds);
+    assert.equal((await app.action('join', daniel, { serviceId: service.id })).status, 204);
+    assert.equal((await app.action('song', admin, { serviceId: service.id, songId: 'nuevo-dia' })).status, 204);
+    assert.equal((await states(app, daniel, true).next()).value.service.song.id, 'nuevo-dia');
+  } finally {
+    await app.close();
+  }
+});
+
+async function readChatNotice(reader, id) {
+  let chunk = '';
+  while (!chunk.includes(`event: chat\ndata: ${id}\n\n`)) {
+    const next = await reader.read();
+    assert.equal(next.done, false);
+    chunk += next.value;
+  }
+  return chunk;
+}
+
+test('registers a member with a chosen username and displays their first name', async (t) => {
+  const database = await fixture(t, [['cristian', 'coordinator']]);
+  const origin = 'https://ministros.example.test';
+  const delivered = [];
+  const deliver = async (device, payload) => delivered.push({ endpoint: device.endpoint, payload: JSON.parse(payload) });
+  let app = await openApp(database, false, origin, deliver);
+  try {
+    const admin = (await app.login('cristian')).cookie;
+    const directorPhone = {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/director',
+      keys: { p256dh: createECDH('prime256v1').generateKeys().toString('base64url'), auth: randomBytes(16).toString('base64url') },
+    };
+    const push = '/api/chat/notifications';
+    assert.equal((await app.request(push, { action: 'enable', subscription: directorPhone }, admin, origin)).status, 200);
+    assert.equal((await app.request('/api/invitations', {}, admin, origin)).status, 404);
+    const route = '/api/register';
+    const account = {
+      name: 'Mariana López', username: 'Mari.Bat_7', position: 'Baterista', password: testPassword,
+      confirmation: testPassword, role: 'coordinator',
+    };
+    const register = (body, cookie) => app.request(route, body, cookie, origin);
+    assert.equal((await register({ ...account, username: 'mari bat' })).status, 422);
+    assert.equal((await register({ ...account, username: 'Ana' })).status, 409);
+    assert.equal((await register({ ...account, confirmation: 'incorrecta' })).status, 422);
+    assert.equal((await register(account, admin)).status, 409);
+    const chatRoute = '/api/chat';
+    const oldMessage = await (await app.request(chatRoute, { text: 'Antes del registro', clientId: 'b'.repeat(32) }, admin, origin)).json();
+    const responses = await Promise.all([register(account), register({ ...account, username: 'mari.bat_7' })]);
+    assert.deepEqual(responses.map(({ status }) => status).sort(), [201, 409]);
+    const joined = responses.find(({ status }) => status === 201);
+    const session = await joined.json();
+    const cookie = joined.headers.get('set-cookie').split(';')[0];
+    assert.equal(session.user.role, 'musician');
+    assert.equal(session.user.name, 'Mariana');
+    assert.equal(session.user.username, 'mari.bat_7');
+    assert.equal(session.invited, true);
+    const team = (await states(app, admin, true).next()).value.musicians;
+    assert.deepEqual(team.find(({ id }) => id === session.user.id), { id: session.user.id, name: 'Mariana', role: 'Baterista' });
+    assert.deepEqual(delivered, [{
+      endpoint: directorPhone.endpoint, payload: { type: 'member', name: 'Mariana', position: 'Baterista' },
+    }]);
+    const history = async (query = '', viewer = cookie) => (await (await app.request(chatRoute + query, undefined, viewer)).json());
+    for (const query of ['', '?after=0', '?before=9999', '?unreadAfter=0']) {
+      assert.deepEqual((await history(query)).messages, []);
+    }
+    assert.deepEqual(await history('?countAfter=0'), { count: 0 });
+    const own = { text: 'Hola, equipo', clientId: 'a'.repeat(32) };
+    const message = await (await app.request(chatRoute, own, cookie, origin)).json();
+    assert.equal(message.authorName, 'Mariana');
+    const greeting = await (await app.request(chatRoute, { text: 'Bienvenida', clientId: 'c'.repeat(32) }, admin, origin)).json();
+    assert.deepEqual((await history('?unreadAfter=0')).messages.map(({ id }) => id), [message.id, greeting.id]);
+    assert.deepEqual(await history('?countAfter=0'), { count: 1 });
+    assert.equal((await app.request(chatRoute + '/clear', {}, undefined, origin)).status, 401);
+    const cleared = await app.request(chatRoute + '/clear', { userId: 'cristian' }, cookie, origin);
+    assert.deepEqual(await cleared.json(), { hiddenThrough: greeting.id });
+    assert.deepEqual((await history('?after=0')).messages, []);
+    assert.deepEqual(await history('?countAfter=0'), { count: 0 });
+    assert.deepEqual((await history('', admin)).messages.map(({ id }) => id), [oldMessage.id, message.id, greeting.id]);
+    assert.equal((await app.request(chatRoute, own, cookie, origin)).status, 409);
+    await app.close();
+    app = await openApp(database, false, origin, deliver);
+    assert.equal((await app.login('MARI.BAT_7')).session.user.id, session.user.id);
+    const next = await (await app.request(chatRoute, { text: 'Mensaje nuevo', clientId: 'd'.repeat(32) }, admin, origin)).json();
+    assert.deepEqual((await history()).messages.map(({ id }) => id), [next.id]);
+    assert.equal((await app.request('/api/login', { username: 'Mariana López', password: testPassword }, undefined, origin)).status, 401);
+    assert.equal((await app.login('cristian')).session.user.role, 'coordinator');
+  } finally {
+    await app.close();
+  }
+});
+
+test('sends private chat notifications only to enabled devices and persists their settings', async (t) => {
+  const database = await fixture(t, [['cristian', 'coordinator'], ['ana', 'musician'], ['invitado', 'musician']]);
+  const origin = 'https://ministros.example.test';
+  const deliveries = [];
+  const deliver = async (subscription, payload, options) => {
+    deliveries.push({ endpoint: subscription.endpoint, payload: JSON.parse(payload), subject: options.vapidDetails.subject });
+    if (subscription.endpoint.endsWith('/expired')) throw Object.assign(new Error('Expired subscription'), { statusCode: 410 });
+  };
+  let app = await openApp(database, false, origin, deliver);
   try {
     const admin = (await app.login('cristian')).cookie;
     const ana = (await app.login('ana')).cookie;
-    const daniel = (await app.login('daniel')).cookie;
-    const event = { name: 'Ensayo', location: 'Templo', date: '2026-12-06', time: '19:00',
-      participantIds: ['ana'], reminderMinutes: [] };
-    const first = await (await app.request('/api/calendar', event, admin)).json();
-    const second = await (await app.request('/api/calendar', { ...event, name: 'Domingo', participantIds: ['daniel'] }, admin)).json();
-    const endpoint = '/api/calendar/' + first.id;
-    const other = '/api/calendar/' + second.id + '/setlist';
-    const path = endpoint + '/setlist';
-    const chart = endpoint + '/songs/en-tu-presencia';
-    const initial = (await states(app, admin, true).next()).value.setlist;
-    const manual = ['nuevo-dia'];
-    assert.equal((await app.request('/api/repertoire/setlist', { songIds: manual, revision: initial.revision }, admin)).status, 204);
-    const plan = { songIds: ['en-tu-presencia', 'nuevo-dia'], revision: 1 };
-    assert.equal((await app.action('start', admin, { eventId: first.id })).status, 422);
-    assert.equal((await app.request(path, plan, ana)).status, 403);
-    assert.equal((await app.request(path, undefined, daniel)).status, 404);
-    assert.equal((await app.request(path, { ...plan, songIds: ['unknown'] }, admin)).status, 422);
-    assert.equal((await app.request(path, plan, admin)).status, 200);
-    assert.equal((await app.request(path, plan, admin)).status, 409);
-    const visible = await (await app.request(path, undefined, ana)).json();
-    assert.deepEqual(visible.songIds, plan.songIds);
-    assert.equal(visible.repertoire.length, 2);
-    assert.equal((await app.request(chart, undefined, ana)).status, 200);
-    assert.equal((await app.request(chart, undefined, daniel)).status, 404);
-    assert.deepEqual((await (await app.request(other, undefined, admin)).json()).songIds, []);
+    const guest = (await app.login('invitado')).cookie;
+    const route = '/api/chat/notifications';
+    const push = (body, cookie = ana) => app.request(route, body, cookie, origin);
+    const makeSubscription = (device) => ({
+      endpoint: 'https://fcm.googleapis.com/fcm/send/' + device,
+      keys: { p256dh: createECDH('prime256v1').generateKeys().toString('base64url'), auth: randomBytes(16).toString('base64url') },
+    });
+    const phone = makeSubscription('phone');
+    const tablet = makeSubscription('expired');
+    const own = makeSubscription('own');
+    const status = async (subscription) => (await push({ action: 'status', endpoint: subscription.endpoint })).json();
+    const message = (clientId, text = 'Hola, equipo') => app.request('/api/chat', { text, clientId: clientId.repeat(32) }, admin, origin);
 
-    assert.equal((await app.action('start', ana, { eventId: first.id })).status, 403);
-    assert.equal((await app.action('start', admin, { eventId: first.id, setlistRevision: plan.revision })).status, 409);
-    assert.equal((await app.action('start', admin, { eventId: first.id, setlistRevision: visible.revision })).status, 204);
-    const live = (await states(app, admin, true).next()).value;
-    const id = live.service.id;
-    assert.equal(live.service.event.name, 'Ensayo');
-    assert.deepEqual(live.setlist.songIds, plan.songIds);
-    assert.equal(live.setlist.serviceId, id);
-    assert.equal((await app.action('start', admin, { eventId: first.id })).status, 204);
-    assert.equal((await app.action('start', admin, { eventId: second.id })).status, 409);
-    const excluded = (await states(app, daniel, true).next()).value;
-    assert.equal(excluded.service, null);
-    assert.deepEqual(excluded.setlist.songIds, manual);
-    assert.equal((await app.action('join', daniel, { serviceId: id })).status, 403);
-    assert.equal((await app.request('/api/service/songs/en-tu-presencia', undefined, daniel)).status, 404);
-    assert.equal((await app.action('join', ana, { serviceId: id })).status, 204);
-    const scope = { serviceId: id, revision: live.setlist.revision };
-    assert.equal((await app.request('/api/repertoire/setlist', { songIds: manual, revision: scope.revision }, admin)).status, 409);
-    assert.equal((await app.request('/api/repertoire/setlist', { songIds: [...plan.songIds].reverse(), ...scope }, admin)).status, 204);
-    assert.equal((await app.action('song', admin, { serviceId: id, songId: 'en-tu-presencia' })).status, 204);
+    assert.equal((await app.request(route)).status, 401);
+    assert.equal((await app.request(route, undefined, guest)).status, 403);
+    const { publicKey } = await (await app.request(route, undefined, ana)).json();
+    assert.equal(Buffer.from(publicKey, 'base64url').length, 65);
+    assert.equal((await push({ action: 'enable', subscription: { ...phone, endpoint: 'https://127.0.0.1/' } })).status, 422);
+    assert.equal((await app.request(route, { action: 'enable', subscription: phone }, ana, 'https://other.example.test')).status, 403);
+    for (const device of [phone, tablet]) assert.deepEqual(await (await push({ action: 'enable', subscription: device })).json(), { enabled: true });
+    assert.equal((await push({ action: 'enable', subscription: own }, admin)).status, 200);
+
     await app.close();
-    app = await openApp(database);
-    const restored = (await states(app, ana, true).next()).value;
-    assert.equal(restored.service.song.id, 'en-tu-presencia');
-    assert.deepEqual(restored.setlist.songIds, [...plan.songIds].reverse());
-    assert.equal((await app.action('end', admin, { serviceId: id })).status, 204);
-    assert.deepEqual((await states(app, admin, true).next()).value.setlist.songIds, manual);
-    assert.deepEqual((await (await app.request(path, undefined, ana)).json()).songIds, plan.songIds);
+    app = await openApp(database, false, origin, deliver);
+    assert.deepEqual(await (await app.request(route, undefined, ana)).json(), { publicKey });
+    assert.deepEqual(await status(phone), { enabled: true });
+    const firstMessage = await message('a', '🎵'.repeat(241));
+    assert.equal(firstMessage.status, 201);
+    const { id } = await firstMessage.json();
+    assert.equal((await message('a')).status, 200);
+    assert.deepEqual(deliveries.map(({ endpoint }) => endpoint).sort(), [phone.endpoint, tablet.endpoint].sort());
+    for (const { payload, subject } of deliveries) {
+      assert.deepEqual(payload, { type: 'chat', id, authorId: 'cristian', author: 'cristian', body: '🎵'.repeat(240) + '…' });
+      assert.equal(subject, origin + '/');
+    }
+    assert.deepEqual(await status(tablet), { enabled: false });
+    const secondMessage = await message('d', 'Recuerden lo de mañana');
+    assert.equal(secondMessage.status, 201);
+    const second = await secondMessage.json();
+    assert.deepEqual(deliveries.at(-1).payload, {
+      type: 'chat', id: second.id, authorId: 'cristian', author: 'cristian', body: 'Recuerden lo de mañana',
+    });
+    assert.deepEqual(await (await push({ action: 'disable', endpoint: phone.endpoint })).json(), { enabled: false });
+    assert.equal((await message('b')).status, 201);
+    assert.equal(deliveries.length, 3);
+
+    assert.equal((await push({ action: 'enable', subscription: phone })).status, 200);
+    assert.equal((await app.request('/api/logout', {}, ana, origin)).status, 204);
+    assert.equal((await message('c')).status, 201);
+    assert.equal(deliveries.length, 3);
   } finally {
     await app.close();
   }
@@ -556,24 +682,20 @@ test('shares a private group chat through live notices and preserves ordered his
     const stream = await app.request('/api/events', undefined, ana);
     const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
     try {
+      assert.match(await readChatNotice(reader, 0), /"service":null/u);
       const posted = await app.request(endpoint, payload, admin);
       assert.equal(posted.status, 201);
       const first = await posted.json();
       assert.equal(first.authorId, 'cristian');
       assert.equal(first.body, 'Hola, equipo');
-      let chunk = '';
-      while (!chunk.includes('event: chat\ndata: 1\n\n')) {
-        const next = await reader.read();
-        assert.equal(next.done, false);
-        chunk += next.value;
-      }
-      assert.match(chunk, /"service":null/u);
+      await readChatNotice(reader, first.id);
       const retry = await app.request(endpoint, payload, admin);
       assert.equal(retry.status, 200);
       assert.deepEqual(await retry.json(), first);
       const reply = await app.request(endpoint, { ...payload, text: 'Aquí estamos' }, ana);
       assert.equal(reply.status, 201);
       assert.equal((await reply.json()).authorId, 'ana');
+      await readChatNotice(reader, 0);
     } finally {
       await reader.cancel();
     }
@@ -588,8 +710,35 @@ test('shares a private group chat through live notices and preserves ordered his
     const earlier = await (await app.request(endpoint + '?before=' + page.messages[0].id, undefined, ana)).json();
     assert.deepEqual(earlier.messages.map(({ body }) => body), ['Hola, equipo', 'Aquí estamos']);
     assert.equal(earlier.hasMore, false);
+    const readId = page.messages[39].id;
+    const firstUnreadId = page.messages[40].id;
+    const newest = page.messages.at(-1).id;
+    assert.deepEqual(await (await app.request(endpoint + '?countAfter=' + readId, undefined, ana)).json(), { count: 20 });
+    assert.deepEqual(await (await app.request(endpoint + '?countAfter=' + readId, undefined, admin)).json(), { count: 0 });
+    const opened = await (await app.request(endpoint + '?unreadAfter=' + readId, undefined, ana)).json();
+    assert.equal(opened.unreadCount, 20);
+    assert.equal(opened.firstUnreadId, firstUnreadId);
+    assert.equal(opened.messages.find(({ id }) => id === firstUnreadId - 1)?.id, readId);
+    assert.equal(opened.messages.at(-1).id, newest);
+    assert.equal(opened.hasOlder, true);
+    assert.equal(opened.hasMore, false);
+    const allUnread = await (await app.request(endpoint + '?unreadAfter=0', undefined, ana)).json();
+    assert.equal(allUnread.unreadCount, 61);
+    assert.equal(allUnread.firstUnreadId, earlier.messages[0].id);
+    assert.equal(allUnread.hasMore, true);
+    const reopened = await (await app.request(endpoint + '?unreadAfter=' + newest, undefined, ana)).json();
+    assert.equal(reopened.unreadCount, 0);
+    assert.equal(reopened.firstUnreadId, null);
+    assert.equal(reopened.hasMore, false);
     await app.close();
     app = await openApp(database);
+    const reconnected = await app.request('/api/events', undefined, ana);
+    const reconnectReader = reconnected.body.pipeThrough(new TextDecoderStream()).getReader();
+    try {
+      await readChatNotice(reconnectReader, page.messages.at(-1).id);
+    } finally {
+      await reconnectReader.cancel();
+    }
     const catchup = await (await app.request(endpoint + '?after=' + (page.messages.at(-1).id - 1), undefined, ana)).json();
     assert.deepEqual(catchup.messages, [page.messages.at(-1)]);
     assert.equal(catchup.hasMore, false);

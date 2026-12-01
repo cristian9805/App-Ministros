@@ -1,8 +1,9 @@
 import { createServer } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
-import { createAuthStore } from './auth-store.js';
+import { createAuthStore, firstName } from './auth-store.js';
 import { calendarCoverLimit, createCalendarStore } from './calendar-store.js';
 import { createChatStore } from './chat-store.js';
+import { createChatPush, validPushSubscription } from './chat-push.js';
 import { alignedHeader, arrangeSong, isTone, parseAlignedChart, parseChart, tones } from './chords.js';
 import { openDatabase } from './database.js';
 import { leader, musicians } from './demo.js';
@@ -63,7 +64,7 @@ function validateCapo(capo) {
   }
 }
 
-function validateCalendarEvent({ name, location, date, time, participantIds, reminderMinutes, cover: photo }, invitedIds) {
+function validateCalendarEvent({ name, location, date, time, reminderMinutes, cover: photo }) {
   const validText = (value, limit) => typeof value === 'string' && value.trim() &&
     value.length <= limit && !/[\r\n]/u.test(value);
   if (!validText(name, 120) || !validText(location, 180)) {
@@ -79,17 +80,12 @@ function validateCalendarEvent({ name, location, date, time, participantIds, rem
   if (!Number.isFinite(startsAt) || new Date(startsAt - 21_600_000).toISOString().slice(0, 16) !== local) {
     throw new RequestError(422, 'Selecciona una fecha y una hora válidas.');
   }
-  if (!Array.isArray(participantIds) || participantIds.length > invitedIds.size ||
-      !participantIds.every((id) => invitedIds.has(id))) {
-    throw new RequestError(422, 'Selecciona participantes del equipo.');
-  }
   if (!Array.isArray(reminderMinutes) || reminderMinutes.length > reminderOptions.length ||
       !reminderMinutes.every((minutes) => reminderOptions.includes(minutes))) {
     throw new RequestError(422, 'Selecciona los plazos de recordatorio disponibles.');
   }
   const event = {
     name: name.trim(), location: location.trim(), startsAt,
-    participantIds: [...new Set(participantIds)],
     reminderMinutes: [...new Set(reminderMinutes)].sort((a, b) => a - b),
     cover: null, coverType: null,
   };
@@ -132,39 +128,47 @@ function validateSong(data) {
 }
 
 // Recibe una ruta de SQLite para poder ejecutar las pruebas con una base aislada.
-export function createApp({ database, secureCookies = false, publicOrigin, serveFrontend } = {}) {
+export function createApp({ database, secureCookies = false, publicOrigin, serveFrontend, deliverChatPush } = {}) {
   const db = openDatabase(database);
   const store = createServiceStore(db);
   const repertoire = createRepertoireStore(db);
   const auth = createAuthStore(db);
   const calendar = createCalendarStore(db);
   const chat = createChatStore(db);
+  const chatPush = createChatPush(db, deliverChatPush);
   const connections = new Map();
   const imports = new Map();
   let pendingImports = 0;
-  const invitedIds = new Set(musicians.map(({ id }) => id));
+  const pilotMusicianIds = new Set(musicians.map(({ id }) => id));
   let loginWindowStart = 0;
   let failedLogins = 0;
   let pendingLogins = 0;
+  let pendingRegistrations = 0;
   let projectedChart;
 
+  function isInvited(id) {
+    return pilotMusicianIds.has(id) || auth.isMember(id);
+  }
+
+  function teamRoster() {
+    return [...musicians, ...auth.teamMembers().map(({ position, ...member }) => ({ ...member, role: position || 'Músico' }))]
+      .map((member) => ({ ...member, name: firstName(member.name) }));
+  }
+
   function canJoinService(service, userId) {
-    return invitedIds.has(userId) && (!service?.event || service.event.participantIds.includes(userId));
+    return isInvited(userId) && (!service?.event || service.event.participantIds.includes(userId));
   }
 
-  function canUseChat(user) {
-    return user && (user.role === 'coordinator' || invitedIds.has(user.id));
+  function isTeamMember(user) {
+    return user && (user.role === 'coordinator' || isInvited(user.id));
   }
 
-  function notifyChat() {
+  function notifyChat({ id, authorId }) {
     // El aviso viaja por el canal existente. El historial se consulta solo dentro de Chat.
     for (const [response, token] of connections) {
-      if (canUseChat(auth.getSession(token))) sendToConnection(response, 'event: chat\ndata: 1\n\n');
+      const user = auth.getSession(token);
+      if (isTeamMember(user)) sendToConnection(response, `event: chat\ndata: ${user.id === authorId ? 0 : id}\n\n`);
     }
-  }
-
-  function setlistScope(service) {
-    return service?.event ? service.id : undefined;
   }
 
   // El coordinador recibe la asistencia general. El músico ve su ingreso y, al unirse, la canción activa.
@@ -188,7 +192,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   function stateEvent({ service: active, song }, user, catalog) {
     let service = null;
     if (active && user.role === 'coordinator') {
-      service = { ...active, joinedIds: active.joinedIds.filter((id) => invitedIds.has(id)), song };
+      service = { ...active, joinedIds: active.joinedIds.filter(isInvited), song };
     } else if (active && canJoinService(active, user.id)) {
       const joined = active.joinedIds.includes(user.id);
       service = { id: active.id, joined, songId: joined ? active.songId : null, song: joined ? song : null };
@@ -206,7 +210,6 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   function publish(heartbeat = false) {
     let state;
     let catalog;
-    let manual;
     for (const [response, token] of connections) {
       // La sesión puede caducar mientras el teléfono mantiene abierto el canal.
       const user = auth.getSession(token);
@@ -217,9 +220,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       else if (heartbeat) sendToConnection(response, ': conexión activa\n\n');
       else {
         state ??= snapshot();
-        const visible = user.role === 'coordinator' || canJoinService(state.service, user.id)
-          ? (catalog ??= sharedCatalog(state.service))[user.role]
-          : invitedIds.has(user.id) ? (manual ??= sharedCatalog()).musician : undefined;
+        const visible = isTeamMember(user) ? (catalog ??= sharedCatalog())[user.role] : undefined;
         sendToConnection(response, stateEvent(state, user, visible));
       }
     }
@@ -235,25 +236,26 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     connections.set(response, token);
     // Quien abre la app tarde o se reconecta recibe el estado sin esperar otra orden.
     const state = snapshot();
-    const catalog = user.role === 'coordinator' ? coordinatorCatalog(state.service)
-      : invitedIds.has(user.id) ? sharedCatalog(canJoinService(state.service, user.id) ? state.service : null).musician : undefined;
-    sendToConnection(response, `retry: 1000\n${stateEvent(state, user, catalog)}`);
+    const catalog = isTeamMember(user) ? sharedCatalog()[user.role] : undefined;
+    const chatStatus = catalog
+      ? `event: chat-history\ndata: ${chat.hiddenThrough(user.id)}\n\nevent: chat\ndata: ${chat.latestIncomingId(user.id)}\n\n` : '';
+    sendToConnection(response, `retry: 1000\n${stateEvent(state, user, catalog)}${chatStatus}`);
   }
 
-  function coordinatorCatalog(service) {
-    return { repertoire: repertoire.list(), setlist: repertoire.getSetlist(setlistScope(service)) };
+  function coordinatorCatalog() {
+    return { repertoire: repertoire.list(), setlist: repertoire.getSetlist() };
   }
 
-  function sharedCatalog(service) {
-    const coordinator = coordinatorCatalog(service);
+  function sharedCatalog() {
+    const coordinator = coordinatorCatalog();
     const songIds = new Set(coordinator.setlist.songIds);
     const musician = { setlist: coordinator.setlist, repertoire: coordinator.repertoire.filter((song) => songIds.has(song.id)) };
-    return { coordinator, musician };
+    return { coordinator: { ...coordinator, musicians: teamRoster() }, musician };
   }
 
   async function login(request, response, previousToken) {
-    const { username, password } = await readJson(request);
-    if (typeof username !== 'string' || !/^[a-z0-9]{1,32}$/i.test(username.trim()) ||
+    const { username, password } = (await readJson(request)) ?? {};
+    if (typeof username !== 'string' || !username.trim() || username.trim().length > 80 ||
         typeof password !== 'string' || password.length < 1 || password.length > 128) {
       throw new RequestError(400, 'Ingresa un usuario y una contraseña válidos.');
     }
@@ -269,24 +271,67 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
 
     pendingLogins++;
     try {
-      const user = await auth.authenticate(username.trim().toLowerCase(), password);
+      const user = await auth.authenticate(username, password);
       if (!user) {
         failedLogins++;
         throw new RequestError(401, 'Usuario o contraseña incorrectos.');
       }
 
-      const token = auth.createSession(user.id);
-      // Un nuevo inicio de sesión sustituye la sesión de este navegador.
-      endSession(previousToken);
-      response.setHeader('Set-Cookie', sessionCookie(token, secureCookies));
+      openSession(response, user, previousToken);
       sendJson(response, 200, bootstrap(user));
     } finally {
       pendingLogins--;
     }
   }
 
+  function openSession(response, user, previousToken) {
+    const token = auth.createSession(user.id);
+    chatPush.renewSession(previousToken, token, user.id);
+    endSession(previousToken);
+    response.setHeader('Set-Cookie', sessionCookie(token, secureCookies));
+  }
+
+  function pushContact(request) {
+    const contact = URL.parse(process.env.MINISTROS_PUSH_CONTACT ?? publicOrigin ?? request.headers.origin ?? '');
+    if (!contact || !['https:', 'mailto:'].includes(contact.protocol) || contact.hostname === 'localhost') {
+      throw new RequestError(503, 'Abre Ministros desde su dirección HTTPS para activar las notificaciones.');
+    }
+    return contact.href;
+  }
+
+  async function registerMember(request, response, token) {
+    const { name, username, position, password, confirmation } = (await readJson(request)) ?? {};
+    if (auth.getSession(token)) throw new RequestError(409, 'Cierra sesión para crear otra cuenta.');
+    const displayName = typeof name === 'string' ? name.trim().replace(/\s+/gu, ' ') : '';
+    const memberPosition = typeof position === 'string' ? position.trim() : '';
+    const login = typeof username === 'string' ? username.trim().normalize('NFKC') : '';
+    if (!/^[\p{L}\p{N}][\p{L}\p{N}._-]{2,31}$/u.test(login)) {
+      throw new RequestError(422, 'Elige un usuario de 3 a 32 caracteres, con letras, números, punto, guion o guion bajo.');
+    }
+    if (pilotMusicianIds.has(login.toLowerCase()) || login.toLowerCase() === 'cristian') {
+      throw new RequestError(409, 'Ese usuario ya está reservado. Elige otro.');
+    }
+    if (!/\p{L}/u.test(displayName) || displayName.length > 80 || !memberPosition || memberPosition.length > 60 ||
+        typeof password !== 'string' || password.trim().length < 8 || password.length > 128 || password !== confirmation) {
+      throw new RequestError(422, 'Revisa el nombre, la función y que las contraseñas coincidan y tengan al menos 8 caracteres.');
+    }
+    if (pendingRegistrations >= 2) throw new RequestError(429, 'Hay otros registros en curso. Intenta en un momento.');
+    pendingRegistrations++;
+    try {
+      const user = await auth.registerMember({ name: displayName, username: login, position: memberPosition, password });
+      if (!user) throw new RequestError(409, 'Ese usuario ya está en uso. Elige otro.');
+      openSession(response, user, token);
+      publish();
+      chatPush.notifyMember(firstName(user.name), memberPosition).catch(() => console.warn('No se pudo notificar el ingreso del nuevo miembro.'));
+      return sendJson(response, 201, bootstrap(user));
+    } finally {
+      pendingRegistrations--;
+    }
+  }
+
   function endSession(token) {
     if (!token) return;
+    chatPush.signOut(token);
     auth.closeSession(token);
     for (const [id, draft] of imports) {
       if (draft.token === token) imports.delete(id);
@@ -301,8 +346,9 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
 
   function bootstrap(user) {
     const isCoordinator = user.role === 'coordinator';
-    const invited = !isCoordinator && invitedIds.has(user.id);
-    return { user, invited, leader, musicians: isCoordinator ? musicians : [], tones: isCoordinator ? tones : [] };
+    const invited = !isCoordinator && isInvited(user.id);
+    return { user: { ...user, name: firstName(user.name), username: auth.usernameFor(user.id) }, invited, leader,
+      musicians: isCoordinator ? teamRoster() : [], tones: isCoordinator ? tones : [] };
   }
 
   function validateSongIds(songIds) {
@@ -320,11 +366,10 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       const { songIds, revision } = body;
       validateSongIds(songIds);
       const active = store.getActive();
-      const scope = setlistScope(active);
-      if (active?.songId && !songIds.includes(active.songId)) {
+      if (active?.songId && !songIds.includes(active.songId) && repertoire.getSetlist().songIds.includes(active.songId)) {
         throw new RequestError(409, 'Cambia de canción o finaliza el servicio antes de quitar la que está en pantalla.');
       }
-      if (body.serviceId !== scope || !Number.isSafeInteger(revision) || !repertoire.updateSetlist(songIds, revision, scope)) {
+      if (body.serviceId !== undefined || !Number.isSafeInteger(revision) || !repertoire.updateSetlist(songIds, revision)) {
         throw new RequestError(409, 'La lista cambió en otro dispositivo. Revisa el orden y vuelve a intentarlo.');
       }
     } else {
@@ -347,7 +392,6 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     if (Number(request.headers['content-length']) > importLimit) throw new RequestError(413, 'El archivo supera 10 MB.');
     if (pendingImports >= 2) throw new RequestError(429, 'Hay otras importaciones en curso. Inténtalo en un momento.');
     pendingImports++;
-    const serviceId = setlistScope(store.getActive());
     try {
       const file = await readBody(request, importLimit);
       let draft;
@@ -363,7 +407,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       }
       if (imports.size >= 32) imports.delete(imports.keys().next().value);
       const importId = randomUUID();
-      imports.set(importId, { token, serviceId, expiresAt: now + 30 * 60_000 });
+      imports.set(importId, { token, expiresAt: now + 30 * 60_000 });
       return { ...draft, importId };
     } finally {
       pendingImports--;
@@ -377,17 +421,14 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     if (!draft || draft.token !== token || draft.expiresAt <= Date.now()) {
       throw new RequestError(409, 'La importación venció. Selecciona el archivo otra vez.');
     }
-    const active = store.getActive();
-    const scope = setlistScope(active);
-    if (draft.serviceId !== scope) throw new RequestError(409, 'La lista del servicio cambió. Vuelve a seleccionar el archivo.');
-    const result = repertoire.importSong(id, song, scope);
+    const result = repertoire.importSong(id, song);
     if (result === 'full') throw new RequestError(409, 'La lista está llena. Quita una canción antes de guardar la importación.');
     if (result === 'imported') publish();
-    return { id, ...coordinatorCatalog(active) };
+    return { id, ...coordinatorCatalog() };
   }
 
   async function handleAction(request, action, user, token) {
-    if (action === 'join' ? user.role !== 'musician' || !invitedIds.has(user.id) : user.role !== 'coordinator') {
+    if (action === 'join' ? user.role !== 'musician' || !isInvited(user.id) : user.role !== 'coordinator') {
       throw new RequestError(403, 'Tu cuenta no tiene permiso para realizar esta acción.');
     }
 
@@ -398,34 +439,9 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
 
     // Las solicitudes repetidas de inicio son válidas y conservan el servicio activo.
     if (action === 'start') {
-      if (body.eventId === undefined) {
-        if (!active && store.start()) publish();
-        return;
-      }
-      if (typeof body.eventId !== 'string' || !/^[a-f0-9-]{36}$/u.test(body.eventId)) {
-        throw new RequestError(422, 'Selecciona un evento válido.');
-      }
-      if (active?.event?.id === body.eventId) return;
-      if (active) throw new RequestError(409, 'Finaliza el servicio activo antes de iniciar otro evento.');
-      // Guarda el evento y la copia de su lista juntos. Los cambios en vivo quedan en esa copia.
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        const event = calendar.getSetlist(body.eventId, null);
-        if (!event) throw new RequestError(404, 'No se encontró el evento.');
-        if (body.setlistRevision !== undefined && body.setlistRevision !== event.revision) {
-          throw new RequestError(409, 'La lista del evento cambió. Vuelve a abrirla antes de iniciar.');
-        }
-        if (!event.songIds.length) throw new RequestError(422, 'Guarda al menos una canción para iniciar el evento.');
-        if (!store.start({ id: body.eventId, name: event.name, participantIds: event.participantIds })) {
-          throw new RequestError(409, 'Ya hay un servicio activo.');
-        }
-        repertoire.createEventSetlist(store.getActive().id, event.songIds);
-        db.exec('COMMIT');
-      } catch (error) {
-        db.exec('ROLLBACK');
-        throw error;
-      }
-      publish();
+      // Un cliente anterior puede conservar abierta la pantalla eliminada del evento.
+      if (body.eventId !== undefined) throw new RequestError(422, 'Inicia el servicio desde Inicio.');
+      if (!active && store.start()) publish();
       return;
     }
 
@@ -442,7 +458,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     }
 
     if (action === 'song') {
-      if (!repertoire.getSetlist(setlistScope(active)).songIds.includes(body.songId)) {
+      if (!repertoire.getSetlist().songIds.includes(body.songId)) {
         throw new RequestError(422, 'Agrega la canción a la lista del servicio antes de proyectarla.');
       }
       if (active.songId === body.songId) return;
@@ -479,24 +495,67 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
 
       const token = readSessionToken(request);
       if (method === 'POST' && path === '/api/login') return await login(request, response, token);
+      if (method === 'POST' && path === '/api/register') return await registerMember(request, response, token);
       if (method === 'POST' && path === '/api/logout') {
         endSession(token);
         response.writeHead(204, { 'Set-Cookie': sessionCookie(null, secureCookies), 'Cache-Control': 'no-store' }).end();
         return;
       }
 
+      if (path === '/api/chat/notifications' && (method === 'GET' || method === 'POST')) {
+        const user = auth.getSession(token);
+        if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
+        if (!isTeamMember(user)) throw new RequestError(403, 'El chat es para el equipo convocado.');
+        if (method === 'GET') return sendJson(response, 200, { publicKey: chatPush.publicKey });
+        const body = await readJson(request, 8192);
+        if (!auth.getSession(token)) throw new RequestError(401, 'Inicia sesión para continuar.');
+        const { action, endpoint } = body ?? {};
+        if (action === 'enable') {
+          const subscription = validPushSubscription(body.subscription ?? {});
+          if (!subscription) throw new RequestError(422, 'El servicio de notificaciones de este navegador no es compatible.');
+          chatPush.enable(subscription, user.id, token, pushContact(request));
+          return sendJson(response, 200, { enabled: true });
+        }
+        if ((action !== 'status' && action !== 'disable') || typeof endpoint !== 'string' || endpoint.length > 2048) {
+          throw new RequestError(422, 'No se pudo identificar este dispositivo.');
+        }
+        if (action === 'disable') chatPush.disable(endpoint, user.id);
+        return sendJson(response, 200, { enabled: chatPush.status(endpoint, user.id) });
+      }
+
+      if (path === '/api/chat/clear' && method === 'POST') {
+        const user = auth.getSession(token);
+        if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
+        if (!isTeamMember(user)) throw new RequestError(403, 'El chat es para el equipo convocado.');
+        const hiddenThrough = chat.clear(user.id);
+        for (const [connection, sessionToken] of connections) {
+          if (auth.getSession(sessionToken)?.id === user.id) {
+            sendToConnection(connection, `event: chat-history\ndata: ${hiddenThrough}\n\n`);
+          }
+        }
+        return sendJson(response, 200, { hiddenThrough });
+      }
+
       if (path === '/api/chat' && (method === 'GET' || method === 'POST')) {
         const user = auth.getSession(token);
         if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
-        if (!canUseChat(user)) throw new RequestError(403, 'El chat es para el equipo convocado.');
+        if (!isTeamMember(user)) throw new RequestError(403, 'El chat es para el equipo convocado.');
         if (method === 'GET') {
           const before = url.searchParams.get('before') ?? undefined;
           const after = url.searchParams.get('after') ?? undefined;
-          if ((before !== undefined && after !== undefined) || [before, after].some((cursor) =>
-            cursor !== undefined && (!/^\d+$/u.test(cursor) || !Number.isSafeInteger(Number(cursor))))) {
+          const unreadAfter = url.searchParams.get('unreadAfter') ?? undefined;
+          const countAfter = url.searchParams.get('countAfter') ?? undefined;
+          const cursors = [before, after, unreadAfter, countAfter].filter((cursor) => cursor !== undefined);
+          if (cursors.length > 1 || cursors.some((cursor) => !/^\d+$/u.test(cursor) || !Number.isSafeInteger(Number(cursor)))) {
             throw new RequestError(422, 'No se pudo ubicar esa parte del historial.');
           }
-          return sendJson(response, 200, chat.list({
+          if (countAfter !== undefined) {
+            return sendJson(response, 200, { count: chat.unreadCount(user.id, Number(countAfter)) });
+          }
+          if (unreadAfter !== undefined) {
+            return sendJson(response, 200, chat.open(user.id, Number(unreadAfter)));
+          }
+          return sendJson(response, 200, chat.list(user.id, {
             before: before === undefined ? undefined : Number(before),
             after: after === undefined ? undefined : Number(after),
           }));
@@ -504,56 +563,32 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         const { text, clientId } = await readJson(request, 16 * 1024);
         const author = auth.getSession(token);
         if (!author) throw new RequestError(401, 'Inicia sesión para continuar.');
-        if (!canUseChat(author)) throw new RequestError(403, 'El chat es para el equipo convocado.');
+        if (!isTeamMember(author)) throw new RequestError(403, 'El chat es para el equipo convocado.');
         if (typeof text !== 'string' || !text.trim() || text.length > 2000 ||
             typeof clientId !== 'string' || !/^[a-f0-9]{32}$/u.test(clientId)) {
           throw new RequestError(422, 'Escribe un mensaje de hasta 2 000 caracteres.');
         }
-        const { message, created } = chat.send(author, clientId, text.trim());
-        if (created) notifyChat();
+        const { message, created } = chat.send({ ...author, name: firstName(author.name) }, clientId, text.trim());
+        if (!message) throw new RequestError(409, 'El mensaje quedó en el historial anterior.');
+        if (created) {
+          notifyChat(message);
+          chatPush.notify(message).catch(() => console.warn('No se pudieron enviar las notificaciones de chat.'));
+        }
         return sendJson(response, created ? 201 : 200, message);
       }
 
       const isBootstrap = method === 'GET' && path === '/api/session';
       const isEvents = method === 'GET' && path === '/api/events';
-      const eventSongsRoute = /^\/api\/calendar\/([a-f0-9-]{36})\/(setlist|songs\/([a-z0-9-]{1,64}))$/u.exec(path);
-      if (eventSongsRoute && (method === 'GET' || method === 'POST' && eventSongsRoute[2] === 'setlist')) {
-        const user = auth.getSession(token);
-        if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
-        const coordinator = user.role === 'coordinator';
-        const [, eventId, , songId] = eventSongsRoute;
-        if (method === 'POST') {
-          if (!coordinator) throw new RequestError(403, 'Solo el coordinador puede preparar la lista del evento.');
-          const { songIds, revision } = await readJson(request, songRequestLimit);
-          if (!auth.getSession(token)) throw new RequestError(401, 'Inicia sesión para continuar.');
-          if (!calendar.getSetlist(eventId, null)) throw new RequestError(404, 'No se encontró el evento.');
-          validateSongIds(songIds);
-          if (!Number.isSafeInteger(revision) || !calendar.updateSetlist(eventId, songIds, revision)) {
-            throw new RequestError(409, 'La lista del evento cambió. Vuelve a abrirla antes de guardar.');
-          }
-        }
-        const event = calendar.getSetlist(eventId, coordinator ? null : user.id);
-        if (!event) throw new RequestError(404, 'No se encontró el evento.');
-        if (songId) {
-          const song = event.songIds.includes(songId) ? repertoire.get(songId) : null;
-          if (!song) throw new RequestError(404, 'La canción no está en la lista del evento.');
-          return sendJson(response, 200, arrangeSong(song));
-        }
-        const selected = new Set(event.songIds);
-        const songs = repertoire.list();
-        return sendJson(response, 200, { songIds: event.songIds, revision: event.revision,
-          repertoire: coordinator ? songs : songs.filter((song) => selected.has(song.id)) });
-      }
       const coverRoute = /^\/api\/calendar\/([a-f0-9-]{36})\/cover$/u.exec(path);
       const eventWriteRoute = method === 'POST' && /^\/api\/calendar\/([a-f0-9-]{36})(\/delete)?$/u.exec(path);
-      if (path === '/api/calendar' || path === '/api/calendar/reminders' || coverRoute || eventWriteRoute) {
+      if (path === '/api/calendar' || coverRoute || eventWriteRoute) {
         const user = auth.getSession(token);
         if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
+        if (!isTeamMember(user)) throw new RequestError(403, 'El calendario es para los miembros del grupo.');
         const coordinator = user.role === 'coordinator';
-        const scope = coordinator ? null : user.id;
         if (method === 'GET') {
           if (coverRoute) {
-            const file = calendar.cover(coverRoute[1], scope);
+            const file = calendar.cover(coverRoute[1]);
             if (!file) throw new RequestError(404, 'No se encontró la portada.');
             const etag = '"' + createHash('sha256').update(file.cover).digest('base64url') + '"';
             const cacheHeaders = { 'Cache-Control': 'private, no-cache', ETag: etag, Vary: 'Cookie' };
@@ -570,16 +605,15 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
             });
             return response.end(file.cover);
           }
-          if (path === '/api/calendar/reminders') {
-            return sendJson(response, 200, calendar.reminders(user.id, Date.now()));
-          }
-          return sendJson(response, 200, calendar.list(scope));
+          return sendJson(response, 200, calendar.list());
         }
         if (method === 'POST' && (path === '/api/calendar' || eventWriteRoute)) {
           if (!coordinator) throw new RequestError(403, 'Solo el coordinador puede administrar eventos.');
           const body = await readJson(request, encodedCoverLimit + 4096);
           if (!auth.getSession(token)) throw new RequestError(401, 'Inicia sesión para continuar.');
-          if (!eventWriteRoute) return sendJson(response, 201, calendar.create(validateCalendarEvent(body, invitedIds)));
+          if (!eventWriteRoute) {
+            return sendJson(response, 201, calendar.create(validateCalendarEvent(body)));
+          }
           if (!Number.isSafeInteger(body.revision) || body.revision < 1) {
             throw new RequestError(422, 'Vuelve a abrir el evento antes de modificarlo.');
           }
@@ -590,7 +624,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
             }
             return response.writeHead(204, { 'Cache-Control': 'no-store' }).end();
           }
-          const result = calendar.update(eventId, body.revision, validateCalendarEvent(body, invitedIds));
+          const result = calendar.update(eventId, body.revision, validateCalendarEvent(body));
           if (!result) throw new RequestError(404, 'No se encontró el evento.');
           if (result.conflict) throw new RequestError(409, 'El evento cambió. Vuelve a abrirlo antes de guardar.');
           return sendJson(response, 200, result.event);
@@ -620,11 +654,9 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       if (songDetails) {
         const user = auth.getSession(token);
         if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
-        if (user.role !== 'coordinator' && !invitedIds.has(user.id)) throw new RequestError(403, 'Tu cuenta no está convocada.');
+        if (!isTeamMember(user)) throw new RequestError(403, 'Tu cuenta no está convocada.');
         const [, id] = songDetails;
-        const active = store.getActive();
-        const scope = user.role === 'coordinator' || canJoinService(active, user.id) ? setlistScope(active) : undefined;
-        const song = repertoire.getSetlist(scope).songIds.includes(id) ? repertoire.get(id) : null;
+        const song = repertoire.getSetlist().songIds.includes(id) ? repertoire.get(id) : null;
         if (!song) throw new RequestError(404, 'La canción no está en la lista del servicio.');
         return sendJson(response, 200, arrangeSong(song));
       }
@@ -656,6 +688,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   const heartbeat = setInterval(() => publish(true), 15_000).unref();
   server.on('close', () => {
     clearInterval(heartbeat);
+    chatPush.close();
     db.close();
   });
 

@@ -36,11 +36,6 @@ export function createRepertoireStore(db) {
       song_ids TEXT NOT NULL,
       revision INTEGER NOT NULL DEFAULT 1
     ) STRICT;
-    CREATE TABLE IF NOT EXISTS event_service_setlists (
-      service_id TEXT PRIMARY KEY REFERENCES services(id),
-      song_ids TEXT NOT NULL,
-      revision INTEGER NOT NULL DEFAULT 1
-    ) STRICT;
   `);
 
   const seedSong = db.prepare('INSERT OR IGNORE INTO repertoire (id, title, tone, mode, source) VALUES (?, ?, ?, ?, ?)');
@@ -75,32 +70,26 @@ export function createRepertoireStore(db) {
   const updateSetlist = db.prepare(`
     UPDATE service_setlist SET song_ids = ?, revision = revision + 1 WHERE id = 1 AND revision = ?
   `);
-  const findEventSetlist = db.prepare('SELECT song_ids, revision FROM event_service_setlists WHERE service_id = ?');
-  const updateEventSetlist = db.prepare(`
-    UPDATE event_service_setlists SET song_ids = ?, revision = revision + 1 WHERE service_id = ? AND revision = ?
-  `);
-
-  function writeSetlist(songIds, revision, serviceId) {
-    const json = JSON.stringify(songIds);
-    return (serviceId ? updateEventSetlist.run(json, serviceId, revision) : updateSetlist.run(json, revision)).changes > 0;
+  function writeSetlist(songIds, revision) {
+    return updateSetlist.run(JSON.stringify(songIds), revision).changes > 0;
   }
 
   return {
     list: () => list.all(),
     get: (id) => find.get(id),
-    importSong(id, { title, artist = '', tone, mode, capo = 0, source }, serviceId) {
+    importSong(id, { title, artist = '', tone, mode, capo = 0, source }) {
       // Repertorio y lista se guardan en la misma transacción. El ID evita duplicados si se reintenta.
       db.exec('BEGIN IMMEDIATE');
       try {
         let result = 'exists';
         if (!find.get(id)) {
-          const { song_ids, revision } = serviceId ? findEventSetlist.get(serviceId) : findSetlist.get();
+          const { song_ids, revision } = findSetlist.get();
           const songIds = JSON.parse(song_ids);
           if (songIds.length >= setlistLimit) {
             result = 'full';
           } else {
             importSong.run(id, title, artist, tone, mode, capo, source);
-            writeSetlist([...songIds, id], revision, serviceId);
+            writeSetlist([...songIds, id], revision);
             result = 'imported';
           }
         }
@@ -114,14 +103,10 @@ export function createRepertoireStore(db) {
     update(id, { title, artist = null, tone, mode, capo = null, source, revision }) {
       return update.run(title, artist, tone, mode, capo, source, id, revision).changes > 0;
     },
-    getSetlist(serviceId) {
-      const row = serviceId ? findEventSetlist.get(serviceId) : findSetlist.get();
-      return { songIds: JSON.parse(row.song_ids), revision: row.revision, ...(serviceId && { serviceId }) };
+    getSetlist() {
+      const row = findSetlist.get();
+      return { songIds: JSON.parse(row.song_ids), revision: row.revision };
     },
     updateSetlist: writeSetlist,
-    createEventSetlist(serviceId, songIds) {
-      db.prepare('INSERT INTO event_service_setlists (service_id, song_ids) VALUES (?, ?)')
-        .run(serviceId, JSON.stringify(songIds));
-    },
   };
 }

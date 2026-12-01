@@ -38,7 +38,7 @@ function parseChord(text) {
   return chord && qualityPattern.test(chord[2]) ? chord : null;
 }
 
-export function isChord(text) {
+function isChord(text) {
   return text === 'N.C.' || Boolean(parseChord(text));
 }
 
@@ -275,7 +275,7 @@ export function arrangeSong(song, targetTone = song.tone, capo = song.capo ?? 0)
   const difference = (semitone(shapeTone) - semitone(song.tone) + 12) % 12;
   const preferFlats = (song.mode === 'minor' ? flatMinor : flatMajor).has(shapeTone);
   const sameTone = shapeTone === song.tone;
-  const modeLabel = song.mode === 'minor' ? ' menor' : '';
+  const suffix = song.mode === 'minor' ? 'm' : '';
 
   function transpose(note) {
     if (semitone(note) === semitone(song.tone)) return shapeTone;
@@ -296,8 +296,9 @@ export function arrangeSong(song, targetTone = song.tone, capo = song.capo ?? 0)
     originalTone: song.tone,
     capo,
     tone: targetTone,
-    toneLabel: targetTone + modeLabel,
-    shapeToneLabel: shapeTone + modeLabel,
+    mode: song.mode,
+    toneLabel: targetTone + suffix,
+    shapeToneLabel: shapeTone + suffix,
   };
   if (song.source.startsWith(alignedHeader)) {
     const arrangeRow = ({ text, notes, heading }) => {

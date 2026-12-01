@@ -34,7 +34,7 @@ function foldCalendarLine(line) {
   return folded
 }
 
-export function calendarFileContent(event, now = Date.now()) {
+function calendarFileContent(event, now = Date.now()) {
   // El calendario externo recibe una copia con un UID estable y las alertas elegidas.
   return [
     'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Ministros de Adoracion//Eventos//ES',

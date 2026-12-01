@@ -3,9 +3,11 @@ import { getSong, importSongDocument, previewSong, saveImportedSong, saveSong } 
 import CapoSelect from './CapoSelect.jsx'
 import IconButton from './IconButton.jsx'
 import SongSheet from './SongSheet.jsx'
+import { formatSongKey } from './song-key.js'
 
 const alignedHeader = '#!columnas\n'
 const sourceLimit = 48_000
+const modes = [['major', 'mayor'], ['minor', 'menor']]
 
 export default function SongEditor({ id, tones, onClose, onSessionChange, onImportSaved }) {
   const [song, setSong] = useState(null)
@@ -80,7 +82,12 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
     // El marcador de columnas pertenece al formato almacenado, aunque el editor lo oculta.
     const { name, value } = event.target
     const updated = name === 'capo' ? Number(value) : value
-    setSong((previous) => ({ ...previous, [name]: name === 'source' && aligned ? alignedHeader + value : updated }))
+    if (name === 'key') {
+      const [tone, mode] = value.split(':')
+      setSong((previous) => ({ ...previous, tone, mode }))
+    } else {
+      setSong((previous) => ({ ...previous, [name]: name === 'source' && aligned ? alignedHeader + value : updated }))
+    }
     setPreview(null)
     setError('')
   }
@@ -157,20 +164,17 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
               <input name="artist" value={song.artist ?? ''} onChange={change} maxLength={120} />
             </label>
             <div className="editor-tone">
-              <label>Tono original
-                <select name="tone" value={song.tone} onChange={change} required>
+              <label>Tonalidad original
+                <select name="key" value={song.tone ? `${song.tone}:${song.mode}` : ''} onChange={change} required>
                   {!song.tone && <option value="">Selecciona el tono</option>}
-                  {tones.map(({ id }) => <option key={id} value={id}>{id}</option>)}
+                  {tones.flatMap(({ id: tone }) => modes.map(([mode, label]) => {
+                    const value = `${tone}:${mode}`
+                    return <option key={value} value={value}>{id ? formatSongKey(tone, mode) : `${tone} ${label}`}</option>
+                  }))}
                 </select>
               </label>
               <label>Traste del capo
                 <CapoSelect value={song.capo} onChange={change} />
-              </label>
-              <label>Modo
-                <select name="mode" value={song.mode} onChange={change}>
-                  <option value="major">Mayor</option>
-                  <option value="minor">Menor</option>
-                </select>
               </label>
             </div>
             <label>Letra y acordes

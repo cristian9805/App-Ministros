@@ -22,15 +22,6 @@
 .event-calendar-export summary { width: fit-content; align-content: center; cursor: pointer; }
 .event-calendar-export summary:hover, a.calendar-action:hover { background: var(--surface-hover); }
 .event-calendar-links { display: flex; flex-wrap: wrap; gap: .45rem; margin: .55rem 0 .35rem; }
-.event-card-actions { margin-top: .35rem; align-items: flex-start; }
-.event-card-actions .event-calendar-export { margin-top: 0; }
-.event-setlist { display: grid; gap: 1rem; }
-.event-setlist .event-song-picker {
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: .5rem;
-}
-.event-song-row { flex-wrap: wrap; justify-content: space-between; gap: .5rem; padding: .6rem 0; }
 .calendar-action { justify-self: start; }
 a.calendar-action { display: inline-flex; align-items: center; text-decoration: none; }
 .event-card.event-card-featured {

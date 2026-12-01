@@ -1,14 +1,35 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { motionAllowed } from './motion.js'
 
 export function useSetlistDrag({ revision, disabled, move }) {
   const list = useRef(null)
   const gesture = useRef(null)
+  const drop = useRef(null)
+  const settle = useRef(null)
   const [drag, setDrag] = useState(null)
 
   useEffect(() => () => cancelAnimationFrame(gesture.current?.frame), [])
 
+  useLayoutEffect(() => {
+    if (drag || !drop.current) return
+    const { row, top } = drop.current
+    drop.current = null
+    if (!row.isConnected || !motionAllowed()) return
+
+    // La fila conserva su identidad cuando React aplica el nuevo orden.
+    const distance = top - row.getBoundingClientRect().top
+    const bounce = Math.max(-5, Math.min(5, distance * -.13))
+    settle.current = row.animate?.([
+      { transform: `translateY(${distance}px) scale(1.018)` },
+      { transform: `translateY(${bounce}px) scale(.993)`, offset: .73, easing: 'ease-out' },
+      { transform: 'none' },
+    ], { duration: 230, easing: 'ease-out' })
+    return () => settle.current?.cancel()
+  }, [drag])
+
   function start(event, index) {
     if (disabled || gesture.current || !event.isPrimary || event.button !== 0) return
+    settle.current?.cancel()
     const rows = Array.from(list.current.children, (row) => row.getBoundingClientRect())
     const row = rows[index]
     if (!row) return
@@ -67,6 +88,8 @@ export function useSetlistDrag({ revision, disabled, move }) {
       active.pointerY = event.clientY
       track()
     }
+    const row = list.current?.children[active.index]
+    if (row && motionAllowed()) drop.current = { row, top: row.getBoundingClientRect().top }
     cancelAnimationFrame(active.frame)
     gesture.current = null
     setDrag(null)

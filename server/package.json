@@ -11,5 +11,8 @@
     "pilot:build": "npm --prefix ../client run build",
     "pilot:accounts": "node scripts/create-accounts.js --private-pilot",
     "pilot:start": "node scripts/start-private-pilot.js"
+  },
+  "dependencies": {
+    "web-push": "^3.6.7"
   }
 }

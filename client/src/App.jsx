@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { getSession, logout, saveSetlist, sendAction } from './api.js'
 import CapoSelect from './CapoSelect.jsx'
 import EventCalendar from './EventCalendar.jsx'
@@ -6,15 +6,37 @@ import GroupChat from './GroupChat.jsx'
 import IconButton from './IconButton.jsx'
 import LoginForm from './LoginForm.jsx'
 import PageHeading from './PageHeading.jsx'
+import RegistrationWelcome from './RegistrationWelcome.jsx'
+import RegisterForm from './RegisterForm.jsx'
 import QuickNav from './QuickNav.jsx'
 import ServiceSetlist from './ServiceSetlist.jsx'
+import Settings from './Settings.jsx'
 import SongDetails from './SongDetails.jsx'
 import SongSheet from './SongSheet.jsx'
+import { motionAllowed } from './motion.js'
+import { quickNavIndex } from './navigation.js'
+import { formatSongKey } from './song-key.js'
 import { useLiveService } from './useLiveService.js'
 import './App.css'
 
 // La pantalla de proyección no descarga el editor hasta que el coordinador lo abre.
 const SongEditor = lazy(() => import('./SongEditor.jsx'))
+
+const startupMinimumMs = 2000
+const sessionTimeoutMs = 10000
+
+function StartupScreen() {
+  return (
+    <main className="startup-screen" aria-label="Ministros">
+      <div className="startup-content">
+        <img src="/icons/ministros-192.png" width="96" height="96" alt="" />
+        <h1>Ministros</h1>
+        <div className="startup-indicator" aria-hidden="true"><span /></div>
+        <p role="status">Iniciando…</p>
+      </div>
+    </main>
+  )
+}
 
 function Brand() {
   return (
@@ -22,7 +44,7 @@ function Brand() {
       <span className="brand-mark" aria-hidden="true">
         <span /><span /><span />
       </span>
-      <span>Ministros <small>de Adoración</small></span>
+      <span className="brand-name">Ministros</span>
     </div>
   )
 }
@@ -31,7 +53,7 @@ function PanelHeader({ title, children }) {
   return <div className="panel-header"><h2>{title}</h2>{children}</div>
 }
 
-function CoordinatorView({ session, snapshot, view, navigate, disabled, pending, act, changeSetlist, onSessionChange, onImportSaved, onSignOut }) {
+function CoordinatorView({ session, snapshot, view, navigate, connected, disabled, pending, act, changeSetlist, onSessionChange, onImportSaved, onSignOut }) {
   const [editor, setEditor] = useState(null)
   const { service, repertoire, setlist } = snapshot
   const activeSong = service?.song
@@ -44,11 +66,15 @@ function CoordinatorView({ session, snapshot, view, navigate, disabled, pending,
         <div className="home-view">
           {activeSong ? (
             <section className="active-chart" aria-label="Canción en pantalla">
-              <SongSheet song={activeSong} className="projected-sheet" toneControl={
+              <SongSheet song={activeSong} className="projected-sheet" allowFullscreen reconnecting={!connected} toneControl={
                 <div className="live-tone">
                   <select aria-label="Tono en vivo" value={activeSong.tone} disabled={disabled}
                     onChange={(event) => act('tone', { songId: activeSong.id, tone: event.target.value })}>
-                    {session.tones.map(({ id }) => <option key={id} value={id}>Tono {id}{id === activeSong.originalTone ? ' · Original' : ''}</option>)}
+                    {session.tones.map(({ id }) => (
+                      <option key={id} value={id} title={id === activeSong.originalTone ? 'Tonalidad original' : undefined}>
+                        {formatSongKey(id, activeSong.mode)}
+                      </option>
+                    ))}
                   </select>
                   <CapoSelect value={activeSong.capo} disabled={disabled}
                     onChange={(event) => act('capo', { songId: activeSong.id, capo: Number(event.target.value) })} />
@@ -101,8 +127,7 @@ function CoordinatorView({ session, snapshot, view, navigate, disabled, pending,
           disabled={disabled} act={act} changeSetlist={changeSetlist} onImport={() => setEditor({})} onEdit={(id) => setEditor({ id })} />
       )}
       {view === 'events' && (
-        <EventCalendar musicians={session.musicians} startDisabled={disabled || Boolean(service)}
-          onStarted={() => navigate('list')} onSessionChange={onSessionChange} />
+        <EventCalendar canManage onSessionChange={onSessionChange} />
       )}
       {editor && (
         <Suspense fallback={<p role="status" className="meta">Cargando editor de canciones.</p>}>
@@ -114,7 +139,7 @@ function CoordinatorView({ session, snapshot, view, navigate, disabled, pending,
 }
 
 // La confirmación de asistencia llega por el mismo canal que la proyección.
-function MusicianView({ session, service }) {
+function MusicianView({ session, service, connected }) {
   if (!service) {
     return (
       <section className="service-banner">
@@ -142,7 +167,7 @@ function MusicianView({ session, service }) {
   const song = service.song
   return (
     <>
-      {song ? <SongSheet song={song} className="projected-sheet" /> : (
+      {song ? <SongSheet song={song} className="projected-sheet" allowFullscreen reconnecting={!connected} /> : (
         <section className="panel waiting">
           <h2>Esperando la primera canción</h2>
           <p>La letra y los acordes aparecerán aquí.</p>
@@ -152,7 +177,7 @@ function MusicianView({ session, service }) {
   )
 }
 
-function MusicianPages({ session, snapshot, view, onSessionChange }) {
+function MusicianPages({ session, snapshot, view, connected, onSessionChange }) {
   const [details, setDetails] = useState(null)
   const { service, repertoire, setlist } = snapshot
   if (view === 'events') return <EventCalendar onSessionChange={onSessionChange} />
@@ -167,7 +192,7 @@ function MusicianPages({ session, snapshot, view, onSessionChange }) {
       </>
     )
   }
-  return <MusicianView session={session} service={service} />
+  return <MusicianView session={session} service={service} connected={connected} />
 }
 
 function Header({ children }) {
@@ -183,12 +208,35 @@ function Header({ children }) {
 
 // El perfil asignado por el servidor determina la vista. La API verifica los permisos de cada orden.
 function LiveApp({ session, onSessionChange }) {
-  const { snapshot, connected, applySetlist, chatVersion } = useLiveService(session.user.id, onSessionChange)
+  const { snapshot, connected, applySetlist, chatVersion, chatReadId, chatHistoryFloor, applyChatHistoryFloor,
+    unreadCount, markChatRead } = useLiveService(session.user.id, onSessionChange)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
-  const [view, setView] = useState('home')
+  const [view, setView] = useState(() => {
+    const requested = new URLSearchParams(window.location.search).get('view')
+    return ['chat', 'members'].includes(requested) ? requested : 'home'
+  })
+  const layout = useRef(null)
+  const previousView = useRef(view)
+
+  useLayoutEffect(() => {
+    const from = previousView.current
+    previousView.current = view
+    if (from === view || !motionAllowed()) return
+    const direction = Math.sign(quickNavIndex(view) - quickNavIndex(from))
+
+    // Solo la navegación anima la vista. Los cambios del servicio en vivo se muestran al instante.
+    const transition = layout.current?.animate?.([
+      { opacity: .48, transform: `translate(${direction * 12}px, ${direction ? 0 : 5}px)`, easing: 'ease-out' },
+      { opacity: 1, transform: `translateX(${direction * -1.5}px)`, offset: .79, easing: 'ease-out' },
+      { opacity: 1, transform: 'translateX(0)' },
+    ], 225)
+
+    return () => transition?.cancel()
+  }, [view])
   const isCoordinator = session.user.role === 'coordinator'
-  const canNavigate = isCoordinator || session.invited
+  const canUseMusic = isCoordinator || session.invited
+  const canNavigate = canUseMusic
   const service = snapshot?.service
   const joiningServiceId = !isCoordinator && session.invited && connected && !service?.joined ? service?.id : undefined
 
@@ -216,6 +264,11 @@ function LiveApp({ session, onSessionChange }) {
 
   function navigate(nextView) {
     setView(nextView)
+    const url = new URL(window.location.href)
+    if (url.searchParams.has('view') && nextView !== url.searchParams.get('view')) {
+      url.searchParams.delete('view')
+      window.history.replaceState(null, '', url)
+    }
     window.scrollTo(0, 0)
   }
 
@@ -258,30 +311,31 @@ function LiveApp({ session, onSessionChange }) {
           {connected ? 'Conectado' : (snapshot ? 'Reconectando…' : 'Conectando…')}
         </span>
       </Header>
-      <main className={`layout${canNavigate ? ' layout-with-nav' : ''}${isCoordinator ? '' : ' musician-layout'}`}>
-        {canNavigate && view === 'home' && <PageHeading title="Inicio" />}
+      <main ref={layout} className={`layout${canNavigate ? ' layout-with-nav' : ''}${isCoordinator ? '' : ' musician-layout'}`}>
+        {canUseMusic && view === 'home' && <PageHeading title="Inicio" />}
         {!isCoordinator && <div className="account-bar">
-          <p><strong>{session.user.name}</strong><span>Músico</span></p>
+          <p><strong>{session.user.name}</strong><span>{session.invited ? 'Músico' : 'Miembro'}</span></p>
           <IconButton icon="logout" label="Cerrar sesión" disabled={pending} onClick={signOut} />
         </div>}
         {error && <p className="error" role="alert">{error}</p>}
         {!canNavigate ? (
           <section className="panel waiting"><h1>Sin convocatoria</h1><p>Tu cuenta no está convocada para este servicio.</p></section>
+        ) : view === 'settings' || view === 'members' ? (
+          <Settings username={session.user.username ?? session.user.id} members={isCoordinator ? (snapshot?.musicians ?? session.musicians) : null}
+            openMembers={view === 'members'} onSessionChange={onSessionChange} />
         ) : view === 'chat' ? (
-          <GroupChat user={session.user} connected={connected} chatVersion={chatVersion} onSessionChange={onSessionChange} />
-        ) : view === 'settings' ? (
-          <section className="home-view" aria-labelledby="placeholder-title">
-            <PageHeading id="placeholder-title" title="Ajustes" />
-            <p className="meta">Próximamente.</p>
-          </section>
+          <GroupChat key={chatHistoryFloor} user={session.user} connected={connected} chatVersion={chatVersion}
+            readId={chatReadId} onHistoryCleared={applyChatHistoryFloor}
+            onSessionChange={onSessionChange} onRead={markChatRead} />
         ) : !snapshot ? (
           <section className="panel waiting"><p role="status">Esperando conexión con el servidor.</p></section>
         ) : isCoordinator ? (
           <CoordinatorView
-            session={session}
+            session={{ ...session, musicians: snapshot.musicians ?? session.musicians }}
             snapshot={snapshot}
             view={view}
             navigate={navigate}
+            connected={connected}
             disabled={!connected || pending}
             pending={pending}
             act={act}
@@ -291,27 +345,48 @@ function LiveApp({ session, onSessionChange }) {
             onSignOut={signOut}
           />
         ) : (
-          <MusicianPages session={session} snapshot={snapshot} view={view} onSessionChange={onSessionChange} />
+          <MusicianPages session={session} snapshot={snapshot} view={view} connected={connected} onSessionChange={onSessionChange} />
         )}
       </main>
-      {canNavigate && <QuickNav view={view} onNavigate={navigate} />}
+      {canNavigate && <QuickNav view={view === 'members' ? 'settings' : view} onNavigate={navigate} unreadCount={unreadCount} />}
     </>
   )
 }
 
 export default function App() {
   const [session, setSession] = useState(undefined)
+  const [startupElapsed, setStartupElapsed] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const [showWelcome, setShowWelcome] = useState(false)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
+    // El tiempo visual de arranque corre en paralelo con la consulta de sesión.
+    const timer = window.setTimeout(() => setStartupElapsed(true), startupMinimumMs)
+    return () => window.clearTimeout(timer)
+  }, [])
+
+  useEffect(() => {
     const controller = new AbortController()
-    getSession(controller.signal).then(setSession).catch((error) => {
-      if (controller.signal.aborted) return
+    const { signal } = controller
+    const timeout = window.setTimeout(() => {
+      controller.abort()
+      setError('El servidor tardó demasiado en responder.')
+    }, sessionTimeoutMs)
+
+    getSession(signal).then((session) => {
+      if (!signal.aborted) setSession(session)
+    }).catch((error) => {
+      if (signal.aborted) return
       if (error.status === 401) setSession(null)
       else setError('No se pudo conectar con el servidor.')
-    })
-    return () => controller.abort()
+    }).finally(() => window.clearTimeout(timeout))
+
+    return () => {
+      window.clearTimeout(timeout)
+      controller.abort()
+    }
   }, [attempt])
 
   function retry() {
@@ -319,22 +394,33 @@ export default function App() {
     setAttempt((value) => value + 1)
   }
 
-  if (session) return <LiveApp key={session.user.id} session={session} onSessionChange={setSession} />
+  function signIn(session) {
+    setCreating(false)
+    setSession(session)
+  }
+
+  if (!startupElapsed || (session === undefined && !error)) return <StartupScreen />
+  if (session && !showWelcome) return <LiveApp key={session.user.id} session={session} onSessionChange={setSession} />
 
   return (
     <>
       <Header />
       <main className="layout">
-        {session === null ? <LoginForm onLogin={setSession} /> : (
+        {session && showWelcome ? (
+          <RegistrationWelcome name={session.user.name} onContinue={() => setShowWelcome(false)} />
+        ) : error ? (
           <section className="panel login-panel">
             <h1>Servicio en vivo</h1>
-            {error ? (
-              <>
-                <p className="error" role="alert">{error}</p>
-                <button className="button button-main" onClick={retry}>Reintentar</button>
-              </>
-            ) : <p role="status">Comprobando la sesión…</p>}
+            <p className="error" role="alert">{error}</p>
+            <button className="button button-main" onClick={retry}>Reintentar</button>
           </section>
+        ) : creating ? (
+          <RegisterForm onRegister={(newSession) => {
+            setShowWelcome(true)
+            signIn(newSession)
+          }} onBack={() => setCreating(false)} />
+        ) : (
+          <LoginForm onLogin={signIn} onCreateAccount={() => setCreating(true)} />
         )}
       </main>
     </>

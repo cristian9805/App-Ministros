@@ -1,4 +1,4 @@
-# Ministros de Adoración
+# Ministros
 
 Aplicación web instalable para coordinar los servicios de un equipo de adoración. El coordinador administra las canciones y proyecta la letra y los acordes. Los músicos se unen desde otro dispositivo y reciben los cambios en vivo.
 
@@ -10,6 +10,7 @@ En una terminal, desde la raíz del proyecto:
 
 ```powershell
 npm --prefix client ci
+npm --prefix server ci
 npm --prefix server run accounts:setup
 npm --prefix server run dev
 ```
@@ -28,11 +29,18 @@ Para preparar una instalación nueva con Tailscale, crea las cuentas de la base 
 
 ```powershell
 npm --prefix client ci
+npm --prefix server ci
 npm --prefix server run pilot:accounts
 npm --prefix server run pilot:build
 ```
 
 Conecta Tailscale y ejecuta `Iniciar-Ministros.cmd`. El lanzador abre el servidor y Tailscale Funnel. La página queda accesible desde el enlace HTTPS mientras el piloto está en ejecución. Pulsa Ctrl+C para detener ambos procesos del lanzador. El acceso a la aplicación requiere una cuenta.
+
+En **Ajustes → Notificaciones de Chat**, cada persona puede activar o desactivar los avisos de su dispositivo. En iPhone o iPad con iOS o iPadOS 16.4 o posterior, abre primero Ministros desde su icono en la pantalla de inicio. El servidor guarda las claves de Web Push junto a la base del piloto. Conserva esa base al actualizar para mantener las suscripciones. Los avisos identifican al remitente y agrupan hasta tres mensajes recientes de esa persona.
+
+Comparte la dirección HTTPS de Ministros. Si la persona aún no tiene cuenta, puede abrir **Crea una cuenta** desde la pantalla de inicio de sesión. El registro solicita el nombre, un usuario elegido por la persona, cómo sirve y la confirmación de contraseña. El chat y el directorio muestran el primer nombre. El coordinador puede consultar **Ajustes → Miembros** y recibe un aviso si tiene notificaciones activas.
+
+Tras el registro, **Entrar a Ministros** abre el permiso de notificaciones del dispositivo si está disponible. La persona puede elegir y continuar.
 
 Para habilitar Gemini en la lectura de imágenes, configura `GEMINI_API_KEY` en el entorno del servidor o en el archivo local `server/.env`. Con la clave configurada, las imágenes musicales se envían a Gemini para su lectura. La clave, las cuentas y los archivos de SQLite son locales a cada instalación.
 
@@ -48,17 +56,22 @@ La configuración de Nginx y systemd está en [deploy/README.md](deploy/README.m
 | Importación y vista previa | [client/src/SongEditor.jsx](client/src/SongEditor.jsx) | [song-import.js](server/src/song-import.js), [gemini-song-image.js](server/src/gemini-song-image.js), [lector de Windows](server/scripts/read-song-document.ps1) |
 | Acordes, tono y capo | [server/src/chords.js](server/src/chords.js) | [client/src/SongSheet.jsx](client/src/SongSheet.jsx) |
 | Eventos, portadas y recordatorios | [client/src/EventCalendar.jsx](client/src/EventCalendar.jsx) | [server/src/calendar-store.js](server/src/calendar-store.js), [calendar-export.js](client/src/calendar-export.js) |
+| Navegación y animaciones | [client/src/QuickNav.jsx](client/src/QuickNav.jsx), [navigation.js](client/src/navigation.js) | [motion.js](client/src/motion.js), [App.css](client/src/App.css), [useSetlistDrag.js](client/src/useSetlistDrag.js) |
+| Pantalla completa y reconexión | [client/src/SongSheet.jsx](client/src/SongSheet.jsx) | [screen-wake-lock.js](client/src/screen-wake-lock.js), [useLiveService.js](client/src/useLiveService.js) |
+| Chat, mensajes sin leer y avisos | [client/src/GroupChat.jsx](client/src/GroupChat.jsx), [Settings.jsx](client/src/Settings.jsx) | [chat-store.js](server/src/chat-store.js), [chat-push.js](server/src/chat-push.js), [sw.js](client/public/sw.js) |
 | App instalable | [client/public/manifest.webmanifest](client/public/manifest.webmanifest) | [client/src/main.jsx](client/src/main.jsx), [client/public/sw.js](client/public/sw.js) |
 
 ### Conceptos del proyecto
 
-- **Sincronización.** El coordinador envía órdenes por HTTP. El servidor guarda los cambios en SQLite y envía el estado autorizado a cada dispositivo mediante Server-Sent Events. Los músicos convocados se incorporan automáticamente al servicio y reciben la canción. Al reconectarse recibe el estado actual.
-- **Edición musical.** El repertorio acepta acordes entre corchetes y hojas importadas con columnas de texto. La transposición conserva las posiciones relativas, la letra y los bajos de acordes invertidos. Con capo, las posiciones escritas bajan los semitonos necesarios para que la canción suene en el tono elegido.
+- **Sincronización.** El coordinador envía órdenes por HTTP. El servidor guarda los cambios en SQLite y envía el estado autorizado a cada dispositivo mediante Server-Sent Events. Los músicos se incorporan automáticamente al servicio. Si el canal se corta, el visor conserva la última canción recibida mientras la app siga abierta. En pantalla completa avisa que está reconectando. Cuando llega un estado nuevo, muestra la canción vigente del coordinador.
+- **Visor.** El coordinador y los músicos pueden ampliar la canción al área visible. El visor intenta usar la pantalla completa del navegador y mantener la pantalla encendida cuando el dispositivo lo permite. Al cerrar el visor se libera esa solicitud. La letra se muestra en negrita y los acordes en azul, con espaciado monoespaciado para conservar la alineación.
+- **Edición musical.** El repertorio acepta acordes entre corchetes y hojas importadas con columnas de texto. La transposición conserva las posiciones relativas, la letra y los bajos de acordes invertidos. Con capo, las posiciones escritas bajan los semitonos necesarios para que la canción suene en el tono elegido. La tonalidad se muestra abreviada, por ejemplo `A` o `Am`. Los ajustes de tono y capo en vivo duran hasta el cambio de canción.
 - **Importación.** El editor recibe un borrador para revisar antes de guardar. Si Gemini está configurado, hace una segunda lectura de la imagen. Windows lee DOCX y PDF, y también puede leer las imágenes si Gemini no completa la lectura.
-- **Eventos.** La sección Eventos muestra primero el próximo evento. El coordinador elige los participantes y los recordatorios para el calendario del teléfono. El archivo de Apple contiene los avisos elegidos y en Google Calendar se confirman al guardar. En **Canciones del evento**, el coordinador prepara y guarda el repertorio. Los participantes pueden consultar las letras y los acordes. Al iniciar desde esa pantalla, el servicio usa una copia independiente y solo convoca a los participantes seleccionados.
+- **Eventos.** El calendario es visible para todo el grupo, incluidas las cuentas nuevas, y muestra primero el próximo evento. El coordinador administra los eventos y elige los recordatorios para el calendario del teléfono. El archivo de Apple contiene los avisos elegidos y en Google Calendar se confirman al guardar. El servicio se inicia desde Inicio y usa la lista general de Canciones.
 - **Portadas.** El navegador reconoce JPEG, PNG, WebP, HEIC, HEIF y AVIF por los bytes del archivo y reduce la foto antes de subirla. El decodificador [heic-to](https://github.com/hoppergee/heic-to) se carga cuando el navegador necesita ayuda para abrir un archivo HEIF o AVIF. Si la portada del próximo evento es pequeña, el servidor la envía dentro de la respuesta del calendario. Las demás se descargan al acercarse a la zona visible.
 
-- **Chat del equipo.** El coordinador y los músicos convocados pueden enviar mensajes. SQLite conserva la conversación y el canal en vivo avisa a los dispositivos cuando hay mensajes nuevos.
+- **Chat del equipo.** SQLite conserva la conversación y el canal en vivo avisa cuando llegan mensajes. El menú indica cuántos hay sin leer y al abrir el chat se marca el punto donde empieza esa lectura. Cada cuenta nueva ve los mensajes enviados desde su registro. La opción **Vaciar chat** oculta el historial anterior para esa cuenta.
+- **Arranque y navegación.** La pantalla de arranque se muestra durante al menos dos segundos mientras se verifica la sesión. El tema elegido se guarda en el dispositivo. La línea verde del menú acompaña las transiciones. Los diálogos, el reordenamiento y las entradas del chat respetan la configuración **Reducir movimiento**.
 
 ## Verificar cambios
 
