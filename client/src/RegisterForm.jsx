@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { register } from './api.js'
+import PasswordField from './PasswordField.jsx'
 
 export default function RegisterForm({ onRegister, onBack }) {
   const [pending, setPending] = useState(false)
@@ -37,12 +38,9 @@ export default function RegisterForm({ onRegister, onBack }) {
         <label>¿Cómo sirves?
           <input name="position" placeholder="Baterista, cantante, pianista…" maxLength={60} required />
         </label>
-        <label>Contraseña
-          <input name="password" type="password" autoComplete="new-password" minLength={8} maxLength={128} required />
-        </label>
-        <label>Repite la contraseña
-          <input name="confirmation" type="password" autoComplete="new-password" minLength={8} maxLength={128} required />
-        </label>
+        <PasswordField label="Contraseña" name="password" autoComplete="new-password" minLength={8} maxLength={128} required />
+        <PasswordField label="Repite la contraseña" toggleLabel="confirmación de contraseña" name="confirmation"
+          autoComplete="new-password" minLength={8} maxLength={128} required />
         {error && <p className="error" role="alert">{error}</p>}
         <button className="button button-main" disabled={pending}>{pending ? 'Guardando…' : 'Guardar'}</button>
       </form>

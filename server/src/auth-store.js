@@ -6,6 +6,7 @@ const scryptOptions = { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
 // Un usuario inexistente también pasa por scrypt para evitar distinguirlo por el tiempo de respuesta.
 const dummySalt = randomBytes(16).toString('hex');
 export const sessionSeconds = 8 * 60 * 60;
+export const primaryAdministratorId = 'cristian';
 function loginKey(name) {
   return name.normalize('NFKC').trim().toLowerCase();
 }
@@ -36,6 +37,14 @@ export function createAuthStore(db) {
       login_name TEXT
     ) STRICT;
   `);
+  const accountColumns = db.prepare('PRAGMA table_info(accounts)').all().map(({ name }) => name);
+  if (!accountColumns.includes('is_admin')) {
+    db.exec('ALTER TABLE accounts ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0 CHECK (is_admin IN (0, 1))');
+  }
+  if (!accountColumns.includes('deleted_at')) {
+    db.exec('ALTER TABLE accounts ADD COLUMN deleted_at INTEGER');
+  }
+  db.prepare("UPDATE accounts SET is_admin = 1, role = 'coordinator' WHERE id = ?").run(primaryAdministratorId);
   if (!db.prepare('PRAGMA table_info(invited_members)').all().some(({ name }) => name === 'login_name')) {
     db.exec('ALTER TABLE invited_members ADD COLUMN login_name TEXT');
   }
@@ -43,35 +52,116 @@ export function createAuthStore(db) {
   // Conserva los perfiles del directorio anterior al retirar los equipos.
   for (const table of ['team_members', 'team_memberships']) {
     if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name = ? AND type = 'table'").get(table)) {
-      db.exec('INSERT OR IGNORE INTO invited_members (account_id) SELECT account_id FROM ' + table);
+      db.exec(`INSERT OR IGNORE INTO invited_members (account_id)
+        SELECT account_id FROM ${table} JOIN accounts ON accounts.id = account_id WHERE accounts.deleted_at IS NULL`);
     }
   }
 
   const findAccount = db.prepare('SELECT * FROM accounts WHERE id = ?');
   const findNamedAccount = db.prepare(`
-    SELECT accounts.* FROM invited_members JOIN accounts ON accounts.id = account_id WHERE login_name = ?
+    SELECT accounts.* FROM invited_members JOIN accounts ON accounts.id = account_id WHERE login_name = ? AND deleted_at IS NULL
   `);
-  const insertAccount = db.prepare('INSERT INTO accounts VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING');
+  const insertAccount = db.prepare(`
+    INSERT INTO accounts (id, name, role, salt, password_hash, is_admin) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
+  `);
   const saveSession = db.prepare('INSERT INTO sessions VALUES (?, ?, ?)');
   const findSession = db.prepare(`
-    SELECT accounts.id, accounts.name, accounts.role
+    SELECT accounts.id, accounts.name, accounts.role, accounts.is_admin AS isAdmin
     FROM sessions JOIN accounts ON accounts.id = sessions.account_id
-    WHERE sessions.token_hash = ? AND sessions.expires_at > ?
+    WHERE sessions.token_hash = ? AND sessions.expires_at > ? AND accounts.deleted_at IS NULL
   `);
   const removeSession = db.prepare('DELETE FROM sessions WHERE token_hash = ?');
   const removeExpired = db.prepare('DELETE FROM sessions WHERE expires_at <= ?');
   const insertMember = db.prepare('INSERT INTO invited_members (account_id, position, login_name) VALUES (?, ?, ?)');
   const memberLogin = db.prepare('SELECT login_name FROM invited_members WHERE account_id = ?');
   const findMember = db.prepare('SELECT 1 FROM invited_members WHERE account_id = ?');
+  const findMusician = db.prepare("SELECT 1 FROM accounts WHERE id = ? AND role = 'musician' AND deleted_at IS NULL");
   const listMembers = db.prepare(`
     SELECT accounts.id, accounts.name, invited_members.position
     FROM invited_members JOIN accounts ON accounts.id = invited_members.account_id
+    WHERE accounts.role = 'musician' AND accounts.deleted_at IS NULL
     ORDER BY accounts.name, accounts.id
   `);
+  const listAccounts = db.prepare(`
+    SELECT accounts.id, accounts.name, accounts.role, is_admin AS isAdmin,
+      COALESCE(login_name, accounts.id) AS username, COALESCE(position, '') AS position
+    FROM accounts LEFT JOIN invited_members ON accounts.id = account_id
+    WHERE deleted_at IS NULL ORDER BY accounts.name COLLATE NOCASE, accounts.id
+  `);
+  const updateAccess = db.prepare('UPDATE accounts SET role = ?, is_admin = ? WHERE id = ?');
+  const ensureMember = db.prepare('INSERT OR IGNORE INTO invited_members (account_id) VALUES (?)');
+  const updatePassword = db.prepare('UPDATE accounts SET salt = ?, password_hash = ? WHERE id = ?');
+  const markDeleted = db.prepare("UPDATE accounts SET deleted_at = ?, is_admin = 0, name = '', salt = '', password_hash = '' WHERE id = ?");
+  const removeMember = db.prepare('DELETE FROM invited_members WHERE account_id = ?');
+  const removeAccountSessions = db.prepare('DELETE FROM sessions WHERE account_id = ?');
+  const getSession = (token) => token ? findSession.get(hashToken(token), Date.now()) : undefined;
+
+  function accountTransaction(write) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = write();
+      db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  function revokeAccountSessions(id) {
+    removeAccountSessions.run(id);
+    db.prepare('DELETE FROM chat_push_devices WHERE user_id = ?').run(id);
+  }
 
   return {
     isMember: (id) => Boolean(findMember.get(id)),
+    hasMusician: (id) => Boolean(findMusician.get(id)),
     teamMembers: () => listMembers.all(),
+    manageableMembers: () => listAccounts.all().map((account) => ({ ...account, isAdmin: Boolean(account.isAdmin) })),
+    changeMemberAccess(token, id, role, admin) {
+      return accountTransaction(() => {
+        const actor = getSession(token);
+        if (!actor) return 'unauthorized';
+        if (actor.role !== 'coordinator' && !actor.isAdmin) return 'forbidden';
+        if (admin !== undefined && !actor.isAdmin) return 'forbidden';
+        const target = findAccount.get(id);
+        if (!target || target.deleted_at !== null) return 'missing';
+        if ((target.is_admin && !actor.isAdmin) || id === primaryAdministratorId || id === actor.id) return 'forbidden';
+        updateAccess.run(role, admin === undefined ? target.is_admin : Number(admin), id);
+        // Una cuenta anterior al registro público también puede pasar a ser músico del equipo.
+        ensureMember.run(id);
+        return 'saved';
+      });
+    },
+    async resetMemberPassword(token, id, password) {
+      if (!getSession(token)?.isAdmin) return 'forbidden';
+      const salt = randomBytes(16).toString('hex');
+      const key = await deriveKey(password, salt, 64, scryptOptions);
+      return accountTransaction(() => {
+        const actor = getSession(token);
+        if (!actor) return 'unauthorized';
+        if (!actor.isAdmin || (id === primaryAdministratorId && actor.id !== id)) return 'forbidden';
+        const target = findAccount.get(id);
+        if (!target || target.deleted_at !== null) return 'missing';
+        updatePassword.run(salt, key.toString('hex'), id);
+        revokeAccountSessions(id);
+        return 'saved';
+      });
+    },
+    deleteMember(token, id) {
+      return accountTransaction(() => {
+        const actor = getSession(token);
+        if (!actor) return 'unauthorized';
+        if (!actor.isAdmin || id === primaryAdministratorId || id === actor.id) return 'forbidden';
+        const target = findAccount.get(id);
+        if (!target || target.deleted_at !== null) return 'missing';
+        // Conserva la referencia de autor de los mensajes ya publicados y revoca el acceso.
+        markDeleted.run(Date.now(), id);
+        removeMember.run(id);
+        revokeAccountSessions(id);
+        return 'saved';
+      });
+    },
     usernameFor: (id) => memberLogin.get(id)?.login_name ?? id,
     async registerMember({ name, username, position, password }) {
       username = loginKey(username);
@@ -84,7 +174,7 @@ export function createAuthStore(db) {
           return null;
         }
         const id = randomUUID();
-        insertAccount.run(id, name, 'musician', salt, key.toString('hex'));
+        insertAccount.run(id, name, 'musician', salt, key.toString('hex'), 0);
         insertMember.run(id, position, username);
         db.exec('COMMIT');
         return { id, name, role: 'musician' };
@@ -98,14 +188,17 @@ export function createAuthStore(db) {
       // Cada cuenta tiene su propia sal. SQLite guarda la sal y el resultado de scrypt.
       const salt = randomBytes(16).toString('hex');
       const key = await deriveKey(password, salt, 64, scryptOptions);
-      return insertAccount.run(id, name, role, salt, key.toString('hex')).changes > 0;
+      const admin = id === primaryAdministratorId;
+      return insertAccount.run(id, name, admin ? 'coordinator' : role, salt, key.toString('hex'), Number(admin)).changes > 0;
     },
     async authenticate(name, password) {
       const username = loginKey(name);
       const account = findAccount.get(username) ?? findNamedAccount.get(username);
       const key = await deriveKey(password, account?.salt ?? dummySalt, 64, scryptOptions);
-      if (!account || !timingSafeEqual(key, Buffer.from(account.password_hash, 'hex'))) return null;
-      return { id: account.id, name: account.name, role: account.role };
+      const current = account && findAccount.get(account.id);
+      if (!current || current.deleted_at !== null || current.password_hash !== account.password_hash ||
+          !timingSafeEqual(key, Buffer.from(account.password_hash, 'hex'))) return null;
+      return { id: current.id, name: current.name, role: current.role, isAdmin: current.is_admin };
     },
     createSession(accountId) {
       const token = randomBytes(32).toString('hex');
@@ -115,9 +208,7 @@ export function createAuthStore(db) {
       saveSession.run(hashToken(token), accountId, now + sessionSeconds * 1000);
       return token;
     },
-    getSession(token) {
-      return token ? findSession.get(hashToken(token), Date.now()) : undefined;
-    },
+    getSession,
     closeSession(token) {
       if (token) removeSession.run(hashToken(token));
     },

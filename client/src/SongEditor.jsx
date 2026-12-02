@@ -1,22 +1,26 @@
 import { useEffect, useRef, useState } from 'react'
 import { getSong, importSongDocument, previewSong, saveImportedSong, saveSong } from './api.js'
 import CapoSelect from './CapoSelect.jsx'
+import ChordAlignment from './ChordAlignment.jsx'
+import ChoiceGrid from './ChoiceGrid.jsx'
 import IconButton from './IconButton.jsx'
 import SongSheet from './SongSheet.jsx'
 import { formatSongKey } from './song-key.js'
 
 const alignedHeader = '#!columnas\n'
 const sourceLimit = 48_000
-const modes = [['major', 'mayor'], ['minor', 'menor']]
+const modes = [['major', 'Mayor'], ['minor', 'Menor']]
 
 export default function SongEditor({ id, tones, onClose, onSessionChange, onImportSaved }) {
   const [song, setSong] = useState(null)
   const [document, setDocument] = useState(null)
   const [preview, setPreview] = useState(null)
+  const [editableRows, setEditableRows] = useState([])
   const [reading, setReading] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const dialog = useRef(null)
+  const originalFile = useRef(null)
   const aligned = song?.source.startsWith(alignedHeader)
 
   useEffect(() => {
@@ -68,7 +72,8 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
       setDocument({ id: draft.importId, name: file.name, chordCount: draft.chordCount, notice: draft.importNotice, image })
       setSong(imported)
       setPreview(null)
-      if (draft.importNotice && imported.tone) setPreview(await previewSong(imported))
+      setEditableRows([])
+      if (draft.importNotice && imported.tone) await loadPreview(imported)
     } catch (error) {
       if (error.status === 401) onSessionChange(null)
       else setError(error.message)
@@ -78,27 +83,51 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
     }
   }
 
-  function change(event) {
-    // El marcador de columnas pertenece al formato almacenado, aunque el editor lo oculta.
-    const { name, value } = event.target
-    const updated = name === 'capo' ? Number(value) : value
-    if (name === 'key') {
-      const [tone, mode] = value.split(':')
-      setSong((previous) => ({ ...previous, tone, mode }))
-    } else {
-      setSong((previous) => ({ ...previous, [name]: name === 'source' && aligned ? alignedHeader + value : updated }))
-    }
+  function updateSong(fields) {
+    setSong((previous) => ({ ...previous, ...fields }))
     setPreview(null)
     setError('')
   }
 
+  function change(event) {
+    // El marcador de columnas pertenece al formato almacenado, aunque el editor lo oculta.
+    const { name, value } = event.target
+    updateSong({ [name]: name === 'source' && aligned ? alignedHeader + value : value })
+    if (name === 'source') setEditableRows([])
+  }
+
+  async function loadPreview(value) {
+    const result = await previewSong(value)
+    setPreview(result)
+    setEditableRows(result.editableRows ?? [])
+  }
+
+  function applyChordMove(index, moved) {
+    const lines = song.source.slice(alignedHeader.length).split(/\r?\n/u)
+    lines[index] = moved.line
+    const content = lines.join('\n')
+    if (content.length > sourceLimit) {
+      setError('La letra y los acordes exceden el tamaño máximo de una canción.')
+      return false
+    }
+    setSong({ ...song, source: alignedHeader + content })
+    setEditableRows((rows) => rows.map((row) => row.index === index ? { ...row, notes: moved.notes } : row))
+    setPreview(null)
+    setError('')
+    return true
+  }
+
   async function submit(event) {
     event.preventDefault()
+    if (!song.tone) {
+      setError('Elige la tonalidad original de la canción.')
+      return
+    }
     setPending(true)
     setError('')
     try {
       if (event.nativeEvent.submitter?.value === 'preview') {
-        setPreview(await previewSong(song))
+        await loadPreview(song)
       } else {
         if (id) await saveSong(id, song)
         else {
@@ -135,9 +164,18 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
       </div>
       {(!id || song) && (
         <div className="editor-form import-file">
-          <label>{id ? 'Volver a leer el archivo original' : 'Archivo de la canción'}
-            <input type="file" accept=".docx,.pdf,.png,.jpg,.jpeg" onChange={loadDocument} disabled={pending} />
-          </label>
+          {id ? (
+            <>
+              <button type="button" className="button button-quiet" disabled={pending}
+                onClick={() => originalFile.current?.click()}>Volver a leer el archivo original</button>
+              <input ref={originalFile} type="file" accept=".docx,.pdf,.png,.jpg,.jpeg"
+                onChange={loadDocument} disabled={pending} hidden />
+            </>
+          ) : (
+            <label>Archivo de la canción
+              <input type="file" accept=".docx,.pdf,.png,.jpg,.jpeg" onChange={loadDocument} disabled={pending} />
+            </label>
+          )}
           <div className="import-status">
             <p className="meta" role="status">
               {reading ? 'Leyendo el archivo…' : document
@@ -146,7 +184,7 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
                   : 'Word (.docx), PDF, PNG o JPG. Hasta 10 MB y una canción por archivo.'}
             </p>
             {document?.image && (
-              <IconButton icon="refresh" label="Volver a leer la imagen" disabled={pending}
+              <IconButton icon="refresh" label="Repetir lectura de la imagen seleccionada" disabled={pending}
                 onClick={() => readDocument(document.image.file, document.image.format)} />
             )}
           </div>
@@ -163,23 +201,21 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
             <label>Artista o agrupación
               <input name="artist" value={song.artist ?? ''} onChange={change} maxLength={120} />
             </label>
-            <div className="editor-tone">
-              <label>Tonalidad original
-                <select name="key" value={song.tone ? `${song.tone}:${song.mode}` : ''} onChange={change} required>
-                  {!song.tone && <option value="">Selecciona el tono</option>}
-                  {tones.flatMap(({ id: tone }) => modes.map(([mode, label]) => {
-                    const value = `${tone}:${mode}`
-                    return <option key={value} value={value}>{id ? formatSongKey(tone, mode) : `${tone} ${label}`}</option>
-                  }))}
-                </select>
-              </label>
-              <label>Traste del capo
-                <CapoSelect value={song.capo} onChange={change} />
-              </label>
+            <div className="live-tone">
+              <ChoiceGrid label="Tono original" title="Elegir tonalidad original"
+                value={song.tone ? `${song.tone}:${song.mode}` : ''}
+                valueLabel={song.tone ? formatSongKey(song.tone, song.mode) : 'Elegir'}
+                groups={modes.map(([mode, label]) => ({ id: mode, label,
+                  options: tones.map(({ id: tone }) => ({ value: `${tone}:${mode}`, label: formatSongKey(tone, mode) })) }))}
+                onChange={(value) => {
+                  const [tone, mode] = value.split(':')
+                  updateSong({ tone, mode })
+                }} />
+              <CapoSelect value={song.capo} onChange={(capo) => updateSong({ capo })} />
             </div>
             <label>Letra y acordes
               <span className="meta" id="editor-hint">{aligned
-                ? 'Puedes corregir la letra y mover los acordes con espacios. Coloca los acordes encima de su línea de letra.'
+                ? 'Abre Vista previa para mover acordes tocando la letra.'
                 : <>Pon el acorde justo antes de la sílaba, como <code>[G]Canta al [D/F#]Señor</code>. Usa <code>{'{Coro}'}</code> en su propia línea para marcar una sección.</>}</span>
               <textarea name="source" className={aligned ? 'aligned-source' : undefined} wrap={aligned ? 'off' : 'soft'} value={aligned ? song.source.slice(alignedHeader.length) : song.source} onChange={change} maxLength={sourceLimit} rows={8} required aria-describedby="editor-hint" />
             </label>
@@ -189,6 +225,10 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
               <button className="button button-quiet" value="preview">Vista previa</button>
             </div>
           </fieldset>
+          {aligned && editableRows.length > 0 && (
+            <ChordAlignment text={song.source.slice(alignedHeader.length)} rows={editableRows}
+              file={document?.image?.file} disabled={pending} onMove={applyChordMove} />
+          )}
           {preview && <SongSheet song={preview} className="editor-preview" showFit />}
         </form>
       ) : (id || error) && (

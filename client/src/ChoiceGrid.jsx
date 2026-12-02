@@ -1,0 +1,63 @@
+import { useId, useRef, useState } from 'react'
+
+export default function ChoiceGrid({ label, title, value, valueLabel, options, groups, disabled, onChange }) {
+  const dialog = useRef(null)
+  const id = useId()
+  const [groupId, setGroupId] = useState(null)
+  const group = groups?.find(({ id }) => id === groupId)
+    ?? groups?.find(({ options }) => options.some((option) => option.value === value))
+    ?? groups?.[0]
+  const choices = group?.options ?? options
+
+  function open() {
+    const element = dialog.current
+    element.showModal()
+    element.querySelector('.choice-grid-options [aria-pressed="true"]')?.focus()
+  }
+
+  function choose(choice) {
+    dialog.current.close()
+    if (choice !== value) onChange(choice)
+  }
+
+  return (
+    <>
+      <button type="button" className="button button-quiet choice-grid-trigger" disabled={disabled}
+        aria-haspopup="dialog" aria-controls={id} onClick={open}>
+        <span>{label}</span>
+        <strong>{valueLabel}</strong>
+      </button>
+      <dialog id={id} ref={dialog} className="choice-grid-dialog" aria-labelledby={id + '-title'} closedby="closerequest"
+        onCancel={(event) => {
+          event.preventDefault()
+          event.stopPropagation()
+          dialog.current.close()
+        }}
+        onClose={(event) => {
+          event.stopPropagation()
+          setGroupId(null)
+        }}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) dialog.current.close()
+        }}>
+        <div className="choice-grid-content">
+          <h2 id={id + '-title'}>{title}</h2>
+          {groups && (
+            <div className="choice-grid-groups" role="group" aria-label="Modo">
+              {groups.map(({ id, label }) => (
+                <button key={id} type="button" className="button button-quiet" aria-pressed={group.id === id}
+                  onClick={() => setGroupId(id)}>{label}</button>
+              ))}
+            </div>
+          )}
+          <div className="choice-grid-options">
+            {choices.map(({ value: choice, label, wide, description }) => (
+              <button key={choice} type="button" className={`button button-quiet${wide ? ' choice-grid-wide' : ''}`}
+                aria-pressed={value === choice} title={description} onClick={() => choose(choice)}>{label}</button>
+            ))}
+          </div>
+        </div>
+      </dialog>
+    </>
+  )
+}

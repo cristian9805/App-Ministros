@@ -99,11 +99,14 @@ function columnBoundary(lines) {
   // Una separación repetida sugiere una segunda columna solo si parte renglones completos.
   const candidates = new Map();
   for (const line of lines) {
+    const possible = new Set();
     for (const gap of line.matchAll(/ {7,}(?=\S)/gu)) {
       const start = gap.index + gap[0].length;
-      if (start < 24 || gap.index === 0) continue;
-      candidates.set(start, (candidates.get(start) ?? 0) + 1);
+      if (gap.index === 0) continue;
+      // El OCR puede desplazar cada renglón unos espacios a izquierda o derecha.
+      for (let boundary = start; boundary >= Math.max(24, start - 3); boundary--) possible.add(boundary);
     }
+    for (const boundary of possible) candidates.set(boundary, (candidates.get(boundary) ?? 0) + 1);
   }
 
   const isText = (value) => /\p{L}{2} +\p{L}{2}/u.test(value) && !alignedRow(value).length;
@@ -118,12 +121,9 @@ function columnBoundary(lines) {
     }
     return pairedText >= 2;
   };
-  for (const [start, count] of [...candidates].sort((a, b) => b[1] - a[1])) {
+  for (const [boundary, count] of [...candidates].sort((a, b) => b[1] - a[1])) {
     if (count < 4) break;
-    // Leave room for rows the reader indented slightly less than the rest of the column.
-    for (let boundary = start; boundary >= Math.max(24, start - 3); boundary--) {
-      if (isBoundary(boundary)) return boundary;
-    }
+    if (isBoundary(boundary)) return boundary;
   }
   return null;
 }
@@ -228,6 +228,99 @@ function parseAlignedRows(lines) {
 export function parseAlignedChart(source) {
   const { left, right } = prepareAlignedColumns(alignedLines(source));
   return [...parseAlignedRows(left.flat()), ...parseAlignedRows(right?.flat() ?? [])];
+}
+
+function isPlainChordLine(text, notes) {
+  if (!notes.length || notes.some(({ length }) => !length)) return false;
+  let rest = text;
+  for (const { start, length } of [...notes].reverse()) rest = rest.slice(0, start) + rest.slice(start + length);
+  return !rest.trim();
+}
+
+export function editableChordRows(source) {
+  if (!source.startsWith(alignedHeader)) return [];
+  const lines = source.slice(alignedHeader.length).split(/\r?\n/u);
+  return lines.flatMap((line, index) => {
+    const notes = alignedRow(line);
+    if (!isPlainChordLine(line, notes) || line.includes('\t')) return [];
+    let lyricIndex = index + 1;
+    while (lyricIndex < lines.length && !lines[lyricIndex].trim()) lyricIndex++;
+    const lyric = lines[lyricIndex];
+    if (!lyric || lyric.includes('\t') || !/\p{L}/u.test(lyric) ||
+        sectionName.test(lyric) || alignedRow(lyric).length) return [];
+    return [{ index, lyricIndex, notes }];
+  });
+}
+
+export function alignImportedChords(source, reference) {
+  const lyricGlyphs = (text) => Array.from(text.matchAll(/[\p{L}\p{N}]/gu), (match) => ({
+    column: match.index,
+    key: match[0].toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace('1', 'l'),
+  }));
+  const findPairs = (rows) => {
+    const pairs = new Map();
+    rows.forEach(({ text, notes }, index) => {
+      // Solo se desplazan filas de acordes sueltos. Se conservan las etiquetas y separadores musicales.
+      if (!isPlainChordLine(text, notes)) return;
+      let lyricIndex = index + 1;
+      while (rows[lyricIndex] && !rows[lyricIndex].text.trim() && !rows[lyricIndex].notes.length) lyricIndex++;
+      const lyric = rows[lyricIndex];
+      if (!lyric || lyric.heading || lyric.notes.length || !/\p{L}{3}/u.test(lyric.text)) return;
+      // Un espacio espurio dentro de una palabra no cambia qué letra sirve de referencia.
+      const glyphs = lyricGlyphs(lyric.text);
+      const key = glyphs.map((glyph) => glyph.key).join('');
+      const matches = pairs.get(key) ?? [];
+      matches.push({ index, notes, glyphs, sequence: notes.map(({ chord }) => chord).join(' ') });
+      pairs.set(key, matches);
+    });
+    return pairs;
+  };
+
+  const lines = alignedLines(source);
+  const wanted = findPairs(lines.map((text) => ({ text, notes: alignedRow(text), heading: sectionName.test(text) })));
+  const measured = findPairs(parseAlignedChart(reference));
+  for (const [key, targets] of wanted) {
+    const matches = measured.get(key);
+    if (!matches) continue;
+    for (const target of targets) {
+      const identical = matches.filter(({ sequence }) => sequence === target.sequence);
+      const repeated = targets.filter(({ sequence }) => sequence === target.sequence);
+      // Las repeticiones se cotejan en orden. La coincidencia parcial exige una letra única.
+      const match = identical.length === repeated.length ? identical[repeated.indexOf(target)]
+        : targets.length === 1 && matches.length === 1 ? matches[0] : undefined;
+      if (!match || target.glyphs.length !== match.glyphs.length) continue;
+      const { notes, glyphs: anchors } = match;
+      const projected = target.notes.map((note, index) => {
+        let reference = notes[index];
+        if (match.sequence !== target.sequence) {
+          const sameChord = notes.filter(({ chord }) => chord === note.chord);
+          if (sameChord.length !== 1 || target.notes.filter(({ chord }) => chord === note.chord).length !== 1) return note.start;
+          reference = sameChord[0];
+        }
+        const anchor = Math.max(0, anchors.findLastIndex(({ column }) => column <= reference.start));
+        return Math.max(0, target.glyphs[anchor].column + reference.start - anchors[anchor].column);
+      });
+      const separates = (start, length, nextStart) => start + length < nextStart;
+      const fits = projected.every((start, index) => index === 0 ||
+        separates(projected[index - 1], target.notes[index - 1].length, start));
+      const starts = fits ? projected : target.notes.map(({ start }) => start);
+      if (!fits) {
+        // Se aplica un movimiento aislado solo si deja intacto el espacio de los acordes vecinos.
+        target.notes.forEach(({ length }, index) => {
+          const start = projected[index];
+          if (index > 0 && !separates(starts[index - 1], target.notes[index - 1].length, start)) return;
+          if (index + 1 < starts.length && !separates(start, length, starts[index + 1])) return;
+          starts[index] = start;
+        });
+      }
+      let row = '';
+      target.notes.forEach(({ start, length }, index) => {
+        row = row.padEnd(starts[index]) + lines[target.index].slice(start, start + length);
+      });
+      lines[target.index] = row;
+    }
+  }
+  return alignedHeader + lines.join('\n');
 }
 
 export function parseChart(source) {

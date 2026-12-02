@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { arrangeSong, tones } from '../src/chords.js';
+import { moveChord } from '../../client/src/chord-alignment.js';
+import { alignedHeader, alignImportedChords, arrangeSong, editableChordRows, tones } from '../src/chords.js';
 import { openDatabase } from '../src/database.js';
 import { recognizeGeminiImage } from '../src/gemini-song-image.js';
 import { createRepertoireStore } from '../src/repertoire-store.js';
@@ -14,6 +15,65 @@ const example = ['Tono: Mi', intro, '', chords, lyrics, '', 'Coro', '       Mi  
 function textOf(row) {
   return row.parts.map(({ text }) => text).join('');
 }
+
+test('moves a chord to a selected letter while preserving the source and other chords', () => {
+  const lyric = 'Reinas tu poderoso Dios';
+  const body = ['[Intro] A   D', 'A    B/D#', '', lyric];
+  const source = alignedHeader + body.join('\n');
+  const [row] = editableChordRows(source);
+  assert.equal(editableChordRows(source).length, 1);
+  assert.equal(row.index, 1);
+  assert.equal(row.lyricIndex, 3);
+  assert.equal(moveChord(body[row.index], row.notes, 5, 0), null);
+  assert.equal(moveChord(body[row.index], row.notes, 5, 1), null);
+  const moved = moveChord(body[row.index], row.notes, 5, lyric.indexOf('Dios'));
+  body[row.index] = moved.line;
+  const corrected = alignedHeader + body.join('\n');
+  assert.deepEqual(editableChordRows(corrected)[0].notes, moved.notes);
+  const { layout } = arrangeSong({ source: corrected, tone: 'A', mode: 'major' });
+  assert.equal(textOf(layout[3]), lyric);
+  assert.equal(textOf(layout[1]).indexOf('B/D#'), lyric.indexOf('Dios'));
+});
+
+test('anchors chords to the photographed word without replacing its lyric', () => {
+  const initial = ['A    D', 'Aleluya, Aleluya', '     D', 'Reinas tu poderoso Dios', 'A    D', 'Aleluya, Aleluya'];
+  const measured = ['A                D', 'Aleluya,   Aleluya', '                        D',
+    'Reinas  tu  poderoso  Dios', 'A                D', 'Aleluya,   Aleluya'];
+  const source = alignImportedChords(alignedHeader + initial.join('\n'), alignedHeader + measured.join('\n'));
+  const { layout } = arrangeSong({ source, tone: 'A', mode: 'major' });
+  assert.deepEqual(layout.map(textOf), [
+    'A              D', initial[1], '                     D', initial[3], 'A              D', initial[5],
+  ]);
+});
+
+test('retains the imported positions when OCR loses a repeat or reads a different chord', () => {
+  const source = alignedHeader + 'A   D\nAleluya, Aleluya\nA   D\nAleluya, Aleluya\n   D\nReinas tu poderoso Dios';
+  const measured = alignedHeader + 'A              D\nAleluya, Aleluya\n                     B\nReinas tu poderoso Dios';
+  assert.equal(alignImportedChords(source, measured), source);
+});
+
+test('uses chord positions even if Windows reads Aleluya as A1 eluya', () => {
+  const source = alignedHeader + 'A    D\nAleluya, Aleluya\n     D\nReinas tu poderoso Dios';
+  const measured = alignedHeader + 'A                D\nA1 eluya, Aleluya\n\n                       D\nReinas  tu poderoso  Dios';
+  const corrected = alignImportedChords(source, measured);
+  assert.equal(corrected, alignedHeader + 'A               D\nAleluya, Aleluya\n                     D\nReinas tu poderoso Dios');
+});
+
+test('moves a confirmed chord without moving or deleting a chord that OCR missed', () => {
+  const lyric = 'Reinas tú poderoso Dios';
+  const source = alignedHeader + 'A    E   D\n' + lyric;
+  const measured = alignedHeader + 'A                    D\n\n' + lyric;
+  const corrected = alignImportedChords(source, measured);
+  assert.equal(corrected, alignedHeader + 'A    E               D\n' + lyric);
+});
+
+test('moves unambiguous chords when another measured position would overlap a neighbor', () => {
+  const lyric = 'Reinas tú poderoso Dios';
+  const source = alignedHeader + 'A    E   D\n' + lyric;
+  const measured = alignedHeader + '     A               D\n' + lyric;
+  const corrected = alignImportedChords(source, measured);
+  assert.equal(corrected, alignedHeader + 'A    E               D\n' + lyric);
+});
 
 test('preserves chord columns, intro repetitions and exact lyric text at the original and changed key', () => {
   const draft = makeImportDraft(example);
@@ -156,6 +216,16 @@ test('keeps both columns readable when a right-hand row starts two spaces early'
     .map(({ text }) => text), ['D', 'G6']);
 });
 
+test('finds a shared gutter when the OCR shifts the right column on every line', () => {
+  const left = ['[Verso]', 'C', 'Canta la primera frase', 'Canta la segunda frase', 'Cierra el verso'];
+  const right = ['[Puente]', 'G/B', 'Suena la primera frase', 'Suena la segunda frase', 'Cierra el puente'];
+  const rows = left.map((line, index) => line.padEnd(48 + index) + right[index]);
+  const draft = makeImportDraft(['Tono: C', ...rows].join('\n'));
+  const { mobileLayout } = arrangeSong(draft);
+  assert.deepEqual(mobileLayout.map((row) => textOf(row).trim()), [...left, '', ...right]);
+  assert.equal(draft.chordCount, 2);
+});
+
 test('restores a chord stuck at the end of the preceding lyric in saved and newly imported sheets', () => {
   const lyric = 'Línea anterior de la letra';
   const next = 'Línea donde entra el acorde';
@@ -243,6 +313,45 @@ test('checks the original image in a second request and imports the reviewed cho
   assert.equal(calls, 2);
   assert.equal(result.draft.chordCount, 3);
   assert.match(result.notice, /segunda lectura/u);
+});
+
+test('preserves the first Gemini chart when a partial review still contains some chords', async (t) => {
+  const originalRows = ['[Intro] C    G', '    B/D#      Am', 'Canta hoy otra vez', '    F#m7', 'Sigue el canto'];
+  const scans = [originalRows, ['[Intro] C', 'Canta hoy otra vez']];
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    candidates: [{ finishReason: 'STOP', content: { parts: [{
+      text: JSON.stringify({ title: 'Prueba', artist: 'Grupo', key: 'C', rows: scans.shift() }),
+    }] } }],
+  }));
+
+  const { draft, notice } = await readGeminiDraft(Buffer.from([1, 2, 3]), 'png', 'test');
+  const { layout } = arrangeSong(draft);
+  assert.equal(scans.length, 0);
+  assert.equal(draft.chordCount, 5);
+  assert.deepEqual(layout.map(textOf), originalRows);
+  assert.match(notice, /primera lectura.*menos acordes/u);
+});
+
+test('imports Gemini columns from left to right and rejects a review that interleaves them', async (t) => {
+  const rows = ['[Verso]', '    C       G', 'Primera estrofa', 'Sigue el verso'];
+  const rightRows = ['', '[Puente]', '    B/D#', 'Ahora el puente'];
+  const scans = [{ rows, rightRows }, {
+    rows: ['[Verso]', '[Puente]', '    C       G', '    B/D#', 'Primera estrofa', 'Ahora el puente', 'Sigue el verso'],
+    rightRows: [],
+  }];
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { generationConfig } = JSON.parse(options.body);
+    assert.ok(generationConfig.responseJsonSchema.required.includes('rightRows'));
+    return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{
+      text: JSON.stringify({ title: 'Prueba', artist: 'Grupo', key: 'C', ...scans.shift() }),
+    }] } }] });
+  });
+
+  const { draft, notice } = await readGeminiDraft(Buffer.from([1]), 'png', 'test');
+  assert.equal(draft.chordCount, 3);
+  const { layout } = arrangeSong(draft);
+  assert.deepEqual(layout.map(textOf), [...rows, ...rightRows]);
+  assert.match(notice, /orden de las columnas/u);
 });
 
 test('removes the banner above a printed key without removing chart rows', () => {

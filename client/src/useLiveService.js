@@ -124,6 +124,12 @@ export function useLiveService(userId, onSessionChange) {
     function connect() {
       if (signal.aborted) return
       events = new EventSource('/api/events')
+      events.addEventListener('account-access', (event) => {
+        const next = JSON.parse(event.data)
+        onSessionChange((current) => current && (current.user.id !== next.user.id ||
+          current.user.role !== next.user.role || current.user.isAdmin !== next.user.isAdmin ||
+          current.invited !== next.invited) ? next : current)
+      })
       events.addEventListener('chat-history', (event) => applyChatHistoryFloor(parseMessageId(event.data)))
       events.addEventListener('chat', receiveChat)
       events.onmessage = receiveSnapshot

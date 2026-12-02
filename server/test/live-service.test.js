@@ -193,6 +193,7 @@ test('accepts the configured HTTPS origin when the private proxy rewrites Host',
     assert.equal((await app.request('/api/login', login, undefined, 'https://other.ts.net')).status, 403);
     const response = await app.request('/api/login', login, undefined, origin);
     assert.equal(response.status, 200);
+    assert.deepEqual((await response.clone().json()).musicians, []);
     assert.match(response.headers.get('set-cookie'), /; Secure$/);
     const cookie = response.headers.get('set-cookie').split(';')[0];
     assert.equal((await app.request('/api/service/start', {}, cookie, origin)).status, 204);
@@ -560,6 +561,9 @@ test('registers a member with a chosen username and displays their first name', 
     assert.equal((await register(account, admin)).status, 409);
     const chatRoute = '/api/chat';
     const oldMessage = await (await app.request(chatRoute, { text: 'Antes del registro', clientId: 'b'.repeat(32) }, admin, origin)).json();
+    const stream = await app.request('/api/events', undefined, admin);
+    const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
+    await readChatNotice(reader, 0);
     const responses = await Promise.all([register(account), register({ ...account, username: 'mari.bat_7' })]);
     assert.deepEqual(responses.map(({ status }) => status).sort(), [201, 409]);
     const joined = responses.find(({ status }) => status === 201);
@@ -575,22 +579,29 @@ test('registers a member with a chosen username and displays their first name', 
       endpoint: directorPhone.endpoint, payload: { type: 'member', name: 'Mariana', position: 'Baterista' },
     }]);
     const history = async (query = '', viewer = cookie) => (await (await app.request(chatRoute + query, undefined, viewer)).json());
+    const { messages: [welcome] } = await history();
+    assert.equal(welcome.authorId, null);
+    assert.equal(welcome.authorName, 'Ministros');
+    assert.equal(welcome.body, '¡Te damos la bienvenida, Mariana! Este es el chat del grupo. Todo lo que escribas aquí lo pueden ver todos los miembros.');
+    await readChatNotice(reader, welcome.id);
+    await reader.cancel();
     for (const query of ['', '?after=0', '?before=9999', '?unreadAfter=0']) {
-      assert.deepEqual((await history(query)).messages, []);
+      assert.deepEqual((await history(query)).messages, [welcome]);
     }
-    assert.deepEqual(await history('?countAfter=0'), { count: 0 });
+    assert.equal((await history('?unreadAfter=0')).firstUnreadId, welcome.id);
+    assert.deepEqual(await history('?countAfter=0'), { count: 1 });
     const own = { text: 'Hola, equipo', clientId: 'a'.repeat(32) };
     const message = await (await app.request(chatRoute, own, cookie, origin)).json();
     assert.equal(message.authorName, 'Mariana');
     const greeting = await (await app.request(chatRoute, { text: 'Bienvenida', clientId: 'c'.repeat(32) }, admin, origin)).json();
-    assert.deepEqual((await history('?unreadAfter=0')).messages.map(({ id }) => id), [message.id, greeting.id]);
-    assert.deepEqual(await history('?countAfter=0'), { count: 1 });
+    assert.deepEqual((await history('?unreadAfter=0')).messages.map(({ id }) => id), [welcome.id, message.id, greeting.id]);
+    assert.deepEqual(await history('?countAfter=0'), { count: 2 });
     assert.equal((await app.request(chatRoute + '/clear', {}, undefined, origin)).status, 401);
     const cleared = await app.request(chatRoute + '/clear', { userId: 'cristian' }, cookie, origin);
     assert.deepEqual(await cleared.json(), { hiddenThrough: greeting.id });
     assert.deepEqual((await history('?after=0')).messages, []);
     assert.deepEqual(await history('?countAfter=0'), { count: 0 });
-    assert.deepEqual((await history('', admin)).messages.map(({ id }) => id), [oldMessage.id, message.id, greeting.id]);
+    assert.deepEqual((await history('', admin)).messages.map(({ id }) => id), [oldMessage.id, welcome.id, message.id, greeting.id]);
     assert.equal((await app.request(chatRoute, own, cookie, origin)).status, 409);
     await app.close();
     app = await openApp(database, false, origin, deliver);
@@ -599,6 +610,66 @@ test('registers a member with a chosen username and displays their first name', 
     assert.deepEqual((await history()).messages.map(({ id }) => id), [next.id]);
     assert.equal((await app.request('/api/login', { username: 'Mariana López', password: testPassword }, undefined, origin)).status, 401);
     assert.equal((await app.login('cristian')).session.user.role, 'coordinator');
+  } finally {
+    await app.close();
+  }
+});
+
+test('assigns team and administrator roles separately and restricts account removal and password resets', async (t) => {
+  const database = await fixture(t, [['cristian', 'coordinator'], ['ana', 'musician'], ['daniel', 'musician']]);
+  const app = await openApp(database);
+  const change = (action, cookie, body) => app.request('/api/members/' + action, body, cookie, app.url);
+  try {
+    const { cookie: admin, session } = await app.login('cristian');
+    const { cookie: ana } = await app.login('ana');
+    const { cookie: daniel } = await app.login('daniel');
+    assert.equal(session.user.role, 'coordinator');
+    assert.equal(session.user.isAdmin, true);
+    assert.equal((await app.request('/api/members', undefined, ana)).status, 403);
+    assert.equal((await change('access', ana, { id: 'ana', role: 'coordinator' })).status, 403);
+
+    const stream = await app.request('/api/events', undefined, ana);
+    const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
+    await readChatNotice(reader, 0);
+    assert.equal((await change('access', admin, { id: 'ana', role: 'coordinator' })).status, 204);
+    let accessUpdate = '';
+    while (!accessUpdate.includes('"role":"coordinator"')) {
+      const chunk = await reader.read();
+      assert.equal(chunk.done, false);
+      accessUpdate += chunk.value;
+    }
+    assert.match(accessUpdate, /event: account-access\ndata: /u);
+    await reader.cancel();
+    assert.equal((await app.action('start', ana)).status, 204);
+    assert.equal((await change('access', ana, { id: 'daniel', role: 'musician', isAdmin: true })).status, 403);
+    assert.equal((await change('access', ana, { id: 'daniel', role: 'coordinator' })).status, 204);
+    assert.equal((await change('access', ana, { id: 'daniel', role: 'musician' })).status, 204);
+    assert.equal((await change('delete', ana, { id: 'daniel' })).status, 403);
+    const password = { password: 'ClaveNueva-42', confirmation: 'ClaveNueva-42' };
+    assert.equal((await change('password', ana, { id: 'daniel', ...password })).status, 403);
+
+    assert.equal((await change('access', admin, { id: 'ana', role: 'musician', isAdmin: true })).status, 204);
+    assert.equal((await app.action('start', ana)).status, 403);
+    const members = await (await app.request('/api/members', undefined, ana)).json();
+    assert.equal(members.find(({ id }) => id === 'ana').isAdmin, true);
+    assert.equal(members.find(({ id }) => id === 'cristian').canDelete, false);
+    assert.equal((await change('delete', ana, { id: 'cristian' })).status, 403);
+    assert.equal((await change('access', ana, { id: 'daniel', role: 'musician', isAdmin: true })).status, 204);
+    assert.equal((await change('password', ana, { id: 'daniel', ...password })).status, 204);
+    assert.equal((await app.request('/api/session', undefined, daniel)).status, 401);
+    assert.equal((await app.request('/api/login', { username: 'daniel', password: testPassword })).status, 401);
+    const relogin = await app.request('/api/login', { username: 'daniel', password: password.password });
+    assert.equal(relogin.status, 200);
+    const newCookie = relogin.headers.get('set-cookie').split(';')[0];
+    const posted = await app.request('/api/chat', { text: 'Hola', clientId: 'a'.repeat(32) }, newCookie, app.url);
+    assert.equal(posted.status, 201);
+    assert.equal((await change('delete', admin, { id: 'daniel' })).status, 204);
+    assert.equal((await app.request('/api/session', undefined, newCookie)).status, 401);
+    assert.equal((await app.request('/api/login', { username: 'daniel', password: password.password })).status, 401);
+    const remaining = await (await app.request('/api/members', undefined, admin)).json();
+    assert.equal(remaining.some(({ id }) => id === 'daniel'), false);
+    const chat = await (await app.request('/api/chat', undefined, admin)).json();
+    assert.equal(chat.messages.at(-1).body, 'Hola');
   } finally {
     await app.close();
   }

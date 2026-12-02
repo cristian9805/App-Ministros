@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { useChatNotifications } from './useChatNotifications.js'
+import MembersSettings from './MembersSettings.jsx'
 import PageHeading from './PageHeading.jsx'
 import { changeTheme } from './theme.js'
 
-export default function Settings({ username, members, openMembers, onSessionChange }) {
+export default function Settings({ user, openMembers, onSessionChange }) {
   const { supported, device, enabled, busy, error, toggle, retry } = useChatNotifications(onSessionChange)
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme ?? 'dark')
   const lightTheme = theme === 'light'
@@ -33,17 +34,8 @@ export default function Settings({ username, members, openMembers, onSessionChan
           <span aria-hidden="true" />
         </button>
       </section>
-      {members && (
-        <>
-          <details className="members-list" open={openMembers || undefined}>
-            <summary>Miembros <span className="meta">{members.length}</span></summary>
-            <ul>{members.map(({ id, name, role }) => (
-              <li key={id}><strong>{name}</strong><span className="meta">{role}</span></li>
-            ))}</ul>
-          </details>
-        </>
-      )}
-      <p className="meta">Usuario <strong>{username}</strong></p>
+      {(user.role === 'coordinator' || user.isAdmin) && <MembersSettings key={String(openMembers)}
+        defaultOpen={openMembers} user={user} onSessionChange={onSessionChange} />}
     </section>
   )
 }

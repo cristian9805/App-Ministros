@@ -5,6 +5,7 @@
   --surface-raised: #202d28;
   --surface-hover: #293a32;
   --surface-selected: #22352b;
+  --surface-shadow: #0003;
   --border: #34473e;
   --field-border: #6a8276;
   --text: #edf5f0;
@@ -19,7 +20,6 @@
   --chord: #92c7ff;
   --danger: #ffaaa3;
   --danger-surface: #382320;
-  --danger-border: #80514c;
   --danger-hover: #4d2a26;
   --scrim: #080d0acc;
   --chat-glow-start: #25372c;
@@ -38,32 +38,37 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --background: #f5f8f5;
-  --surface: #ffffff;
-  --surface-raised: #eef4ef;
-  --surface-hover: #e5efe7;
-  --surface-selected: #d9ebdf;
-  --border: #c3d2c8;
-  --field-border: #61786a;
-  --text: #17271f;
-  --muted: #465e50;
-  --accent: #17613d;
-  --accent-hover: #0f4b2e;
+  --background: #cbd8ce;
+  --surface: #e3eae1;
+  --surface-raised: #d5e1d7;
+  --surface-hover: #cbdace;
+  --surface-selected: #c6d7ca;
+  --surface-shadow: #2f55451a;
+  --border: #bac9be;
+  --field-border: #697a71;
+  --text: #29332d;
+  --muted: #45564d;
+  --accent: #2f5545;
+  --accent-hover: #234235;
   --on-accent: #ffffff;
-  --gold: #755312;
-  --gold-hover: #66470f;
-  --on-gold: #ffffff;
+  --gold: #74521c;
   --focus: #125d9b;
-  --chord: #174d89;
+  --chord: #164c8a;
   --danger: #8d2727;
   --danger-surface: #fbe8e6;
-  --danger-border: #ae615c;
   --danger-hover: #f6d7d4;
-  --scrim: #18302580;
-  --chat-glow-start: #e1efe5;
-  --chat-glow-end: #e0edea;
-  --chat-own: #cde7d7;
-  --event-accent-lightness: 28%;
+  --scrim: #26372f80;
+  --chat-glow-start: var(--surface);
+  --chat-glow-end: var(--light-sage-stop);
+  --chat-own: #cddfd4;
+  --event-accent-lightness: 26%;
+  --light-sage-start: #e1e9e0;
+  --light-sage-stop: #b9cbbf;
+  --light-shadow: 0 8px 24px #2f554512;
+  --light-panel-gradient: linear-gradient(145deg, var(--surface), var(--surface-raised));
+  background-image:
+    radial-gradient(ellipse 55rem 31rem at 90% 0%, var(--light-sage-stop), transparent 76%),
+    radial-gradient(ellipse 48rem 36rem at 0% 45%, var(--surface), transparent 84%);
 }
 
 *, *::before, *::after { box-sizing: border-box; }

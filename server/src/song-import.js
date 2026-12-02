@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseEnv, promisify } from 'node:util';
-import { alignedHeader, expandTabs, isTone, normalizeImportedRows, normalizeNoteNotation, parseAlignedChart } from './chords.js';
+import { alignedHeader, alignImportedChords, expandTabs, isTone, normalizeImportedRows, normalizeNoteNotation, parseAlignedChart } from './chords.js';
 import { recognizeGeminiImage } from './gemini-song-image.js';
 
 export const importLimit = 10 * 1024 * 1024;
@@ -115,7 +115,12 @@ export function imageHeader(lines) {
 
 export function makeGeminiDraft(scan) {
   const lines = scan.chart.split('\n');
-  const draft = makeImportDraft(lines.slice(imageChartStart(lines)).join('\n'), scan);
+  const left = lines.slice(imageChartStart(lines)).join('\n');
+  // Las columnas ya separadas por el lector se guardan en orden de lectura.
+  const text = scan.rightChart
+    ? left.trimEnd() + '\n\n' + scan.rightChart.replace(/^(?:[^\S\n]*\n)+/u, '')
+    : left;
+  const draft = makeImportDraft(text, scan);
   if (!draft.source || draft.source.length > sourceLimit + alignedHeader.length) return null;
 
   // Counting the body rows excludes metadata and blank lines that can mask a flattened chart.
@@ -132,13 +137,16 @@ export async function readGeminiDraft(file, format, apiKey) {
   const initial = first && makeGeminiDraft(first);
   const second = await recognize(initial ? first : undefined);
   const reviewed = second && makeGeminiDraft(second);
-  const accepted = reviewed && (!initial?.chordCount || reviewed.chordCount > 0);
+  // Una revisión parcial no debe sustituir una lectura que reconoció más acordes.
+  const lostColumn = initial && first.rightChart && !second?.rightChart;
+  const accepted = reviewed && (!initial || (!lostColumn && reviewed.chordCount >= initial.chordCount));
   const draft = accepted ? reviewed : initial;
   if (!draft) return null;
 
-  const notice = accepted && initial
-    ? 'Gemini comprobó la transcripción con una segunda lectura.'
-    : 'Gemini completó una lectura. Revisa los acordes en la vista previa.';
+  let notice = 'Gemini completó una lectura. Revisa los acordes en la vista previa.';
+  if (accepted && initial) notice = 'Gemini comprobó la transcripción con una segunda lectura.';
+  else if (reviewed && lostColumn) notice = 'Se conservó la primera lectura de Gemini para mantener el orden de las columnas.';
+  else if (reviewed && initial) notice = 'Se conservó la primera lectura de Gemini porque la revisión detectó menos acordes. Comprueba su posición en la vista previa.';
   const uncertainty = draft.source.includes('[?]') ? ' [?] indica un fragmento ilegible en la imagen.' : '';
   return { draft, notice: notice + uncertainty };
 }
@@ -160,21 +168,32 @@ export async function readSongDocument(file, format) {
     try {
       let draft;
       let importNotice;
+      let imageReading;
       const image = format === 'png' || format === 'jpg';
       // Gemini solo recibe imágenes. Word, PDF y el respaldo de imágenes usan el lector local.
       if (image) {
         const apiKey = await geminiKey();
         if (apiKey) {
+          // El OCR local conserva posiciones en píxeles y puede trabajar mientras responde Gemini.
+          imageReading = read();
+          imageReading.catch(() => {});
           const result = await readGeminiDraft(file, format, apiKey);
           draft = result?.draft;
           if (draft) {
-            if (!draft.title || !draft.artist) {
-              const text = await read().catch(() => '');
-              const { metadata } = imageHeader(text.split(/\r\n?|\n/u));
-              draft.title ||= metadata.title ?? '';
-              draft.artist ||= metadata.artist ?? '';
-            }
             importNotice = result.notice;
+            const text = await imageReading.catch(() => '');
+            const lines = text.split(/\r\n?|\n/u);
+            const { metadata, start } = imageHeader(lines);
+            draft.title ||= metadata.title ?? '';
+            draft.artist ||= metadata.artist ?? '';
+            const local = makeImportDraft(lines.slice(start).join('\n'), metadata, { repairOcr: true });
+            if (local.chordCount) {
+              const aligned = alignImportedChords(draft.source, local.source);
+              if (aligned !== draft.source && aligned.length <= sourceLimit + alignedHeader.length) {
+                draft.source = aligned;
+                importNotice += ' Se ajustaron posiciones de acordes con el OCR de la imagen.';
+              }
+            }
           }
           if (!draft) importNotice = 'Gemini no completó la lectura. Se usó el lector de Windows.';
         } else {
@@ -182,7 +201,7 @@ export async function readSongDocument(file, format) {
         }
       }
       if (!draft) {
-        const text = await read();
+        const text = await (imageReading ?? read());
         const lines = image ? text.split(/\r\n?|\n/u) : null;
         const header = lines ? imageHeader(lines) : null;
         draft = header

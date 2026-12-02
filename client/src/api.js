@@ -57,6 +57,14 @@ export function logout() {
   return post('/api/logout')
 }
 
+export function getMembers(signal) {
+  return requestJson('/api/members', { signal })
+}
+
+export function updateMember(action, id, details) {
+  return post(`/api/members/${action}`, { id, ...details })
+}
+
 export function sendAction(action, body, signal) {
   return post(`/api/service/${action}`, body, signal)
 }

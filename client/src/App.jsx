@@ -1,6 +1,8 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { getSession, logout, saveSetlist, sendAction } from './api.js'
+import BrandMark from './BrandMark.jsx'
 import CapoSelect from './CapoSelect.jsx'
+import ChoiceGrid from './ChoiceGrid.jsx'
 import EventCalendar from './EventCalendar.jsx'
 import GroupChat from './GroupChat.jsx'
 import IconButton from './IconButton.jsx'
@@ -15,7 +17,9 @@ import SongDetails from './SongDetails.jsx'
 import SongSheet from './SongSheet.jsx'
 import { motionAllowed } from './motion.js'
 import { quickNavIndex } from './navigation.js'
+import { readInstallHandoff, rememberInstallHandoff } from './pwa-install.js'
 import { formatSongKey } from './song-key.js'
+import { enableGrantedChatNotifications, needsInstalledNotificationSetup } from './useChatNotifications.js'
 import { useLiveService } from './useLiveService.js'
 import './App.css'
 
@@ -25,26 +29,78 @@ const SongEditor = lazy(() => import('./SongEditor.jsx'))
 const startupMinimumMs = 2000
 const sessionTimeoutMs = 10000
 
-function StartupScreen() {
+function StartupScreen({ needsPermission, onPermissionDecision }) {
+  const automaticRequest = useRef(null)
+  const decisionHandled = useRef(false)
+  const [requesting, setRequesting] = useState(false)
+  const [showPermissionButton, setShowPermissionButton] = useState(false)
+  const [permissionMessage, setPermissionMessage] = useState('')
+
+  const handleDecision = useCallback((decision) => {
+    if (decision !== 'granted' && decision !== 'denied') return false
+    if (!decisionHandled.current) {
+      decisionHandled.current = true
+      onPermissionDecision(decision)
+    }
+    return true
+  }, [onPermissionDecision])
+
+  useEffect(() => {
+    if (!needsPermission) return
+    let active = true
+    // El botón solo es necesario si el aviso automático termina sin una decisión.
+    automaticRequest.current ??= Promise.resolve().then(() => Notification.requestPermission())
+    automaticRequest.current.then((decision) => {
+      if (!active) return
+      if (decision === 'denied' && Notification.permission === 'default') setShowPermissionButton(true)
+      else if (!handleDecision(decision)) setShowPermissionButton(true)
+    }, () => {
+      if (!active) return
+      setShowPermissionButton(true)
+    })
+    return () => {
+      active = false
+    }
+  }, [handleDecision, needsPermission])
+
+  async function requestNotifications() {
+    if (requesting) return
+    setRequesting(true)
+    setPermissionMessage('')
+    try {
+      const decision = await Notification.requestPermission()
+      if (!handleDecision(decision)) setPermissionMessage('Vuelve a abrir el aviso y elige si quieres recibir notificaciones.')
+    } catch {
+      setPermissionMessage('No se pudo abrir el permiso. Intenta de nuevo.')
+    } finally {
+      setRequesting(false)
+    }
+  }
+
   return (
     <main className="startup-screen" aria-label="Ministros">
       <div className="startup-content">
         <img src="/icons/ministros-192.png" width="96" height="96" alt="" />
         <h1>Ministros</h1>
         <div className="startup-indicator" aria-hidden="true"><span /></div>
-        <p role="status">Iniciando…</p>
+        {needsPermission ? (
+          <>
+            {showPermissionButton && <button type="button" className="button button-main" disabled={requesting} onClick={requestNotifications}>
+              Activar notificaciones
+            </button>}
+            <p role="status">{requesting || !showPermissionButton ? 'Esperando tu respuesta…' : permissionMessage}</p>
+          </>
+        ) : <p role="status">Iniciando…</p>}
       </div>
     </main>
   )
 }
 
-function Brand() {
+function Brand({ showName }) {
   return (
     <div className="brand">
-      <span className="brand-mark" aria-hidden="true">
-        <span /><span /><span />
-      </span>
-      <span className="brand-name">Ministros</span>
+      <BrandMark label={showName ? undefined : 'Ministros'} />
+      {showName && <span className="brand-name">Ministros</span>}
     </div>
   )
 }
@@ -53,7 +109,7 @@ function PanelHeader({ title, children }) {
   return <div className="panel-header"><h2>{title}</h2>{children}</div>
 }
 
-function CoordinatorView({ session, snapshot, view, navigate, connected, disabled, pending, act, changeSetlist, onSessionChange, onImportSaved, onSignOut }) {
+function CoordinatorView({ session, snapshot, view, navigate, connected, disabled, act, changeSetlist, onSessionChange, onImportSaved }) {
   const [editor, setEditor] = useState(null)
   const { service, repertoire, setlist } = snapshot
   const activeSong = service?.song
@@ -68,16 +124,13 @@ function CoordinatorView({ session, snapshot, view, navigate, connected, disable
             <section className="active-chart" aria-label="Canción en pantalla">
               <SongSheet song={activeSong} className="projected-sheet" allowFullscreen reconnecting={!connected} toneControl={
                 <div className="live-tone">
-                  <select aria-label="Tono en vivo" value={activeSong.tone} disabled={disabled}
-                    onChange={(event) => act('tone', { songId: activeSong.id, tone: event.target.value })}>
-                    {session.tones.map(({ id }) => (
-                      <option key={id} value={id} title={id === activeSong.originalTone ? 'Tonalidad original' : undefined}>
-                        {formatSongKey(id, activeSong.mode)}
-                      </option>
-                    ))}
-                  </select>
+                  <ChoiceGrid label="Tono" title="Cambiar tono en vivo" value={activeSong.tone}
+                    valueLabel={formatSongKey(activeSong.tone, activeSong.mode)} disabled={disabled}
+                    options={session.tones.map(({ id }) => ({ value: id, label: formatSongKey(id, activeSong.mode),
+                      description: id === activeSong.originalTone ? 'Tonalidad original' : undefined }))}
+                    onChange={(tone) => act('tone', { songId: activeSong.id, tone })} />
                   <CapoSelect value={activeSong.capo} disabled={disabled}
-                    onChange={(event) => act('capo', { songId: activeSong.id, capo: Number(event.target.value) })} />
+                    onChange={(capo) => act('capo', { songId: activeSong.id, capo })} />
                 </div>
               } />
             </section>
@@ -116,10 +169,6 @@ function CoordinatorView({ session, snapshot, view, navigate, connected, disable
               })}
             </ul>
           </section>
-          <div className="account-bar">
-            <p><strong>{session.user.name}</strong><span>Coordinador</span></p>
-            <IconButton icon="logout" label="Cerrar sesión" disabled={pending} onClick={onSignOut} />
-          </div>
         </div>
       )}
       {view === 'list' && (
@@ -195,11 +244,11 @@ function MusicianPages({ session, snapshot, view, connected, onSessionChange }) 
   return <MusicianView session={session} service={service} connected={connected} />
 }
 
-function Header({ children }) {
+function Header({ children, showBrandName = true }) {
   return (
     <header className="topbar">
       <div className="topbar-inner">
-        <Brand />
+        <Brand showName={showBrandName} />
         {children}
       </div>
     </header>
@@ -306,23 +355,22 @@ function LiveApp({ session, onSessionChange }) {
 
   return (
     <>
-      <Header>
+      <Header showBrandName={false}>
         <span className={`connection ${connected ? 'online' : ''}`} role="status">
           {connected ? 'Conectado' : (snapshot ? 'Reconectando…' : 'Conectando…')}
         </span>
       </Header>
       <main ref={layout} className={`layout${canNavigate ? ' layout-with-nav' : ''}${isCoordinator ? '' : ' musician-layout'}`}>
         {canUseMusic && view === 'home' && <PageHeading title="Inicio" />}
-        {!isCoordinator && <div className="account-bar">
-          <p><strong>{session.user.name}</strong><span>{session.invited ? 'Músico' : 'Miembro'}</span></p>
+        <div className="account-bar">
+          <p><strong>{session.user.name}</strong><span>{isCoordinator ? 'Coordinador' : session.invited ? 'Músico' : 'Miembro'}{session.user.isAdmin && ' · Administrador'}</span></p>
           <IconButton icon="logout" label="Cerrar sesión" disabled={pending} onClick={signOut} />
-        </div>}
+        </div>
         {error && <p className="error" role="alert">{error}</p>}
         {!canNavigate ? (
           <section className="panel waiting"><h1>Sin convocatoria</h1><p>Tu cuenta no está convocada para este servicio.</p></section>
         ) : view === 'settings' || view === 'members' ? (
-          <Settings username={session.user.username ?? session.user.id} members={isCoordinator ? (snapshot?.musicians ?? session.musicians) : null}
-            openMembers={view === 'members'} onSessionChange={onSessionChange} />
+          <Settings user={session.user} openMembers={view === 'members'} onSessionChange={onSessionChange} />
         ) : view === 'chat' ? (
           <GroupChat key={chatHistoryFloor} user={session.user} connected={connected} chatVersion={chatVersion}
             readId={chatReadId} onHistoryCleared={applyChatHistoryFloor}
@@ -337,12 +385,10 @@ function LiveApp({ session, onSessionChange }) {
             navigate={navigate}
             connected={connected}
             disabled={!connected || pending}
-            pending={pending}
             act={act}
             changeSetlist={(value) => send(() => saveSetlist(value))}
             onSessionChange={onSessionChange}
             onImportSaved={applySetlist}
-            onSignOut={signOut}
           />
         ) : (
           <MusicianPages session={session} snapshot={snapshot} view={view} connected={connected} onSessionChange={onSessionChange} />
@@ -358,8 +404,16 @@ export default function App() {
   const [startupElapsed, setStartupElapsed] = useState(false)
   const [creating, setCreating] = useState(false)
   const [showWelcome, setShowWelcome] = useState(false)
+  const [pendingNotificationUser, setPendingNotificationUser] = useState(null)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
+
+  const loadSignedInSession = useCallback((next) => {
+    setSession(next)
+    // Solo la respuesta de la solicitud cierra la espera. El temporizador puede
+    // volver a renderizar justo cuando el navegador está actualizando el permiso.
+    setPendingNotificationUser(next && needsInstalledNotificationSetup() ? next.user.id : null)
+  }, [])
 
   useEffect(() => {
     // El tiempo visual de arranque corre en paralelo con la consulta de sesión.
@@ -376,7 +430,7 @@ export default function App() {
     }, sessionTimeoutMs)
 
     getSession(signal).then((session) => {
-      if (!signal.aborted) setSession(session)
+      if (!signal.aborted) loadSignedInSession(session)
     }).catch((error) => {
       if (signal.aborted) return
       if (error.status === 401) setSession(null)
@@ -387,7 +441,7 @@ export default function App() {
       window.clearTimeout(timeout)
       controller.abort()
     }
-  }, [attempt])
+  }, [attempt, loadSignedInSession])
 
   function retry() {
     setError('')
@@ -396,18 +450,28 @@ export default function App() {
 
   function signIn(session) {
     setCreating(false)
-    setSession(session)
+    loadSignedInSession(session)
   }
 
-  if (!startupElapsed || (session === undefined && !error)) return <StartupScreen />
-  if (session && !showWelcome) return <LiveApp key={session.user.id} session={session} onSessionChange={setSession} />
+  const userId = session?.user.id
+  const finishPermissionSetup = useCallback((decision) => {
+    setPendingNotificationUser(null)
+    if (decision === 'granted') activateChatNotifications()
+  }, [])
+  const needsPermission = Boolean(userId && pendingNotificationUser === userId)
+  const welcome = showWelcome || Boolean(userId && readInstallHandoff(userId))
+  if (!startupElapsed || (session === undefined && !error) || needsPermission) {
+    return <StartupScreen needsPermission={needsPermission} onPermissionDecision={finishPermissionSetup} />
+  }
+  if (session && !welcome) return <LiveApp key={`${session.user.id}:${session.user.role}:${session.user.isAdmin}`}
+    session={session} onSessionChange={setSession} />
 
   return (
     <>
       <Header />
-      <main className="layout">
-        {session && showWelcome ? (
-          <RegistrationWelcome name={session.user.name} onContinue={() => setShowWelcome(false)} />
+      <main className={session && welcome ? 'layout welcome-layout' : 'layout'}>
+        {session && welcome ? (
+          <RegistrationWelcome key={session.user.id} user={session.user} onContinue={() => setShowWelcome(false)} />
         ) : error ? (
           <section className="panel login-panel">
             <h1>Servicio en vivo</h1>
@@ -416,8 +480,10 @@ export default function App() {
           </section>
         ) : creating ? (
           <RegisterForm onRegister={(newSession) => {
+            rememberInstallHandoff(newSession.user.id, 'pending')
             setShowWelcome(true)
             signIn(newSession)
+            activateChatNotifications()
           }} onBack={() => setCreating(false)} />
         ) : (
           <LoginForm onLogin={signIn} onCreateAccount={() => setCreating(true)} />
@@ -425,4 +491,10 @@ export default function App() {
       </main>
     </>
   )
+}
+
+function activateChatNotifications() {
+  enableGrantedChatNotifications().catch((error) => {
+    console.warn('No se pudieron activar las notificaciones de chat.', error.message)
+  })
 }

@@ -81,7 +81,7 @@ body:has(.group-chat) .quick-nav { position: static; }
   background: linear-gradient(225deg, var(--chat-own), color-mix(in srgb, var(--chat-own) 65%, transparent));
 }
 .chat-author { color: var(--gold); font-size: .78rem; font-weight: 700; }
-.chat-message-own .chat-author { color: var(--accent); }
+.chat-message-own .chat-author, :root[data-theme="light"] .chat-author { color: var(--accent); }
 .chat-bubble p { white-space: pre-wrap; }
 .chat-bubble time { justify-self: end; color: var(--muted); font-size: .72rem; }
 .chat-compose {
@@ -94,7 +94,7 @@ body:has(.group-chat) .quick-nav { position: static; }
   min-height: 44px;
   max-height: clamp(44px, 22dvh, 8rem);
   padding: .62rem .8rem;
-  border: 1px solid var(--field-border);
+  border: 0;
   border-radius: .8rem;
   background: var(--surface-raised);
   color: inherit;

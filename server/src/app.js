@@ -1,10 +1,10 @@
 import { createServer } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
-import { createAuthStore, firstName } from './auth-store.js';
+import { createAuthStore, firstName, primaryAdministratorId } from './auth-store.js';
 import { calendarCoverLimit, createCalendarStore } from './calendar-store.js';
 import { createChatStore } from './chat-store.js';
 import { createChatPush, validPushSubscription } from './chat-push.js';
-import { alignedHeader, arrangeSong, isTone, parseAlignedChart, parseChart, tones } from './chords.js';
+import { alignedHeader, arrangeSong, editableChordRows, isTone, parseAlignedChart, parseChart, tones } from './chords.js';
 import { openDatabase } from './database.js';
 import { leader, musicians } from './demo.js';
 import { createRepertoireStore, setlistLimit } from './repertoire-store.js';
@@ -151,7 +151,9 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   }
 
   function teamRoster() {
-    return [...musicians, ...auth.teamMembers().map(({ position, ...member }) => ({ ...member, role: position || 'Músico' }))]
+    const pilotMusicians = musicians.filter(({ id }) => auth.hasMusician(id));
+    const registered = auth.teamMembers().filter(({ id }) => !pilotMusicianIds.has(id));
+    return [...pilotMusicians, ...registered.map(({ position, ...member }) => ({ ...member, role: position || 'Músico' }))]
       .map((member) => ({ ...member, name: firstName(member.name) }));
   }
 
@@ -192,7 +194,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   function stateEvent({ service: active, song }, user, catalog) {
     let service = null;
     if (active && user.role === 'coordinator') {
-      service = { ...active, joinedIds: active.joinedIds.filter(isInvited), song };
+      service = { ...active, joinedIds: active.joinedIds.filter((id) => isInvited(id) && auth.hasMusician(id)), song };
     } else if (active && canJoinService(active, user.id)) {
       const joined = active.joinedIds.includes(user.id);
       service = { id: active.id, joined, songId: joined ? active.songId : null, song: joined ? song : null };
@@ -205,6 +207,10 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   function sendToConnection(response, message) {
     if (response.writableNeedDrain) response.destroy();
     else response.write(message);
+  }
+
+  function accessEvent(user) {
+    return `event: account-access\ndata: ${JSON.stringify(bootstrap(user))}\n\n`;
   }
 
   function publish(heartbeat = false) {
@@ -239,7 +245,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     const catalog = isTeamMember(user) ? sharedCatalog()[user.role] : undefined;
     const chatStatus = catalog
       ? `event: chat-history\ndata: ${chat.hiddenThrough(user.id)}\n\nevent: chat\ndata: ${chat.latestIncomingId(user.id)}\n\n` : '';
-    sendToConnection(response, `retry: 1000\n${stateEvent(state, user, catalog)}${chatStatus}`);
+    sendToConnection(response, `retry: 1000\n${stateEvent(state, user, catalog)}${accessEvent(user)}${chatStatus}`);
   }
 
   function coordinatorCatalog() {
@@ -322,6 +328,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       if (!user) throw new RequestError(409, 'Ese usuario ya está en uso. Elige otro.');
       openSession(response, user, token);
       publish();
+      notifyChat(chat.welcomeMessage(user.id));
       chatPush.notifyMember(firstName(user.name), memberPosition).catch(() => console.warn('No se pudo notificar el ingreso del nuevo miembro.'));
       return sendJson(response, 201, bootstrap(user));
     } finally {
@@ -347,8 +354,59 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   function bootstrap(user) {
     const isCoordinator = user.role === 'coordinator';
     const invited = !isCoordinator && isInvited(user.id);
-    return { user: { ...user, name: firstName(user.name), username: auth.usernameFor(user.id) }, invited, leader,
+    return { user: { ...user, isAdmin: Boolean(user.isAdmin), name: firstName(user.name), username: auth.usernameFor(user.id) }, invited, leader,
       musicians: isCoordinator ? teamRoster() : [], tones: isCoordinator ? tones : [] };
+  }
+
+  async function manageMembers(request, response, token, action) {
+    const user = auth.getSession(token);
+    if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
+    if (!user.isAdmin && (user.role !== 'coordinator' || (action && action !== 'access'))) {
+      throw new RequestError(403, 'Tu cuenta no tiene permiso para realizar esta acción.');
+    }
+    if (!action) {
+      const members = auth.manageableMembers().map((member) => ({
+        ...member,
+        canChangeAccess: member.id !== user.id && member.id !== primaryAdministratorId && (Boolean(user.isAdmin) || !member.isAdmin),
+        canResetPassword: Boolean(user.isAdmin) && (member.id !== primaryAdministratorId || user.id === member.id),
+        canDelete: Boolean(user.isAdmin) && member.id !== user.id && member.id !== primaryAdministratorId,
+      }));
+      return sendJson(response, 200, members);
+    }
+
+    const { id, role, isAdmin, password, confirmation } = await readJson(request);
+    if (typeof id !== 'string' || !id || id.length > 128) throw new RequestError(422, 'Selecciona un miembro válido.');
+    let result;
+    if (action === 'access') {
+      if (!['coordinator', 'musician'].includes(role) || (isAdmin !== undefined && typeof isAdmin !== 'boolean')) {
+        throw new RequestError(422, 'Selecciona un rol válido.');
+      }
+      result = auth.changeMemberAccess(token, id, role, isAdmin);
+    } else if (action === 'password') {
+      if (typeof password !== 'string' || password.trim().length < 8 || password.length > 128 || password !== confirmation) {
+        throw new RequestError(422, 'Las contraseñas deben coincidir y tener al menos 8 caracteres.');
+      }
+      result = await auth.resetMemberPassword(token, id, password);
+    } else {
+      result = auth.deleteMember(token, id);
+    }
+    if (result === 'unauthorized') throw new RequestError(401, 'Inicia sesión para continuar.');
+    if (result === 'forbidden') throw new RequestError(403, 'Tu cuenta no tiene permiso para realizar esta acción.');
+    if (result === 'missing') throw new RequestError(404, 'No se encontró el miembro.');
+    if (action === 'access') {
+      for (const [stream, sessionToken] of connections) {
+        const current = auth.getSession(sessionToken);
+        if (current?.id === id) sendToConnection(stream, accessEvent(current));
+      }
+    }
+    publish();
+    return response.writeHead(204, { 'Cache-Control': 'no-store' }).end();
+  }
+
+  function requireCoordinator(token) {
+    const current = auth.getSession(token);
+    if (!current) throw new RequestError(401, 'Inicia sesión para continuar.');
+    if (current.role !== 'coordinator') throw new RequestError(403, 'Esta acción requiere el rol de coordinador.');
   }
 
   function validateSongIds(songIds) {
@@ -360,8 +418,11 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
 
   async function writeRepertoire(request, token, route, id) {
     const body = await readJson(request, songRequestLimit);
-    if (!auth.getSession(token)) throw new RequestError(401, 'Inicia sesión para continuar.');
-    if (route === 'preview') return arrangeSong(validateSong(body));
+    requireCoordinator(token);
+    if (route === 'preview') {
+      const song = validateSong(body);
+      return { ...arrangeSong(song), editableRows: editableChordRows(song.source) };
+    }
     if (route === 'setlist') {
       const { songIds, revision } = body;
       validateSongIds(songIds);
@@ -400,7 +461,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       } catch (error) {
         throw new RequestError(422, error.message);
       }
-      if (!auth.getSession(token)) throw new RequestError(401, 'Inicia sesión para continuar.');
+      requireCoordinator(token);
       const now = Date.now();
       for (const [id, previous] of imports) {
         if (previous.expiresAt <= now) imports.delete(id);
@@ -416,7 +477,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
 
   async function saveImport(request, token, id) {
     const song = validateSong(await readJson(request, songRequestLimit));
-    if (!auth.getSession(token)) throw new RequestError(401, 'Inicia sesión para continuar.');
+    requireCoordinator(token);
     const draft = imports.get(id);
     if (!draft || draft.token !== token || draft.expiresAt <= Date.now()) {
       throw new RequestError(409, 'La importación venció. Selecciona el archivo otra vez.');
@@ -427,14 +488,13 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     return { id, ...coordinatorCatalog() };
   }
 
-  async function handleAction(request, action, user, token) {
+  async function handleAction(request, action, token) {
+    const body = await readJson(request);
+    const user = auth.getSession(token);
+    if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
     if (action === 'join' ? user.role !== 'musician' || !isInvited(user.id) : user.role !== 'coordinator') {
       throw new RequestError(403, 'Tu cuenta no tiene permiso para realizar esta acción.');
     }
-
-    const body = await readJson(request);
-    // Leer el cuerpo es asíncrono. Se comprueba que la sesión siga activa antes de escribir.
-    if (!auth.getSession(token)) throw new RequestError(401, 'Inicia sesión para continuar.');
     const active = store.getActive();
 
     // Las solicitudes repetidas de inicio son válidas y conservan el servicio activo.
@@ -500,6 +560,11 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         endSession(token);
         response.writeHead(204, { 'Set-Cookie': sessionCookie(null, secureCookies), 'Cache-Control': 'no-store' }).end();
         return;
+      }
+
+      const memberAction = method === 'POST' && /^\/api\/members\/(access|password|delete)$/u.exec(path)?.[1];
+      if (memberAction || (method === 'GET' && path === '/api/members')) {
+        return await manageMembers(request, response, token, memberAction);
       }
 
       if (path === '/api/chat/notifications' && (method === 'GET' || method === 'POST')) {
@@ -610,7 +675,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         if (method === 'POST' && (path === '/api/calendar' || eventWriteRoute)) {
           if (!coordinator) throw new RequestError(403, 'Solo el coordinador puede administrar eventos.');
           const body = await readJson(request, encodedCoverLimit + 4096);
-          if (!auth.getSession(token)) throw new RequestError(401, 'Inicia sesión para continuar.');
+          requireCoordinator(token);
           if (!eventWriteRoute) {
             return sendJson(response, 201, calendar.create(validateCalendarEvent(body)));
           }
@@ -666,7 +731,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
         if (isBootstrap) return sendJson(response, 200, bootstrap(user));
         if (isEvents) return subscribe(response, user, token);
-        await handleAction(request, action, user, token);
+        await handleAction(request, action, token);
         response.writeHead(204, { 'Cache-Control': 'no-store' }).end();
         return;
       }

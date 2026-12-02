@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { login } from './api.js'
+import PasswordField from './PasswordField.jsx'
 
 export default function LoginForm({ onLogin, onCreateAccount }) {
   const [pending, setPending] = useState(false)
@@ -27,10 +28,7 @@ export default function LoginForm({ onLogin, onCreateAccount }) {
           Usuario
           <input autoComplete="username" name="username" autoCapitalize="none" maxLength={80} required />
         </label>
-        <label>
-          Contraseña
-          <input autoComplete="current-password" name="password" type="password" maxLength={128} required />
-        </label>
+        <PasswordField label="Contraseña" autoComplete="current-password" name="password" maxLength={128} required />
         {error && <p className="error login-error" role="alert">{error}</p>}
         <button className="button button-main" disabled={pending}>{pending ? 'Ingresando…' : 'Ingresar'}</button>
       </form>

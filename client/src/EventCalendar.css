@@ -9,9 +9,11 @@
 }
 .panel.event-card {
   overflow: hidden;
-  background: color-mix(in srgb, var(--event-accent) 8%, var(--surface));
-  border-color: color-mix(in srgb, var(--event-accent) 40%, var(--border));
-  border-inline-start: 3px solid var(--event-accent);
+  background: linear-gradient(145deg, color-mix(in srgb, var(--event-accent) 15%, var(--surface)), var(--surface));
+}
+:root[data-theme="light"] .panel.event-card {
+  background: linear-gradient(150deg, var(--surface), color-mix(in srgb, var(--event-accent) 16%, var(--surface-raised)));
+  box-shadow: var(--light-shadow);
 }
 .event-cover { display: block; width: 100%; height: clamp(4.5rem, 18vw, 7rem); object-fit: cover; }
 .event-card-content { display: grid; gap: .35rem; padding: 1rem; overflow-wrap: anywhere; }

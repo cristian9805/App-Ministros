@@ -25,8 +25,31 @@ export function subscribeToInstallation(listener) {
   return () => listeners.delete(listener)
 }
 
+export function isRunningInstalled() {
+  return standalone.matches || navigator.standalone === true
+}
+
 export function isInstalled() {
-  return installed || standalone.matches || navigator.standalone === true
+  return installed || isRunningInstalled()
+}
+
+export function readInstallHandoff(userId) {
+  if (isRunningInstalled()) return null
+  try {
+    return sessionStorage.getItem(`ministros.install-handoff.${userId}`)
+  } catch {
+    return null
+  }
+}
+
+export function rememberInstallHandoff(userId, status) {
+  if (isRunningInstalled()) return
+  // La decisión sobrevive a una recarga de esta pestaña.
+  try {
+    sessionStorage.setItem(`ministros.install-handoff.${userId}`, status)
+  } catch {
+    // La pantalla conserva el estado mientras permanezca abierta.
+  }
 }
 
 export async function requestInstallation() {

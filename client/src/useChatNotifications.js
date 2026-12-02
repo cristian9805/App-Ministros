@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getChatNotificationKey, updateChatNotifications } from './api.js'
+import { isRunningInstalled } from './pwa-install.js'
 
 function supportsChatNotifications() {
   return window.isSecureContext && 'serviceWorker' in navigator &&
@@ -26,10 +27,12 @@ async function subscribeToNotifications(registration, publicKey) {
   return subscription
 }
 
-export async function enableWelcomeNotifications() {
-  if (!supportsChatNotifications() || Notification.permission === 'denied') return
-  // La solicitud nativa se inicia en el toque, antes de consultar la red.
-  if (Notification.permission !== 'granted' && (await Notification.requestPermission()) !== 'granted') return
+export function needsInstalledNotificationSetup() {
+  return isRunningInstalled() && supportsChatNotifications() && Notification.permission === 'default'
+}
+
+export async function enableGrantedChatNotifications() {
+  if (!isRunningInstalled() || !supportsChatNotifications() || Notification.permission !== 'granted') return
   const { registration, publicKey } = await loadNotificationDevice()
   const subscription = await subscribeToNotifications(registration, publicKey)
   await updateChatNotifications({ action: 'enable', subscription: subscription.toJSON() })

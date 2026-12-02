@@ -1,6 +1,11 @@
 const pageSize = 60;
 const contextSize = 8;
-const fields = 'id, author_id AS authorId, author_name AS authorName, body, sent_at AS sentAt';
+// Este identificador está reservado al servidor. Los mensajes normales usan un ID hexadecimal.
+const welcomeClientId = 'registration-welcome';
+const isWelcome = `client_id = '${welcomeClientId}'`;
+const fields = `id, CASE WHEN ${isWelcome} THEN NULL ELSE author_id END AS authorId,
+  author_name AS authorName, body, sent_at AS sentAt`;
+const incoming = `(author_id <> ? OR ${isWelcome})`;
 
 export function createChatStore(db) {
   db.exec(`
@@ -24,9 +29,22 @@ export function createChatStore(db) {
       INSERT INTO group_chat_history (account_id, hidden_through)
       VALUES (NEW.id, COALESCE((SELECT MAX(id) FROM group_chat_messages), 0));
     END;
+    -- El registro ya fijó el límite del historial al insertar la cuenta.
+    -- La bienvenida queda dentro de la misma transacción que crea el perfil.
+    CREATE TRIGGER IF NOT EXISTS group_chat_welcome_member
+    AFTER INSERT ON invited_members
+    WHEN NEW.login_name IS NOT NULL
+    BEGIN
+      INSERT INTO group_chat_messages (author_id, author_name, client_id, body, sent_at)
+      SELECT id, 'Ministros', '${welcomeClientId}',
+        '¡Te damos la bienvenida, ' || substr(name, 1, instr(name || ' ', ' ') - 1) ||
+        '! Este es el chat del grupo. Todo lo que escribas aquí lo pueden ver todos los miembros.',
+        CAST(unixepoch('subsec') * 1000 AS INTEGER)
+      FROM accounts WHERE id = NEW.account_id;
+    END;
   `);
   const latest = db.prepare(`SELECT ${fields} FROM group_chat_messages WHERE id > ? ORDER BY id DESC LIMIT ?`);
-  const latestIncoming = db.prepare('SELECT id FROM group_chat_messages WHERE id > ? AND author_id <> ? ORDER BY id DESC LIMIT 1');
+  const latestIncoming = db.prepare(`SELECT id FROM group_chat_messages WHERE id > ? AND ${incoming} ORDER BY id DESC LIMIT 1`);
   const findHistory = db.prepare('SELECT hidden_through FROM group_chat_history WHERE account_id = ?');
   const updateHistory = db.prepare(`
     INSERT INTO group_chat_history (account_id, hidden_through)
@@ -35,7 +53,7 @@ export function createChatStore(db) {
     RETURNING hidden_through
   `);
   const unread = db.prepare(`
-    SELECT count(*) AS count, min(id) AS firstId FROM group_chat_messages WHERE id > ? AND author_id <> ?
+    SELECT count(*) AS count, min(id) AS firstId FROM group_chat_messages WHERE id > ? AND ${incoming}
   `);
   const older = db.prepare(`SELECT ${fields} FROM group_chat_messages WHERE id > ? AND id < ? ORDER BY id DESC LIMIT ?`);
   const newer = db.prepare(`SELECT ${fields} FROM group_chat_messages WHERE id > ? ORDER BY id LIMIT ?`);
@@ -57,6 +75,7 @@ export function createChatStore(db) {
 
   return {
     hiddenThrough,
+    welcomeMessage: (userId) => find.get(userId, welcomeClientId),
     clear: (userId) => updateHistory.get(userId).hidden_through,
     latestIncomingId: (userId) => latestIncoming.get(hiddenThrough(userId), userId)?.id ?? 0,
     unreadCount: (userId, readId) => unread.get(Math.max(hiddenThrough(userId), readId), userId).count,

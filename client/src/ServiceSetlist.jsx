@@ -69,7 +69,12 @@ export default function ServiceSetlist({ service, setlist, repertoire, disabled,
   return (
     <section className="setlist-panel" aria-labelledby="setlist-title">
       <PageHeading id="setlist-title" title="Canciones">
-        {!readOnly && <IconButton icon="plus" label="Añadir canción" className="button-main" disabled={busy} onClick={onImport} />}
+        <div className="setlist-heading-actions">
+          <span className="meta setlist-count" role="status">
+            {songIds.length} {songIds.length === 1 ? 'canción' : 'canciones'}
+          </span>
+          {!readOnly && <IconButton icon="plus" label="Añadir canción" className="button-main" disabled={busy} onClick={onImport} />}
+        </div>
       </PageHeading>
       <div className="setlist-search">
         <input type="search" aria-label="Canción, cantante o agrupación" placeholder="Canción, cantante o agrupación"

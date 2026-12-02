@@ -1,56 +1,57 @@
-import { useState, useSyncExternalStore } from 'react'
-import { isInstalled, requestInstallation, subscribeToInstallation } from './pwa-install.js'
-import { enableWelcomeNotifications } from './useChatNotifications.js'
+import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
+import BrandMark from './BrandMark.jsx'
+import { isInstalled, isRunningInstalled, readInstallHandoff, rememberInstallHandoff, requestInstallation,
+  subscribeToInstallation } from './pwa-install.js'
 
-export default function RegistrationWelcome({ name, onContinue }) {
-  const [pending, setPending] = useState(false)
+export default function RegistrationWelcome({ user, onContinue }) {
   const [installing, setInstalling] = useState(false)
-  const [showInstructions, setShowInstructions] = useState(false)
+  const [handoff, setHandoff] = useState(() => readInstallHandoff(user.id))
   const installed = useSyncExternalStore(subscribeToInstallation, isInstalled)
+  const runningInstalled = useSyncExternalStore(subscribeToInstallation, isRunningInstalled)
+  const showInstructions = !runningInstalled && !installing && (installed || handoff === 'requested' || handoff === 'accepted')
+  const showInstallButton = !installed && handoff !== 'accepted'
   const appleMobile = /iPad|iPhone|iPod/u.test(navigator.userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
 
+  useLayoutEffect(() => {
+    // El formulario puede quedar desplazado al enviar los datos en el teléfono.
+    window.scrollTo(0, 0)
+  }, [])
+
   async function install() {
+    setHandoff('requested')
+    rememberInstallHandoff(user.id, 'requested')
     setInstalling(true)
     try {
-      setShowInstructions((await requestInstallation()) === 'unavailable')
+      if ((await requestInstallation()) === 'accepted') {
+        setHandoff('accepted')
+        rememberInstallHandoff(user.id, 'accepted')
+      }
     } catch {
-      setShowInstructions(true)
+      // Las instrucciones manuales quedan disponibles si falla el aviso de instalación.
     } finally {
       setInstalling(false)
     }
   }
 
-  async function enter() {
-    setPending(true)
-    try {
-      await enableWelcomeNotifications()
-    } catch (error) {
-      console.warn('No se pudieron activar las notificaciones en la bienvenida.', error.message)
-    } finally {
-      onContinue()
-    }
-  }
-
   return (
-    <section className="panel login-panel registration-welcome" aria-labelledby="welcome-title">
-      <div className="welcome-mark" aria-hidden="true">
-        <img src="/icons/ministros-192.png" width="72" height="72" alt="" />
-      </div>
-      <h1 id="welcome-title">¡Te damos la bienvenida, {name}!</h1>
+    <section className="registration-welcome" aria-labelledby="welcome-title">
+      <BrandMark className="welcome-mark" label="Ministros" />
+      <h1 id="welcome-title">¡Te damos la bienvenida, {user.name}!</h1>
       <p>Que Dios bendiga tus dones y renueve tu alegría al servir. Que cada detalle que hagas con amor sea una forma de adorarle.</p>
-      <div className="welcome-actions">
-        {!installed && (
-          <button type="button" className="button button-main" disabled={pending || installing} onClick={install}>
+      {(runningInstalled || showInstallButton) && <div className="welcome-actions">
+        {runningInstalled ? (
+          <button type="button" className="button welcome-action" onClick={onContinue}>Continuar</button>
+        ) : (
+          <button type="button" className="button welcome-action" disabled={installing} onClick={install}>
             {installing ? 'Abriendo instalación…' : 'Instalar app'}
           </button>
         )}
-        <button type="button" className={`button ${installed ? 'button-main' : 'button-quiet'}`}
-          disabled={pending || installing} onClick={enter}>
-          {pending ? 'Entrando…' : 'Continuar'}
-        </button>
-      </div>
-      {!installed && showInstructions && <p className="welcome-install-help" role="status">
+      </div>}
+      {showInstructions && <p className="welcome-install-help" role="status">
+        Cuando termine la instalación, abre <strong>Ministros</strong> desde su icono para continuar.
+      </p>}
+      {showInstructions && showInstallButton && <p className="welcome-install-help">
         {appleMobile
           ? <>En Safari, toca <strong>Compartir → Agregar a inicio</strong>. Activa <strong>Abrir como app web</strong> si aparece.</>
           : <>Abre el menú del navegador y elige <strong>Instalar app</strong> o <strong>Agregar a pantalla de inicio</strong>.</>}
