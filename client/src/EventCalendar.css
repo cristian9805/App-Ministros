@@ -73,6 +73,20 @@ a.calendar-action { display: inline-flex; align-items: center; text-decoration: 
 .event-history { display: grid; gap: .6rem; margin-top: .5rem; }
 .event-history > h2 { color: var(--muted); font-size: .875rem; font-weight: 650; }
 
+@media (prefers-reduced-motion: no-preference) {
+  .event-list > .event-card, .event-empty {
+    animation: event-arrive 380ms cubic-bezier(.22, .7, .3, 1) backwards;
+  }
+  .event-list > .event-card:nth-child(n + 2), .event-history .event-list > .event-card { animation-delay: 45ms; }
+  .event-list > .event-card:nth-child(n + 3) { animation-delay: 90ms; }
+  .event-list > .event-card:nth-child(n + 4) { animation-delay: 130ms; }
+}
+
+@keyframes event-arrive {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 .event-editor .event-options { gap: .45rem; }
 .event-delete-confirmation { display: grid; gap: 1rem; }
 .event-options legend { margin-bottom: .4rem; font-weight: 650; }

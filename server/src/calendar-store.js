@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
-export const calendarCoverLimit = 32 * 1024;
+export const calendarCoverLimit = 128 * 1024;
+const inlineCoverLimit = 32 * 1024;
 const fields = 'id, name, location, starts_at, reminder_minutes, cover_type, revision';
 
 function eventFromRow(row) {
@@ -16,7 +17,7 @@ function eventFromRow(row) {
 }
 
 function withCoverPreview(event, file) {
-  if (file?.cover?.length && file.cover.length <= calendarCoverLimit) {
+  if (file?.cover?.length && file.cover.length <= inlineCoverLimit) {
     event.coverPreview = 'data:' + file.cover_type + ';base64,' + Buffer.from(file.cover).toString('base64');
   }
   return event;

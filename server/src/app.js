@@ -15,6 +15,7 @@ import { importLimit, readSongDocument, sourceLimit, sourceLimitLabel, supportsS
 // Allow for JSON escaping of each UTF-16 unit plus the song metadata.
 const songRequestLimit = sourceLimit * 6 + 4096;
 const encodedCoverLimit = Math.ceil(calendarCoverLimit / 3) * 4;
+const calendarCoverLimitLabel = `${calendarCoverLimit / 1024} KiB`;
 const profilePhotoLimit = 32 * 1024;
 const encodedProfilePhotoLimit = Math.ceil(profilePhotoLimit / 3) * 4;
 const reminderOptions = [15, 30, 60, 1440];
@@ -119,7 +120,7 @@ function validateCalendarEvent({ name, location, date, time, reminderMinutes, co
   };
   if (photo === undefined) return event;
   if (typeof photo !== 'string' || photo.length > encodedCoverLimit || !/^[A-Za-z0-9+/]+={0,2}$/u.test(photo)) {
-    throw new RequestError(422, 'La portada optimizada debe pesar hasta 32 KB. Vuelve a seleccionar la foto.');
+    throw new RequestError(422, `La portada optimizada debe pesar hasta ${calendarCoverLimitLabel}. Vuelve a seleccionar la foto.`);
   }
   const cover = Buffer.from(photo, 'base64');
   let coverType;
@@ -127,7 +128,7 @@ function validateCalendarEvent({ name, location, date, time, reminderMinutes, co
   else if (cover[0] === 255 && cover[1] === 216 && cover[2] === 255) coverType = 'image/jpeg';
   else if (cover.toString('ascii', 0, 4) === 'RIFF' && cover.toString('ascii', 8, 12) === 'WEBP') coverType = 'image/webp';
   if (!coverType || cover.length > calendarCoverLimit || cover.toString('base64') !== photo) {
-    throw new RequestError(422, 'La portada optimizada debe ser una imagen válida de hasta 32 KB.');
+    throw new RequestError(422, `La portada optimizada debe ser una imagen válida de hasta ${calendarCoverLimitLabel}.`);
   }
   return { ...event, cover, coverType };
 }
@@ -198,6 +199,14 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     for (const [response, token] of connections) {
       const user = auth.getSession(token);
       if (isTeamMember(user)) sendToConnection(response, `event: chat\ndata: ${user.id === authorId ? 0 : id}\n\n`);
+    }
+  }
+
+  const calendarNotice = 'event: calendar\ndata: changed\n\n';
+
+  function notifyCalendar() {
+    for (const [response, token] of connections) {
+      if (isTeamMember(auth.getSession(token))) sendToConnection(response, calendarNotice);
     }
   }
 
@@ -279,7 +288,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     const catalog = isTeamMember(user) ? sharedCatalog()[user.role] : undefined;
     const chatStatus = catalog
       ? `event: chat-history\ndata: ${chat.hiddenThrough(user.id)}\n\nevent: chat\ndata: ${chat.latestIncomingId(user.id)}\n\n` : '';
-    sendToConnection(response, `retry: 1000\n${stateEvent(state, user, catalog)}${accessEvent(user)}${chatStatus}`);
+    sendToConnection(response, `retry: 1000\n${stateEvent(state, user, catalog)}${accessEvent(user)}${chatStatus}${catalog ? calendarNotice : ''}`);
   }
 
   function coordinatorCatalog() {
@@ -734,7 +743,9 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
           const body = await readJson(request, encodedCoverLimit + 4096);
           requireCoordinator(token);
           if (!eventWriteRoute) {
-            return sendJson(response, 201, calendar.create(validateCalendarEvent(body)));
+            const event = calendar.create(validateCalendarEvent(body));
+            notifyCalendar();
+            return sendJson(response, 201, event);
           }
           if (!Number.isSafeInteger(body.revision) || body.revision < 1) {
             throw new RequestError(422, 'Vuelve a abrir el evento antes de modificarlo.');
@@ -744,11 +755,13 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
             if (!calendar.remove(eventId, body.revision)) {
               throw new RequestError(409, 'El evento cambió. Vuelve a abrirlo antes de eliminarlo.');
             }
+            notifyCalendar();
             return response.writeHead(204, { 'Cache-Control': 'no-store' }).end();
           }
           const result = calendar.update(eventId, body.revision, validateCalendarEvent(body));
           if (!result) throw new RequestError(404, 'No se encontró el evento.');
           if (result.conflict) throw new RequestError(409, 'El evento cambió. Vuelve a abrirlo antes de guardar.');
+          notifyCalendar();
           return sendJson(response, 200, result.event);
         }
       }

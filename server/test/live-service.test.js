@@ -503,7 +503,7 @@ test('shares upcoming and past events, covers and reminders with existing and ne
     assert.equal((await app.request(endpoint, event, ana)).status, 403);
     assert.equal((await app.request(endpoint, { ...event, date: '2026-02-30' }, coordinator)).status, 422);
     assert.equal((await app.request(endpoint, { ...event, cover: 'RkFLRQ==' }, coordinator)).status, 422);
-    const oversized = Buffer.alloc(32 * 1024 + 4);
+    const oversized = Buffer.alloc(128 * 1024 + 4);
     oversized.set([255, 216, 255]);
     assert.equal((await app.request(endpoint, { ...event, cover: oversized.toString('base64') }, coordinator)).status, 422);
     const created = await app.request(endpoint, event, coordinator);
@@ -572,15 +572,82 @@ test('shares upcoming and past events, covers and reminders with existing and ne
     const updatedEvents = await (await app.request(endpoint, undefined, daniel)).json();
     assert.deepEqual(updatedEvents.find(({ id }) => id === saved.id).reminderMinutes, [30]);
 
+    const detailedCover = Buffer.concat([Buffer.from(cover, 'base64'), Buffer.alloc(112 * 1024)]);
+    const replaced = await app.request(updatePath, { ...changed, revision: update.revision,
+      cover: detailedCover.toString('base64') }, coordinator);
+    assert.equal(replaced.status, 200);
+    const replacement = await replaced.json();
+    assert.equal(replacement.hasCover, true);
+    assert.equal(Object.hasOwn(replacement, 'coverPreview'), false);
+    const calendar = await (await app.request(endpoint, undefined, ana)).json();
+    assert.equal(Object.hasOwn(calendar.find(({ id }) => id === saved.id), 'coverPreview'), false);
+    const detailedFile = await app.request(filePath + '?v=' + replacement.revision, undefined, ana);
+    assert.equal(detailedFile.status, 200);
+    assert.notEqual(detailedFile.headers.get('etag'), etag);
+    assert.deepEqual(Buffer.from(await detailedFile.arrayBuffer()), detailedCover);
+
     const deletePath = updatePath + '/delete';
     assert.equal((await app.request(deletePath, { revision: update.revision })).status, 401);
     assert.equal((await app.request(deletePath, { revision: update.revision }, daniel)).status, 403);
     assert.equal((await app.request(deletePath, { revision: saved.revision }, coordinator)).status, 409);
-    assert.equal((await app.request(deletePath, { revision: update.revision }, coordinator)).status, 204);
-    assert.equal((await app.request(deletePath, { revision: update.revision }, coordinator)).status, 204);
+    assert.equal((await app.request(deletePath, { revision: replacement.revision }, coordinator)).status, 204);
+    assert.equal((await app.request(deletePath, { revision: replacement.revision }, coordinator)).status, 204);
     assert.equal((await app.request(filePath, undefined, daniel)).status, 404);
     assert.deepEqual((await (await app.request(endpoint, undefined, coordinator)).json()).map(({ name }) => name),
       ['Servicio anterior']);
+  } finally {
+    await app.close();
+  }
+});
+
+test('notifies an open musician connection about calendar changes and reconnects', async (t) => {
+  const database = await fixture(t, [['cristian', 'coordinator'], ['ana', 'musician']]);
+  const app = await openApp(database);
+  const endpoint = '/api/calendar';
+  const notice = 'event: calendar\ndata: changed\n\n';
+
+  async function connect(cookie) {
+    const response = await app.request('/api/events', undefined, cookie);
+    assert.equal(response.status, 200);
+    return response.body.pipeThrough(new TextDecoderStream()).getReader();
+  }
+
+  try {
+    const coordinator = (await app.login('cristian')).cookie;
+    const musician = (await app.login('ana')).cookie;
+    const reader = await connect(musician);
+    const event = { name: 'Servicio', location: 'Templo', date: '2027-01-03', time: '09:00', reminderMinutes: [] };
+    let id;
+    let revision;
+    try {
+      await readLiveNotice(reader, notice);
+      const created = await app.request(endpoint, event, coordinator);
+      assert.equal(created.status, 201);
+      ({ id, revision } = await created.json());
+      await readLiveNotice(reader, notice);
+      const edited = await app.request(endpoint + '/' + id, { ...event, name: 'Servicio actualizado', revision }, coordinator);
+      assert.equal(edited.status, 200);
+      ({ revision } = await edited.json());
+      await readLiveNotice(reader, notice);
+      const calendar = await (await app.request(endpoint, undefined, musician)).json();
+      assert.equal(calendar[0].name, 'Servicio actualizado');
+      const deleted = await app.request(endpoint + '/' + id + '/delete', { revision }, coordinator);
+      assert.equal(deleted.status, 204);
+      await readLiveNotice(reader, notice);
+    } finally {
+      await reader.cancel();
+    }
+
+    const created = await app.request(endpoint, { ...event, name: 'Servicio durante el corte' }, coordinator);
+    assert.equal(created.status, 201);
+    const reconnected = await connect(musician);
+    try {
+      await readLiveNotice(reconnected, notice);
+      const calendar = await (await app.request(endpoint, undefined, musician)).json();
+      assert.deepEqual(calendar.map(({ name }) => name), ['Servicio durante el corte']);
+    } finally {
+      await reconnected.cancel();
+    }
   } finally {
     await app.close();
   }
@@ -616,14 +683,18 @@ test('uses the general setlist and rejects requests for the removed event song f
   }
 });
 
-async function readChatNotice(reader, id) {
+async function readLiveNotice(reader, notice) {
   let chunk = '';
-  while (!chunk.includes(`event: chat\ndata: ${id}\n\n`)) {
+  while (!chunk.includes(notice)) {
     const next = await reader.read();
     assert.equal(next.done, false);
     chunk += next.value;
   }
   return chunk;
+}
+
+function readChatNotice(reader, id) {
+  return readLiveNotice(reader, `event: chat\ndata: ${id}\n\n`);
 }
 
 test('keeps profile photos private to the signed-in account and persists them across logins', async (t) => {

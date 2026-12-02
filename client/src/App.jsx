@@ -109,7 +109,7 @@ function PanelHeader({ title, children }) {
   return <div className="panel-header"><h2>{title}</h2>{children}</div>
 }
 
-function CoordinatorView({ session, snapshot, view, navigate, connected, disabled, act, changeSetlist, onSessionChange, onImportSaved }) {
+function CoordinatorView({ session, snapshot, view, navigate, connected, calendarVersion, disabled, act, changeSetlist, onSessionChange, onImportSaved }) {
   const [editor, setEditor] = useState(null)
   const [guitarSelected, setGuitarSelected] = useState(false)
   const { service, repertoire, setlist } = snapshot
@@ -187,7 +187,7 @@ function CoordinatorView({ session, snapshot, view, navigate, connected, disable
           disabled={disabled} act={act} changeSetlist={changeSetlist} onImport={() => setEditor({})} onEdit={(id) => setEditor({ id })} />
       )}
       {view === 'events' && (
-        <EventCalendar canManage onSessionChange={onSessionChange} />
+        <EventCalendar canManage version={calendarVersion} onSessionChange={onSessionChange} />
       )}
       {editor && (
         <Suspense fallback={<p role="status" className="meta">Cargando editor de canciones.</p>}>
@@ -239,10 +239,10 @@ function MusicianView({ session, service, connected }) {
   )
 }
 
-function MusicianPages({ session, snapshot, view, connected, onSessionChange }) {
+function MusicianPages({ session, snapshot, view, connected, calendarVersion, onSessionChange }) {
   const { service, repertoire, setlist } = snapshot
 
-  if (view === 'events') return <EventCalendar onSessionChange={onSessionChange} />
+  if (view === 'events') return <EventCalendar version={calendarVersion} onSessionChange={onSessionChange} />
   if (view === 'list') {
     return setlist ? <ServiceSetlist service={service} setlist={setlist} repertoire={repertoire}
       userId={session.user.id} onSessionChange={onSessionChange} />
@@ -264,7 +264,7 @@ function Header({ children, showBrandName = true }) {
 
 // El perfil asignado por el servidor determina la vista. La API verifica los permisos de cada orden.
 function LiveApp({ session, onSessionChange }) {
-  const { snapshot, connected, applySetlist, chatVersion, chatReadId, chatHistoryFloor, applyChatHistoryFloor,
+  const { snapshot, connected, calendarVersion, applySetlist, chatVersion, chatReadId, chatHistoryFloor, applyChatHistoryFloor,
     unreadCount, markChatRead } = useLiveService(session.user.id, onSessionChange)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
@@ -393,6 +393,7 @@ function LiveApp({ session, onSessionChange }) {
             view={view}
             navigate={navigate}
             connected={connected}
+            calendarVersion={calendarVersion}
             disabled={!connected || pending}
             act={act}
             changeSetlist={(value) => send(() => saveSetlist(value))}
@@ -400,7 +401,8 @@ function LiveApp({ session, onSessionChange }) {
             onImportSaved={applySetlist}
           />
         ) : (
-          <MusicianPages session={session} snapshot={snapshot} view={view} connected={connected} onSessionChange={onSessionChange} />
+          <MusicianPages session={session} snapshot={snapshot} view={view} connected={connected}
+            calendarVersion={calendarVersion} onSessionChange={onSessionChange} />
         )}
       </main>
       {canNavigate && <QuickNav view={view === 'members' ? 'settings' : view} onNavigate={navigate} unreadCount={unreadCount} />}

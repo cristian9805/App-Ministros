@@ -18,6 +18,7 @@ function readChatCursor(key) {
 export function useLiveService(userId, onSessionChange) {
   const [snapshot, setSnapshot] = useState(null)
   const [connected, setConnected] = useState(false)
+  const [calendarVersion, setCalendarVersion] = useState(0)
   const [chatVersion, setChatVersion] = useState(0)
   const [latestIncomingId, setLatestIncomingId] = useState(0)
   const [chatHistoryFloor, setChatHistoryFloor] = useState(0)
@@ -132,6 +133,7 @@ export function useLiveService(userId, onSessionChange) {
       })
       events.addEventListener('chat-history', (event) => applyChatHistoryFloor(parseMessageId(event.data)))
       events.addEventListener('chat', receiveChat)
+      events.addEventListener('calendar', () => setCalendarVersion((version) => version + 1))
       events.onmessage = receiveSnapshot
       events.onerror = handleDisconnect
     }
@@ -144,6 +146,6 @@ export function useLiveService(userId, onSessionChange) {
     }
   }, [applyChatHistoryFloor, userId, onSessionChange])
 
-  return { snapshot, connected, applySetlist, chatVersion, chatHistoryFloor, applyChatHistoryFloor,
+  return { snapshot, connected, calendarVersion, applySetlist, chatVersion, chatHistoryFloor, applyChatHistoryFloor,
     chatReadId: readId, unreadCount: hasUnread ? unreadCount : 0, markChatRead }
 }

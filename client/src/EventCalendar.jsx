@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createCalendarEvent, deleteCalendarEvent, getCalendar, updateCalendarEvent } from './api.js'
 import { detectCalendarPlatform, googleCalendarUrl, openCalendarFile } from './calendar-export.js'
-import { photoFileAccept, photoFileLimit, prepareEventCover } from './image-thumbnail.js'
+import { photoFileAccept, prepareEventCover } from './image-thumbnail.js'
 import IconButton from './IconButton.jsx'
 import { dialogExit, dismissWithMotion } from './motion.js'
 import PageHeading from './PageHeading.jsx'
@@ -64,10 +64,6 @@ function EventForm({ original, onClose, onSave, onDelete }) {
     if (pending || dialog.current.hasAttribute('data-dismissing')) return
     const fields = new FormData(event.currentTarget)
     const cover = fields.get('cover')
-    if (cover.size > photoFileLimit) {
-      setError('El archivo original supera el límite de 20 MB.')
-      return
-    }
     setPending(true)
     setError('')
     try {
@@ -169,8 +165,8 @@ function EventCard({ event, featured = false, onEdit, accent }) {
   return (
     <li className={featured ? 'panel event-card event-card-featured' : 'panel event-card'} style={{ '--event-accent': accent }}>
       {event.hasCover && (
-        <img className="event-cover" src={event.coverPreview ?? '/api/calendar/' + event.id + '/cover'} alt=""
-          loading={featured ? 'eager' : 'lazy'} decoding="async" />
+        <img className="event-cover" src={event.coverPreview ?? `/api/calendar/${event.id}/cover?v=${event.revision}`} alt=""
+          loading={featured ? 'eager' : 'lazy'} fetchPriority={featured ? 'high' : undefined} decoding="async" />
       )}
       <div className="event-card-content">
         {featured && <p className="event-feature-label">Próximo evento</p>}
@@ -186,13 +182,20 @@ function EventCard({ event, featured = false, onEdit, accent }) {
   )
 }
 
-export default function EventCalendar({ canManage = false, onSessionChange }) {
+export default function EventCalendar({ canManage = false, version, onSessionChange }) {
   const [events, setEvents] = useState(null)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [query, setQuery] = useState('')
   const [editor, setEditor] = useState(null)
   const [now, setNow] = useState(Date.now)
+  const term = searchable(query.trim())
+  const ordered = useMemo(() => events && [...events].sort((a, b) => a.startsAt - b.startsAt || a.id.localeCompare(b.id)), [events])
+  const shown = useMemo(() => term ? ordered?.filter((event) =>
+    searchable(event.name + ' ' + event.location).includes(term)) : ordered, [ordered, term])
+  // La búsqueda conserva los colores asignados al calendario completo.
+  const accents = useMemo(() => new Map((events ?? []).map(({ id }) => id).sort().map((id, index) =>
+    [id, 'hsl(' + ((45 + index * 137.508) % 360) + ' 66% var(--event-accent-lightness))'])), [events])
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30_000)
@@ -201,22 +204,27 @@ export default function EventCalendar({ canManage = false, onSessionChange }) {
 
   useEffect(() => {
     const controller = new AbortController()
-    getCalendar(controller.signal).then(setEvents).catch((error) => {
+    getCalendar(controller.signal).then((nextEvents) => {
+      if (controller.signal.aborted) return
+      setEvents(nextEvents)
+      setError('')
+    }).catch((error) => {
       if (controller.signal.aborted) return
       if (error.status === 401) onSessionChange(null)
       else setError(error.message)
     })
     return () => controller.abort()
-  }, [attempt, onSessionChange])
+  }, [attempt, version, onSessionChange])
 
   async function save(event) {
     try {
       const saved = editor.id
         ? await updateCalendarEvent(editor.id, { ...event, revision: editor.revision })
         : await createCalendarEvent(event)
-      setEvents((previous) => editor.id
-        ? previous.map((item) => item.id === saved.id ? saved : item)
-        : [...previous, saved])
+      setEvents((previous) => {
+        if (!editor.id && !previous.some((item) => item.id === saved.id)) return [...previous, saved]
+        return previous.map((item) => item.id === saved.id && item.revision < saved.revision ? saved : item)
+      })
       if (!editor.id) setQuery('')
       setEditor(null)
     } catch (error) {
@@ -242,17 +250,10 @@ export default function EventCalendar({ canManage = false, onSessionChange }) {
     }
   }
 
-  const term = searchable(query.trim())
-  // El filtro por texto se aplica a las dos listas. El estado vacío depende del calendario completo.
-  const shown = events?.filter((event) => searchable(event.name + ' ' + event.location).includes(term))
-    .sort((a, b) => a.startsAt - b.startsAt || a.id.localeCompare(b.id))
   const upcoming = shown?.filter((event) => event.startsAt >= now)
   const past = shown?.filter((event) => event.startsAt < now).reverse()
   // El botón + va en el encabezado cuando hay eventos próximos y en el estado vacío en caso contrario.
   const hasUpcoming = events?.some((event) => event.startsAt >= now)
-  // Asigna colores antes de filtrar para que el buscador no cambie el color de las tarjetas.
-  const accents = new Map((events ?? []).map(({ id }) => id).sort().map((id, index) =>
-    [id, 'hsl(' + ((45 + index * 137.508) % 360) + ' 66% var(--event-accent-lightness))']))
 
   return (
     <section className="event-calendar" aria-labelledby="calendar-title">
