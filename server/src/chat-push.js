@@ -65,6 +65,7 @@ export function createChatPush(db, deliver = webPush.sendNotification) {
       subscription = excluded.subscription
   `);
   const remove = db.prepare('DELETE FROM chat_push_devices WHERE endpoint = ? AND user_id = ?');
+  const removeOtherAccount = db.prepare('DELETE FROM chat_push_devices WHERE endpoint = ? AND user_id <> ? AND subscription = ?');
   const removeStale = db.prepare('DELETE FROM chat_push_devices WHERE endpoint = ? AND session_hash = ? AND subscription = ?');
   const removeSession = db.prepare('DELETE FROM chat_push_devices WHERE session_hash = ?');
   const renewSession = db.prepare('UPDATE chat_push_devices SET session_hash = ? WHERE session_hash = ? AND user_id = ?');
@@ -102,6 +103,10 @@ export function createChatPush(db, deliver = webPush.sendNotification) {
     },
     enable(subscription, userId, token, subject) {
       save.run(subscription.endpoint, userId, sessionHash(token), subject, JSON.stringify(subscription));
+    },
+    reconcile(subscription, userId) {
+      // El navegador conserva la misma suscripción aunque la cuenta de Ministros cambie.
+      removeOtherAccount.run(subscription.endpoint, userId, JSON.stringify(subscription));
     },
     disable(endpoint, userId) {
       remove.run(endpoint, userId);

@@ -44,6 +44,9 @@ export function createAuthStore(db) {
   if (!accountColumns.includes('deleted_at')) {
     db.exec('ALTER TABLE accounts ADD COLUMN deleted_at INTEGER');
   }
+  if (!accountColumns.includes('profile_photo')) {
+    db.exec('ALTER TABLE accounts ADD COLUMN profile_photo BLOB');
+  }
   db.prepare("UPDATE accounts SET is_admin = 1, role = 'coordinator' WHERE id = ?").run(primaryAdministratorId);
   if (!db.prepare('PRAGMA table_info(invited_members)').all().some(({ name }) => name === 'login_name')) {
     db.exec('ALTER TABLE invited_members ADD COLUMN login_name TEXT');
@@ -91,7 +94,13 @@ export function createAuthStore(db) {
   const updateAccess = db.prepare('UPDATE accounts SET role = ?, is_admin = ? WHERE id = ?');
   const ensureMember = db.prepare('INSERT OR IGNORE INTO invited_members (account_id) VALUES (?)');
   const updatePassword = db.prepare('UPDATE accounts SET salt = ?, password_hash = ? WHERE id = ?');
-  const markDeleted = db.prepare("UPDATE accounts SET deleted_at = ?, is_admin = 0, name = '', salt = '', password_hash = '' WHERE id = ?");
+  const readProfile = db.prepare(`
+    SELECT name, COALESCE(login_name, accounts.id) AS username, COALESCE(position, '') AS position, profile_photo AS photo
+    FROM accounts LEFT JOIN invited_members ON accounts.id = account_id
+    WHERE accounts.id = ? AND deleted_at IS NULL
+  `);
+  const saveProfilePhoto = db.prepare('UPDATE accounts SET profile_photo = ? WHERE id = ? AND deleted_at IS NULL');
+  const markDeleted = db.prepare("UPDATE accounts SET deleted_at = ?, is_admin = 0, name = '', salt = '', password_hash = '', profile_photo = NULL WHERE id = ?");
   const removeMember = db.prepare('DELETE FROM invited_members WHERE account_id = ?');
   const removeAccountSessions = db.prepare('DELETE FROM sessions WHERE account_id = ?');
   const getSession = (token) => token ? findSession.get(hashToken(token), Date.now()) : undefined;
@@ -114,6 +123,11 @@ export function createAuthStore(db) {
   }
 
   return {
+    profile(id) {
+      const { photo, ...details } = readProfile.get(id);
+      return { ...details, photo: photo ? Buffer.from(photo).toString('base64') : null };
+    },
+    saveProfilePhoto: (id, photo) => saveProfilePhoto.run(photo, id),
     isMember: (id) => Boolean(findMember.get(id)),
     hasMusician: (id) => Boolean(findMusician.get(id)),
     teamMembers: () => listMembers.all(),

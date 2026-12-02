@@ -5,7 +5,7 @@ import ChordAlignment from './ChordAlignment.jsx'
 import ChoiceGrid from './ChoiceGrid.jsx'
 import IconButton from './IconButton.jsx'
 import SongSheet from './SongSheet.jsx'
-import { formatSongKey } from './song-key.js'
+import { formatSongKey, toSharpTone } from './song-key.js'
 
 const alignedHeader = '#!columnas\n'
 const sourceLimit = 48_000
@@ -203,7 +203,7 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
             </label>
             <div className="live-tone">
               <ChoiceGrid label="Tono original" title="Elegir tonalidad original"
-                value={song.tone ? `${song.tone}:${song.mode}` : ''}
+                value={song.tone ? `${toSharpTone(song.tone)}:${song.mode}` : ''}
                 valueLabel={song.tone ? formatSongKey(song.tone, song.mode) : 'Elegir'}
                 groups={modes.map(([mode, label]) => ({ id: mode, label,
                   options: tones.map(({ id: tone }) => ({ value: `${tone}:${mode}`, label: formatSongKey(tone, mode) })) }))}

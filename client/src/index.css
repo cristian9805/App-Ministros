@@ -1,35 +1,39 @@
 :root {
   color-scheme: dark;
-  --background: #101715;
-  --surface: #18221f;
-  --surface-raised: #202d28;
-  --surface-hover: #293a32;
-  --surface-selected: #22352b;
+  --dark-background: #141619;
+  --background: var(--dark-background);
+  --brand-color: #fff;
+  --surface: #1b1e22;
+  --surface-raised: #23272c;
+  --surface-hover: #2b3037;
+  --surface-selected: #282f39;
   --surface-shadow: #0003;
-  --border: #34473e;
-  --field-border: #6a8276;
-  --text: #edf5f0;
-  --muted: #aabfb4;
-  --accent: #a0e2bd;
-  --accent-hover: #bdefd1;
-  --on-accent: #14271d;
+  --border: #3a424c;
+  --field-border: #778390;
+  --text: #eff1f4;
+  --muted: #b4bac3;
+  --accent: #a3c4e8;
+  --accent-hover: #c0d9f2;
+  --on-accent: #17212e;
   --gold: #f4d78e;
   --gold-hover: #ffe9b8;
   --on-gold: #282015;
-  --focus: #82c8ff;
-  --chord: #92c7ff;
+  --focus: #9fdaff;
+  --chord: #a6d5ff;
   --danger: #ffaaa3;
   --danger-surface: #382320;
   --danger-hover: #4d2a26;
-  --scrim: #080d0acc;
-  --chat-glow-start: #25372c;
-  --chat-glow-end: #21362d;
-  --chat-own: #284234;
+  --scrim: #0b0d11cc;
+  --chat-glow-start: #262c35;
+  --chat-glow-end: #1e252e;
+  --chat-own: #293646;
   --event-accent-lightness: 71%;
 
   font-family: "Segoe UI", system-ui, sans-serif;
   color: var(--text);
-  background: var(--background);
+  background: radial-gradient(ellipse 52rem 38rem at 25% 0%, #242a34, transparent 82%) no-repeat var(--background);
+  min-height: 100vh;
+  min-height: 100dvh;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   font-weight: 400;
@@ -38,18 +42,19 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --background: #cbd8ce;
-  --surface: #e3eae1;
-  --surface-raised: #d5e1d7;
-  --surface-hover: #cbdace;
-  --surface-selected: #c6d7ca;
-  --surface-shadow: #2f55451a;
-  --border: #bac9be;
-  --field-border: #697a71;
-  --text: #29332d;
-  --muted: #45564d;
-  --accent: #2f5545;
-  --accent-hover: #234235;
+  --background: #d9dde3;
+  --brand-color: var(--dark-background);
+  --surface: #eaedf0;
+  --surface-raised: #dfe3e8;
+  --surface-hover: #d7dde4;
+  --surface-selected: #d1d8e1;
+  --surface-shadow: #212c3a1c;
+  --border: #bbc4cf;
+  --field-border: #6a7686;
+  --text: var(--dark-background);
+  --muted: #475361;
+  --accent: var(--dark-background);
+  --accent-hover: #303a47;
   --on-accent: #ffffff;
   --gold: #74521c;
   --focus: #125d9b;
@@ -57,17 +62,17 @@
   --danger: #8d2727;
   --danger-surface: #fbe8e6;
   --danger-hover: #f6d7d4;
-  --scrim: #26372f80;
+  --scrim: #212c3a80;
   --chat-glow-start: var(--surface);
-  --chat-glow-end: var(--light-sage-stop);
-  --chat-own: #cddfd4;
+  --chat-glow-end: var(--light-gradient-stop);
+  --chat-own: #d1dce8;
   --event-accent-lightness: 26%;
-  --light-sage-start: #e1e9e0;
-  --light-sage-stop: #b9cbbf;
-  --light-shadow: 0 8px 24px #2f554512;
+  --light-gradient-start: #e6e9ed;
+  --light-gradient-stop: #c5cdd7;
+  --light-shadow: 0 8px 24px #212c3a14;
   --light-panel-gradient: linear-gradient(145deg, var(--surface), var(--surface-raised));
   background-image:
-    radial-gradient(ellipse 55rem 31rem at 90% 0%, var(--light-sage-stop), transparent 76%),
+    radial-gradient(ellipse 55rem 31rem at 90% 0%, var(--light-gradient-stop), transparent 76%),
     radial-gradient(ellipse 48rem 36rem at 0% 45%, var(--surface), transparent 84%);
 }
 

@@ -293,7 +293,7 @@ test('edits the repertoire, orders the setlist and transposes a live song for si
     assert.equal(minorPreview.toneLabel, 'Cm');
     assert.equal(minorPreview.shapeToneLabel, 'Bm');
     const octavePreview = await (await send('preview', { ...chart, tone: 'Gb', capo: 12 })).json();
-    assert.equal(octavePreview.shapeToneLabel, 'Gb');
+    assert.equal(octavePreview.shapeToneLabel, 'F#');
 
     const id = 'caminamos-en-tu-luz';
     assert.equal((await send('songs/' + id, undefined, ana.cookie)).status, 403);
@@ -319,6 +319,18 @@ test('edits the repertoire, orders the setlist and transposes a live song for si
     const details = await (await app.request(detailsPath, undefined, ana.cookie)).json();
     assert.equal(details.title, edited.title);
     assert.equal(details.sections[0].lines[0][1].chord, 'C/E');
+    const personalPath = detailsPath + '?capo=4';
+    const personal = await (await app.request(personalPath, undefined, admin.cookie)).json();
+    assert.equal(personal.toneLabel, 'G');
+    assert.equal(personal.shapeToneLabel, 'D#');
+    assert.equal(personal.capo, 4);
+    assert.equal(personal.sections[0].lines[0][1].chord, 'A#/D');
+    const personalWithoutCapo = await (await app.request(detailsPath + '?capo=0', undefined, admin.cookie)).json();
+    assert.equal(personalWithoutCapo.capo, 0);
+    assert.equal(personalWithoutCapo.sections[0].lines[0][1].chord, 'D/F#');
+    for (const invalidFret of ['', '-1', '2.5', '13']) {
+      assert.equal((await app.request(detailsPath + '?capo=' + invalidFret, undefined, admin.cookie)).status, 422);
+    }
     assert.equal((await app.request(detailsPath, edited, ana.cookie)).status, 404);
     assert.equal((await send('setlist', { songIds, revision: readOnly.setlist.revision }, ana.cookie)).status, 403);
     assert.equal((await app.action('start', admin.cookie)).status, 204);
@@ -336,6 +348,10 @@ test('edits the repertoire, orders the setlist and transposes a live song for si
     assert.equal(joined.tone, 'G');
     assert.equal(joined.capo, 2);
     assert.equal(joined.revision, saved.revision + 1);
+    assert.deepEqual(await (await app.request(personalPath, undefined, admin.cookie)).json(), personal);
+    const musicianReconnect = states(app, ana.cookie);
+    assert.deepEqual((await musicianReconnect.next()).value.song, joined);
+    await musicianReconnect.return();
 
     const capo = { serviceId, songId: id, capo: 5 };
     assert.equal((await app.action('capo', ana.cookie, capo)).status, 403);
@@ -344,10 +360,9 @@ test('edits the repertoire, orders the setlist and transposes a live song for si
     assert.equal((await app.action('capo', admin.cookie, capo)).status, 204);
     const capoChanged = (await musician.next()).value.song;
     assert.equal(capoChanged.capo, 5);
-    assert.equal(capoChanged.shapeToneLabel, 'D');
-    assert.equal(capoChanged.tone, joined.tone);
-    assert.deepEqual(capoChanged.sections[0].lines.map((line) => line.map(({ chord }) => chord)),
-      [['D', 'A/C#'], ['Bm', 'G']]);
+    assert.equal(capoChanged.shapeToneLabel, joined.shapeToneLabel);
+    assert.equal(capoChanged.tone, 'Bb');
+    assert.deepEqual(capoChanged.sections, joined.sections);
 
     const target = { serviceId, songId: id, tone: 'A' };
     assert.equal((await app.action('tone', ana.cookie, target)).status, 403);
@@ -357,6 +372,21 @@ test('edits the repertoire, orders the setlist and transposes a live song for si
     assert.equal(transposed.toneLabel, 'A');
     assert.equal(transposed.capo, 5);
     assert.equal(transposed.shapeToneLabel, 'E');
+    const liveGuitar = await (await app.request(personalPath + '&tone=A', undefined, admin.cookie)).json();
+    assert.equal(liveGuitar.toneLabel, 'A');
+    assert.equal(liveGuitar.shapeToneLabel, 'F');
+    assert.equal(liveGuitar.capo, 4);
+    assert.equal(liveGuitar.sections[0].lines[0][1].chord, 'C/E');
+    const privateTone = await (await app.request(personalPath + '&tone=D%23', undefined, admin.cookie)).json();
+    assert.equal(privateTone.toneLabel, 'D#');
+    assert.equal(privateTone.capo, 4);
+    assert.equal(privateTone.shapeToneLabel, 'B');
+    assert.equal(privateTone.sections[0].lines[0][1].chord, 'F#/A#');
+    assert.deepEqual(await (await app.request(detailsPath, undefined, admin.cookie)).json(), details);
+    assert.equal((await app.request(personalPath + '&tone=do', undefined, admin.cookie)).status, 422);
+    const afterGuitar = states(app, ana.cookie);
+    assert.deepEqual((await afterGuitar.next()).value.song, transposed);
+    await afterGuitar.return();
     assert.deepEqual(transposed.sections[0].lines, [
       [{ lyric: 'Canta al ', chord: 'E' }, { lyric: 'Señor', chord: 'B/D#' }],
       [{ lyric: 'Hosanna, ', chord: 'C#m' }, { lyric: 'amén.', chord: 'A' }],
@@ -378,6 +408,10 @@ test('edits the repertoire, orders the setlist and transposes a live song for si
     const withoutCapo = (await states(app, ana.cookie).next()).value.song;
     assert.equal(withoutCapo.shapeToneLabel, 'A');
     assert.equal(withoutCapo.sections[0].lines[0][1].chord, 'E/G#');
+    assert.equal((await app.action('reset-song', ana.cookie, { serviceId, songId: id })).status, 403);
+    assert.equal((await app.action('reset-song', admin.cookie, { serviceId, songId: 'nuevo-dia' })).status, 409);
+    assert.equal((await app.action('reset-song', admin.cookie, { serviceId, songId: id })).status, 204);
+    assert.deepEqual((await states(app, ana.cookie).next()).value.song, joined);
     assert.equal((await app.action('song', admin.cookie, { serviceId, songId: 'nuevo-dia' })).status, 204);
     const nextSong = (await states(app, ana.cookie).next()).value.song;
     assert.equal(nextSong.tone, 'G');
@@ -386,6 +420,64 @@ test('edits the repertoire, orders the setlist and transposes a live song for si
     const originalProjection = (await states(app, ana.cookie).next()).value.song;
     assert.deepEqual(originalProjection, joined);
     assert.deepEqual(await (await send('songs/' + id)).json(), original);
+  } finally {
+    await app.close();
+  }
+});
+
+test('keeps the guitar shapes until a live tone is chosen, then keeps the sounding tone', async (t) => {
+  const database = await fixture(t, [['cristian', 'coordinator'], ['ana', 'musician']]);
+  const app = await openApp(database);
+  try {
+    const admin = (await app.login('cristian')).cookie;
+    const ana = (await app.login('ana')).cookie;
+    const songId = 'nuevo-dia';
+    const songPath = '/api/repertoire/songs/' + songId;
+    const original = await (await app.request(songPath, undefined, admin)).json();
+    const song = { ...original, tone: 'D', capo: 0, source: '[D]Letra [D/F#]de prueba [Bm]en dos [A/C#]partes' };
+    assert.equal((await app.request(songPath, song, admin, app.url)).status, 204);
+    assert.equal((await app.action('start', admin)).status, 204);
+    const { id: serviceId } = (await states(app, admin).next()).value;
+    const action = (name, details = {}) => app.action(name, admin, { serviceId, songId, ...details });
+    assert.equal((await action('song')).status, 204);
+    assert.equal((await app.action('join', ana, { serviceId })).status, 204);
+    const musician = states(app, ana);
+
+    async function checkProjection(tone, capo, shape, chords) {
+      const projected = (await musician.next()).value.song;
+      assert.equal(projected.toneLabel, tone);
+      assert.equal(projected.capo, capo);
+      assert.equal(projected.shapeToneLabel, shape);
+      assert.deepEqual(projected.sections[0].lines[0].map(({ chord }) => chord), chords);
+    }
+
+    const originalChords = ['D', 'D/F#', 'Bm', 'A/C#'];
+    const firstFretChords = ['C#', 'C#/F', 'A#m', 'G#/C'];
+    await checkProjection('D', 0, 'D', originalChords);
+    assert.equal((await action('capo', { capo: 1 })).status, 204);
+    await checkProjection('D#', 1, 'D', originalChords);
+    assert.equal((await action('tone', { tone: 'D' })).status, 204);
+    await checkProjection('D', 1, 'C#', firstFretChords);
+    assert.equal((await action('capo', { capo: 2 })).status, 204);
+    await checkProjection('D', 2, 'C', ['C', 'C/E', 'Am', 'G/B']);
+    assert.equal((await action('reset-song')).status, 204);
+    await checkProjection('D', 0, 'D', originalChords);
+    assert.equal((await action('capo', { capo: 1 })).status, 204);
+    await checkProjection('D#', 1, 'D', originalChords);
+
+    // Volver a proyectar restablece la configuración guardada. Elegir el mismo tono también lo fija.
+    assert.equal((await action('song', { songId: 'en-tu-presencia' })).status, 204);
+    await musician.next();
+    assert.equal((await action('song')).status, 204);
+    await checkProjection('D', 0, 'D', originalChords);
+    assert.equal((await action('tone', { tone: 'D' })).status, 204);
+    await checkProjection('D', 0, 'D', originalChords);
+    assert.equal((await action('capo', { capo: 1 })).status, 204);
+    await checkProjection('D', 1, 'C#', firstFretChords);
+    const saved = await (await app.request(songPath, undefined, admin)).json();
+    assert.equal(saved.capo, 0);
+    assert.equal(saved.tone, 'D');
+    assert.equal(saved.source, song.source);
   } finally {
     await app.close();
   }
@@ -533,6 +625,52 @@ async function readChatNotice(reader, id) {
   }
   return chunk;
 }
+
+test('keeps profile photos private to the signed-in account and persists them across logins', async (t) => {
+  const database = await fixture(t, [['cristian', 'coordinator'], ['ana', 'musician']]);
+  const app = await openApp(database);
+  const photo = [
+    '/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/',
+    '2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAABAAEDASIAAhEBAxEB/8QAH',
+    'wAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcY',
+    'GRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT',
+    '1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSEx',
+    'BhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOU',
+    'lZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD8qqKKKAP/2Q==',
+  ].join('');
+  try {
+    const endpoint = '/api/profile';
+    assert.equal((await app.request(endpoint)).status, 401);
+    assert.equal((await app.request(endpoint, { photo })).status, 401);
+    const ana = (await app.login('ana')).cookie;
+    const cristian = (await app.login('cristian')).cookie;
+    const empty = { name: 'ana', username: 'ana', position: '', photo: null };
+    assert.deepEqual(await (await app.request(endpoint, undefined, ana)).json(), empty);
+    const avatarPath = '/api/chat/avatars/ana';
+    assert.equal((await app.request(avatarPath)).status, 401);
+    const message = await app.request('/api/chat', { text: 'Hola, equipo', clientId: 'a'.repeat(32) }, ana);
+    assert.equal(message.status, 201);
+    assert.equal((await message.json()).hasAvatar, 0);
+    assert.equal((await app.request(avatarPath, undefined, cristian)).status, 404);
+    assert.equal((await app.request(endpoint, { photo: 'bm90LWEtanBlZw==' }, ana)).status, 422);
+    const updated = await app.request(endpoint, { photo, id: 'cristian' }, ana);
+    assert.equal(updated.status, 200);
+    assert.deepEqual(await updated.json(), { ...empty, photo });
+    assert.equal((await (await app.request(endpoint, undefined, cristian)).json()).photo, null);
+    const chat = await (await app.request('/api/chat', undefined, cristian)).json();
+    assert.equal(chat.messages[0].hasAvatar, 1);
+    const avatar = await app.request(avatarPath, undefined, cristian);
+    assert.equal(avatar.headers.get('content-type'), 'image/jpeg');
+    assert.equal(avatar.headers.get('cache-control'), 'private, no-cache');
+    assert.deepEqual(Buffer.from(await avatar.arrayBuffer()), Buffer.from(photo, 'base64'));
+    const nextLogin = (await app.login('ana')).cookie;
+    assert.equal((await (await app.request(endpoint, undefined, nextLogin)).json()).photo, photo);
+    assert.deepEqual(await (await app.request(endpoint, { photo: null }, nextLogin)).json(), empty);
+    assert.equal((await app.request(avatarPath, undefined, cristian)).status, 404);
+  } finally {
+    await app.close();
+  }
+});
 
 test('registers a member with a chosen username and displays their first name', async (t) => {
   const database = await fixture(t, [['cristian', 'coordinator']]);
@@ -697,8 +835,10 @@ test('sends private chat notifications only to enabled devices and persists thei
     const phone = makeSubscription('phone');
     const tablet = makeSubscription('expired');
     const own = makeSubscription('own');
+    const previousAccount = makeSubscription('previous-account');
     const status = async (subscription) => (await push({ action: 'status', endpoint: subscription.endpoint })).json();
-    const message = (clientId, text = 'Hola, equipo') => app.request('/api/chat', { text, clientId: clientId.repeat(32) }, admin, origin);
+    const message = (clientId, text = 'Hola, equipo', subscription) =>
+      app.request('/api/chat', { text, clientId: clientId.repeat(32), subscription }, admin, origin);
 
     assert.equal((await app.request(route)).status, 401);
     assert.equal((await app.request(route, undefined, guest)).status, 403);
@@ -708,11 +848,19 @@ test('sends private chat notifications only to enabled devices and persists thei
     assert.equal((await app.request(route, { action: 'enable', subscription: phone }, ana, 'https://other.example.test')).status, 403);
     for (const device of [phone, tablet]) assert.deepEqual(await (await push({ action: 'enable', subscription: device })).json(), { enabled: true });
     assert.equal((await push({ action: 'enable', subscription: own }, admin)).status, 200);
+    assert.equal((await push({ action: 'enable', subscription: previousAccount })).status, 200);
 
     await app.close();
     app = await openApp(database, false, origin, deliver);
     assert.deepEqual(await (await app.request(route, undefined, ana)).json(), { publicKey });
     assert.deepEqual(await status(phone), { enabled: true });
+    const differentKeys = { ...previousAccount, keys: phone.keys };
+    await push({ action: 'reconcile', subscription: differentKeys }, admin);
+    assert.deepEqual(await status(previousAccount), { enabled: true });
+    const reconciled = await push({ action: 'reconcile', subscription: previousAccount }, admin);
+    assert.deepEqual(await reconciled.json(), { enabled: false });
+    assert.deepEqual(await status(previousAccount), { enabled: false });
+    assert.deepEqual(await (await push({ action: 'reconcile', subscription: own }, admin)).json(), { enabled: true });
     const firstMessage = await message('a', '🎵'.repeat(241));
     assert.equal(firstMessage.status, 201);
     const { id } = await firstMessage.json();
@@ -723,9 +871,14 @@ test('sends private chat notifications only to enabled devices and persists thei
       assert.equal(subject, origin + '/');
     }
     assert.deepEqual(await status(tablet), { enabled: false });
-    const secondMessage = await message('d', 'Recuerden lo de mañana');
+    // Simula una suscripción vieja que todavía existe al publicar.
+    assert.equal((await push({ action: 'enable', subscription: previousAccount })).status, 200);
+    const secondMessage = await message('d', 'Recuerden lo de mañana', previousAccount);
     assert.equal(secondMessage.status, 201);
     const second = await secondMessage.json();
+    assert.equal(deliveries.length, 3);
+    assert.equal(deliveries.at(-1).endpoint, phone.endpoint);
+    assert.deepEqual(await status(previousAccount), { enabled: false });
     assert.deepEqual(deliveries.at(-1).payload, {
       type: 'chat', id: second.id, authorId: 'cristian', author: 'cristian', body: 'Recuerden lo de mañana',
     });

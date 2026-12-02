@@ -4,7 +4,7 @@ import { createAuthStore, firstName, primaryAdministratorId } from './auth-store
 import { calendarCoverLimit, createCalendarStore } from './calendar-store.js';
 import { createChatStore } from './chat-store.js';
 import { createChatPush, validPushSubscription } from './chat-push.js';
-import { alignedHeader, arrangeSong, editableChordRows, isTone, parseAlignedChart, parseChart, tones } from './chords.js';
+import { alignedHeader, arrangeSong, editableChordRows, isTone, parseAlignedChart, parseChart, tones, transposeTone } from './chords.js';
 import { openDatabase } from './database.js';
 import { leader, musicians } from './demo.js';
 import { createRepertoireStore, setlistLimit } from './repertoire-store.js';
@@ -15,6 +15,8 @@ import { importLimit, readSongDocument, sourceLimit, sourceLimitLabel, supportsS
 // Allow for JSON escaping of each UTF-16 unit plus the song metadata.
 const songRequestLimit = sourceLimit * 6 + 4096;
 const encodedCoverLimit = Math.ceil(calendarCoverLimit / 3) * 4;
+const profilePhotoLimit = 32 * 1024;
+const encodedProfilePhotoLimit = Math.ceil(profilePhotoLimit / 3) * 4;
 const reminderOptions = [15, 30, 60, 1440];
 const pngHeader = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
@@ -31,6 +33,21 @@ function sendJson(response, status, value) {
     'Cache-Control': 'no-store',
   });
   response.end(JSON.stringify(value));
+}
+
+function sendPrivateImage(request, response, image, type) {
+  const etag = '"' + createHash('sha256').update(image).digest('base64url') + '"';
+  const cacheHeaders = { 'Cache-Control': 'private, no-cache', ETag: etag, Vary: 'Cookie' };
+  const validators = request.headers['if-none-match']?.split(',') ?? [];
+  if (validators.some((value) => ['*', etag].includes(value.trim().replace(/^W\//u, '')))) {
+    return response.writeHead(304, cacheHeaders).end();
+  }
+  return response.writeHead(200, {
+    ...cacheHeaders,
+    'Content-Type': type,
+    'Content-Length': image.length,
+    'X-Content-Type-Options': 'nosniff',
+  }).end(image);
 }
 
 async function readBody(request, maxBytes) {
@@ -62,6 +79,17 @@ function validateCapo(capo) {
   if (!Number.isInteger(capo) || capo < 0 || capo > 12) {
     throw new RequestError(422, 'Elige un traste entre 1 y 12 o selecciona Sin capo.');
   }
+}
+
+function decodeProfilePhoto(photo) {
+  if (photo === null) return null;
+  if (typeof photo === 'string' && photo.length <= encodedProfilePhotoLimit) {
+    const image = Buffer.from(photo, 'base64');
+    if (image.length > 5 && image.length <= profilePhotoLimit && image.toString('base64') === photo &&
+        image[0] === 255 && image[1] === 216 && image[2] === 255 &&
+        image.at(-2) === 255 && image.at(-1) === 217) return image;
+  }
+  throw new RequestError(422, 'Selecciona una foto de perfil válida de hasta 32 KB una vez optimizada.');
 }
 
 function validateCalendarEvent({ name, location, date, time, reminderMinutes, cover: photo }) {
@@ -181,12 +209,18 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       projectedChart = undefined;
       return { service, song: null };
     }
-    // La proyección combina la canción guardada con los ajustes de esta selección del servicio.
-    const tone = store.getTone(service.id) ?? song.tone;
-    const capo = store.getCapo(service.id) ?? song.capo;
+    const savedCapo = song.capo ?? 0;
+    const capo = store.getCapo(service.id) ?? savedCapo;
+    const selectedTone = store.getTone(service.id);
+    // Sin un tono elegido en vivo, conserva las formas y desplaza el tono que suena.
+    // Una selección de tono invierte el anclaje y ajusta las formas para mantener ese tono.
+    const tone = selectedTone ?? transposeTone(song.tone, capo - savedCapo, song.mode);
+    const shapeTone = selectedTone === undefined
+      ? transposeTone(song.tone, -savedCapo, song.mode)
+      : transposeTone(selectedTone, -capo, song.mode);
     if (projectedChart?.id !== song.id || projectedChart.revision !== song.revision ||
-        projectedChart.tone !== tone || projectedChart.capo !== capo) {
-      projectedChart = { revision: song.revision, ...arrangeSong(song, tone, capo) };
+        projectedChart.tone !== tone || projectedChart.capo !== capo || projectedChart.shapeTone !== shapeTone) {
+      projectedChart = { revision: song.revision, ...arrangeSong(song, tone, capo, shapeTone) };
     }
     return { service, song: projectedChart };
   }
@@ -523,18 +557,25 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       }
       if (active.songId === body.songId) return;
       store.selectSong(active.id, body.songId);
-    } else if (action === 'tone' || action === 'capo') {
+    } else if (action === 'tone' || action === 'capo' || action === 'reset-song') {
       if (!active.songId || active.songId !== body.songId) {
         throw new RequestError(409, 'La canción en pantalla cambió.');
       }
-      const song = repertoire.get(active.songId);
+      if (action === 'reset-song') {
+        // La misma transacción que inicia una proyección limpia los dos ajustes en vivo.
+        store.selectSong(active.id, active.songId);
+        publish();
+        return;
+      }
       if (action === 'capo') {
         validateCapo(body.capo);
+        const song = repertoire.get(active.songId);
         if (store.setCapo(active.id, body.capo === song.capo ? null : body.capo)) publish();
         return;
       }
       if (!isTone(body.tone)) throw new RequestError(422, 'Elige un tono válido.');
-      if (!store.setTone(active.id, body.tone === song.tone ? null : body.tone)) return;
+      // Elegir el tono original también lo fija para los siguientes cambios de traste.
+      if (!store.setTone(active.id, body.tone)) return;
     } else {
       store.end(active.id);
     }
@@ -567,6 +608,18 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         return await manageMembers(request, response, token, memberAction);
       }
 
+      if (path === '/api/profile' && (method === 'GET' || method === 'POST')) {
+        let user = auth.getSession(token);
+        if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
+        if (method === 'POST') {
+          const { photo } = await readJson(request, encodedProfilePhotoLimit + 128);
+          user = auth.getSession(token);
+          if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
+          auth.saveProfilePhoto(user.id, decodeProfilePhoto(photo));
+        }
+        return sendJson(response, 200, auth.profile(user.id));
+      }
+
       if (path === '/api/chat/notifications' && (method === 'GET' || method === 'POST')) {
         const user = auth.getSession(token);
         if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
@@ -575,9 +628,13 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         const body = await readJson(request, 8192);
         if (!auth.getSession(token)) throw new RequestError(401, 'Inicia sesión para continuar.');
         const { action, endpoint } = body;
-        if (action === 'enable') {
+        if (action === 'enable' || action === 'reconcile') {
           const subscription = validPushSubscription(body.subscription ?? {});
           if (!subscription) throw new RequestError(422, 'El servicio de notificaciones de este navegador no es compatible.');
+          if (action === 'reconcile') {
+            chatPush.reconcile(subscription, user.id);
+            return sendJson(response, 200, { enabled: chatPush.status(subscription.endpoint, user.id) });
+          }
           chatPush.enable(subscription, user.id, token, pushContact(request));
           return sendJson(response, 200, { enabled: true });
         }
@@ -599,6 +656,16 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
           }
         }
         return sendJson(response, 200, { hiddenThrough });
+      }
+
+      const chatAvatar = method === 'GET' && /^\/api\/chat\/avatars\/([a-z0-9-]{1,80})$/iu.exec(path);
+      if (chatAvatar) {
+        const user = auth.getSession(token);
+        if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
+        if (!isTeamMember(user)) throw new RequestError(403, 'El chat es para el equipo convocado.');
+        const photo = chat.avatar(chatAvatar[1]);
+        if (!photo) throw new RequestError(404, 'No se encontró la foto de perfil.');
+        return sendPrivateImage(request, response, photo, 'image/jpeg');
       }
 
       if (path === '/api/chat' && (method === 'GET' || method === 'POST')) {
@@ -625,7 +692,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
             after: after === undefined ? undefined : Number(after),
           }));
         }
-        const { text, clientId } = await readJson(request, 16 * 1024);
+        const { text, clientId, subscription } = await readJson(request, 16 * 1024);
         const author = auth.getSession(token);
         if (!author) throw new RequestError(401, 'Inicia sesión para continuar.');
         if (!isTeamMember(author)) throw new RequestError(403, 'El chat es para el equipo convocado.');
@@ -635,6 +702,9 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         }
         const { message, created } = chat.send({ ...author, name: firstName(author.name) }, clientId, text.trim());
         if (!message) throw new RequestError(409, 'El mensaje quedó en el historial anterior.');
+        // Comprueba el dispositivo que envió el mensaje antes de seleccionar los destinatarios.
+        const sendingDevice = validPushSubscription(subscription ?? {});
+        if (sendingDevice) chatPush.reconcile(sendingDevice, author.id);
         if (created) {
           notifyChat(message);
           chatPush.notify(message).catch(() => console.warn('No se pudieron enviar las notificaciones de chat.'));
@@ -655,20 +725,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
           if (coverRoute) {
             const file = calendar.cover(coverRoute[1]);
             if (!file) throw new RequestError(404, 'No se encontró la portada.');
-            const etag = '"' + createHash('sha256').update(file.cover).digest('base64url') + '"';
-            const cacheHeaders = { 'Cache-Control': 'private, no-cache', ETag: etag, Vary: 'Cookie' };
-            const validators = request.headers['if-none-match']?.split(',') ?? [];
-            if (validators.some((value) => ['*', etag].includes(value.trim().replace(/^W\//u, '')))) {
-              response.writeHead(304, cacheHeaders);
-              return response.end();
-            }
-            response.writeHead(200, {
-              ...cacheHeaders,
-              'Content-Type': file.cover_type,
-              'Content-Length': file.cover.length,
-              'X-Content-Type-Options': 'nosniff',
-            });
-            return response.end(file.cover);
+            return sendPrivateImage(request, response, file.cover, file.cover_type);
           }
           return sendJson(response, 200, calendar.list());
         }
@@ -723,9 +780,16 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         const [, id] = songDetails;
         const song = repertoire.getSetlist().songIds.includes(id) ? repertoire.get(id) : null;
         if (!song) throw new RequestError(404, 'La canción no está en la lista del servicio.');
-        return sendJson(response, 200, arrangeSong(song));
+        const fret = url.searchParams.get('capo');
+        if (fret === null) return sendJson(response, 200, arrangeSong(song));
+        const capo = /^(?:[0-9]|1[0-2])$/u.test(fret) ? Number(fret) : NaN;
+        validateCapo(capo);
+        const tone = url.searchParams.get('tone') ?? song.tone;
+        if (!isTone(tone)) throw new RequestError(422, 'Elige un tono válido.');
+        // Calcula las formas solicitadas para Guitarra sin escribir en la proyección.
+        return sendJson(response, 200, arrangeSong(song, tone, capo));
       }
-      const action = /^\/api\/service\/(start|join|song|tone|capo|end)$/.exec(path)?.[1];
+      const action = /^\/api\/service\/(start|join|song|tone|capo|reset-song|end)$/.exec(path)?.[1];
       if (isBootstrap || isEvents || (method === 'POST' && action)) {
         const user = auth.getSession(token);
         if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');

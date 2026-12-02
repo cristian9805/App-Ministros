@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createCalendarEvent, deleteCalendarEvent, getCalendar, updateCalendarEvent } from './api.js'
 import { detectCalendarPlatform, googleCalendarUrl, openCalendarFile } from './calendar-export.js'
-import { eventCoverAccept, eventCoverLimit, prepareEventCover } from './event-cover.js'
+import { photoFileAccept, photoFileLimit, prepareEventCover } from './image-thumbnail.js'
 import IconButton from './IconButton.jsx'
 import { dialogExit, dismissWithMotion } from './motion.js'
 import PageHeading from './PageHeading.jsx'
@@ -64,7 +64,7 @@ function EventForm({ original, onClose, onSave, onDelete }) {
     if (pending || dialog.current.hasAttribute('data-dismissing')) return
     const fields = new FormData(event.currentTarget)
     const cover = fields.get('cover')
-    if (cover.size > eventCoverLimit) {
+    if (cover.size > photoFileLimit) {
       setError('El archivo original supera el límite de 20 MB.')
       return
     }
@@ -100,7 +100,7 @@ function EventForm({ original, onClose, onSave, onDelete }) {
           <label>Nombre del evento<input name="name" defaultValue={original?.name} maxLength={120} required /></label>
           <label>Ubicación<input name="location" defaultValue={original?.location} maxLength={180} required /></label>
           <label>Foto de portada <span className="meta">JPG, PNG, WebP, HEIC, HEIF o AVIF · Hasta 20 MB</span>
-            <input type="file" name="cover" accept={eventCoverAccept} />
+            <input type="file" name="cover" accept={photoFileAccept} />
           </label>
           <div className="editor-tone">
             <label>Fecha<input type="date" name="date" defaultValue={startsAt.slice(0, 10)} required /></label>
@@ -248,6 +248,7 @@ export default function EventCalendar({ canManage = false, onSessionChange }) {
     .sort((a, b) => a.startsAt - b.startsAt || a.id.localeCompare(b.id))
   const upcoming = shown?.filter((event) => event.startsAt >= now)
   const past = shown?.filter((event) => event.startsAt < now).reverse()
+  // El botón + va en el encabezado cuando hay eventos próximos y en el estado vacío en caso contrario.
   const hasUpcoming = events?.some((event) => event.startsAt >= now)
   // Asigna colores antes de filtrar para que el buscador no cambie el color de las tarjetas.
   const accents = new Map((events ?? []).map(({ id }) => id).sort().map((id, index) =>
@@ -257,7 +258,7 @@ export default function EventCalendar({ canManage = false, onSessionChange }) {
     <section className="event-calendar" aria-labelledby="calendar-title">
       <PageHeading id="calendar-title" title="Eventos">
         {canManage && hasUpcoming && (
-          <button type="button" className="button button-main" onClick={() => setEditor({})}>Crear evento</button>
+          <IconButton icon="plus" label="Crear evento" className="button-main" onClick={() => setEditor({})} />
         )}
       </PageHeading>
       <div className="setlist-search">
@@ -282,7 +283,7 @@ export default function EventCalendar({ canManage = false, onSessionChange }) {
             <section className="event-empty" aria-labelledby="no-upcoming-title">
               <p className="event-feature-label">Próximo evento</p>
               <h2 id="no-upcoming-title">Aún no hay un próximo evento</h2>
-              {canManage && <button type="button" className="button button-main" onClick={() => setEditor({})}>Crear evento</button>}
+              {canManage && <IconButton icon="plus" label="Crear evento" className="button-main" onClick={() => setEditor({})} />}
             </section>
           )}
           {term && !shown.length && <p role="status" className="meta">No se encontraron eventos para esta búsqueda.</p>}

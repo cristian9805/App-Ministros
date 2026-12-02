@@ -3,8 +3,8 @@ export function mergeLiveSnapshot(previous, incoming) {
   const received = incoming.service?.song
   const sameProjection = displayed && received && Number.isSafeInteger(received.revision) &&
     displayed.id === received.id && displayed.revision === received.revision &&
-    displayed.tone === received.tone && displayed.capo === received.capo
-  // React conserva las filas de la partitura cuando solo cambia la asistencia.
+    displayed.tone === received.tone && displayed.capo === received.capo && displayed.shapeTone === received.shapeTone
+  // React conserva las filas si la canción y las formas de guitarra siguen siendo las mismas.
   const next = sameProjection
     ? { ...incoming, service: { ...incoming.service, song: displayed } }
     : incoming

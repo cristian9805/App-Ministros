@@ -18,14 +18,14 @@ export function unlockChatAudio(context) {
   }
 }
 
-export function playChatSound(context, kind) {
+export function playChatSound(context) {
   if (context?.state !== 'running' || document.visibilityState !== 'visible') return
 
   const start = context.currentTime
   const tone = context.createOscillator()
   const gain = context.createGain()
-  tone.frequency.setValueAtTime(kind === 'sent' ? 540 : 660, start)
-  tone.frequency.exponentialRampToValueAtTime(kind === 'sent' ? 390 : 880, start + .1)
+  tone.frequency.setValueAtTime(660, start)
+  tone.frequency.exponentialRampToValueAtTime(880, start + .1)
   gain.gain.setValueAtTime(0, start)
   gain.gain.linearRampToValueAtTime(.045, start + .012)
   gain.gain.linearRampToValueAtTime(0, start + .14)

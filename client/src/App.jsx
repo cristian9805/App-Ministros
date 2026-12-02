@@ -5,6 +5,7 @@ import CapoSelect from './CapoSelect.jsx'
 import ChoiceGrid from './ChoiceGrid.jsx'
 import EventCalendar from './EventCalendar.jsx'
 import GroupChat from './GroupChat.jsx'
+import GuitarSongSheet from './GuitarSongSheet.jsx'
 import IconButton from './IconButton.jsx'
 import LoginForm from './LoginForm.jsx'
 import PageHeading from './PageHeading.jsx'
@@ -13,13 +14,12 @@ import RegisterForm from './RegisterForm.jsx'
 import QuickNav from './QuickNav.jsx'
 import ServiceSetlist from './ServiceSetlist.jsx'
 import Settings from './Settings.jsx'
-import SongDetails from './SongDetails.jsx'
 import SongSheet from './SongSheet.jsx'
 import { motionAllowed } from './motion.js'
 import { quickNavIndex } from './navigation.js'
 import { readInstallHandoff, rememberInstallHandoff } from './pwa-install.js'
-import { formatSongKey } from './song-key.js'
-import { enableGrantedChatNotifications, needsInstalledNotificationSetup } from './useChatNotifications.js'
+import { formatSongKey, toSharpTone } from './song-key.js'
+import { enableGrantedChatNotifications, needsInstalledNotificationSetup, reconcileChatNotifications } from './useChatNotifications.js'
 import { useLiveService } from './useLiveService.js'
 import './App.css'
 
@@ -80,7 +80,7 @@ function StartupScreen({ needsPermission, onPermissionDecision }) {
   return (
     <main className="startup-screen" aria-label="Ministros">
       <div className="startup-content">
-        <img src="/icons/ministros-192.png" width="96" height="96" alt="" />
+        <BrandMark className="startup-mark" />
         <h1>Ministros</h1>
         <div className="startup-indicator" aria-hidden="true"><span /></div>
         {needsPermission ? (
@@ -111,6 +111,7 @@ function PanelHeader({ title, children }) {
 
 function CoordinatorView({ session, snapshot, view, navigate, connected, disabled, act, changeSetlist, onSessionChange, onImportSaved }) {
   const [editor, setEditor] = useState(null)
+  const [guitarSelected, setGuitarSelected] = useState(false)
   const { service, repertoire, setlist } = snapshot
   const activeSong = service?.song
   const attendees = service?.event
@@ -120,19 +121,29 @@ function CoordinatorView({ session, snapshot, view, navigate, connected, disable
     <>
       {view === 'home' && (
         <div className="home-view">
+          <div className="view-switch" role="group" aria-label="Vista de la proyección" data-secondary={guitarSelected}>
+            <button type="button" className="view-switch-option" aria-pressed={!guitarSelected}
+              onClick={() => setGuitarSelected(false)}>Banda</button>
+            <button type="button" className="view-switch-option" aria-pressed={guitarSelected}
+              onClick={() => setGuitarSelected(true)}>Guitarra</button>
+          </div>
           {activeSong ? (
-            <section className="active-chart" aria-label="Canción en pantalla">
-              <SongSheet song={activeSong} className="projected-sheet" allowFullscreen reconnecting={!connected} toneControl={
+            <section className="active-chart" aria-label={guitarSelected ? 'Partitura personal de guitarra' : 'Canción en pantalla'}>
+              {guitarSelected ? (
+                <GuitarSongSheet key={`${service.id}:${activeSong.id}:${activeSong.revision}`} projectedSong={activeSong}
+                  userId={session.user.id} tones={session.tones} onSessionChange={onSessionChange} reconnecting={!connected} />
+              ) : <SongSheet song={activeSong} className="projected-sheet" allowFullscreen reconnecting={!connected} toneControl={
                 <div className="live-tone">
-                  <ChoiceGrid label="Tono" title="Cambiar tono en vivo" value={activeSong.tone}
+                  <ChoiceGrid label="Tono" title="Elegir el tono que debe sonar" value={toSharpTone(activeSong.tone)} allowReselect
                     valueLabel={formatSongKey(activeSong.tone, activeSong.mode)} disabled={disabled}
                     options={session.tones.map(({ id }) => ({ value: id, label: formatSongKey(id, activeSong.mode),
-                      description: id === activeSong.originalTone ? 'Tonalidad original' : undefined }))}
+                      original: id === toSharpTone(activeSong.originalTone) }))}
                     onChange={(tone) => act('tone', { songId: activeSong.id, tone })} />
-                  <CapoSelect value={activeSong.capo} disabled={disabled}
+                  <CapoSelect value={activeSong.capo} savedCapo={activeSong.originalCapo} disabled={disabled}
+                    onReset={() => act('reset-song', { songId: activeSong.id })}
                     onChange={(capo) => act('capo', { songId: activeSong.id, capo })} />
                 </div>
-              } />
+              } />}
             </section>
           ) : service && (
             <section className="panel waiting">
@@ -162,7 +173,7 @@ function CoordinatorView({ session, snapshot, view, navigate, connected, disable
                 return (
                   <li className="list-row" key={musician.id}>
                     <span className="avatar" aria-hidden="true">{musician.name.split(' ').map((word) => word[0]).join('')}</span>
-                    <span className="row-text"><strong>{musician.name}</strong><small>{musician.role}</small></span>
+                    <span className="row-text user-identity"><strong>{musician.name}</strong><small>{musician.role}</small></span>
                     {service && <span className={`badge ${joined ? 'success' : 'neutral'}`}>{joined ? 'Se unió' : 'Pendiente'}</span>}
                   </li>
                 )
@@ -172,7 +183,7 @@ function CoordinatorView({ session, snapshot, view, navigate, connected, disable
         </div>
       )}
       {view === 'list' && (
-        <ServiceSetlist service={service} setlist={setlist} repertoire={repertoire}
+        <ServiceSetlist service={service} setlist={setlist} repertoire={repertoire} userId={session.user.id} onSessionChange={onSessionChange}
           disabled={disabled} act={act} changeSetlist={changeSetlist} onImport={() => setEditor({})} onEdit={(id) => setEditor({ id })} />
       )}
       {view === 'events' && (
@@ -191,11 +202,13 @@ function CoordinatorView({ session, snapshot, view, navigate, connected, disable
 function MusicianView({ session, service, connected }) {
   if (!service) {
     return (
-      <section className="service-banner">
+      <section className="service-banner musician-standby">
         <div className="banner-content">
-          <span className="badge standby">En espera</span>
-          <h2>Hola, {session.user.name.split(' ')[0]}</h2>
-          <p>Verás un aviso aquí cuando {session.leader} inicie el servicio.</p>
+          <span className="badge standby">{connected ? 'En espera' : 'Reconectando'}</span>
+          <h2>{connected ? 'Ya estás conectado' : 'Recuperando la conexión'}</h2>
+          <p>{connected
+            ? `Cuando ${session.leader} empiece a transmitir, la canción aparecerá aquí automáticamente.`
+            : 'La app está intentando volver a conectarse al servicio.'}</p>
         </div>
       </section>
     )
@@ -227,19 +240,13 @@ function MusicianView({ session, service, connected }) {
 }
 
 function MusicianPages({ session, snapshot, view, connected, onSessionChange }) {
-  const [details, setDetails] = useState(null)
   const { service, repertoire, setlist } = snapshot
+
   if (view === 'events') return <EventCalendar onSessionChange={onSessionChange} />
   if (view === 'list') {
-    return (
-      <>
-        {setlist ? (
-          <ServiceSetlist service={service} setlist={setlist} repertoire={repertoire} onDetails={setDetails} />
-        ) : <p className="panel waiting" role="status">Esperando la lista del servicio.</p>}
-        {details && <SongDetails key={details.id} id={details.id} title={details.title}
-          onClose={() => setDetails(null)} onSessionChange={onSessionChange} />}
-      </>
-    )
+    return setlist ? <ServiceSetlist service={service} setlist={setlist} repertoire={repertoire}
+      userId={session.user.id} onSessionChange={onSessionChange} />
+      : <><PageHeading title="Canciones" /><p className="panel waiting" role="status">Esperando la lista del servicio.</p></>
   }
   return <MusicianView session={session} service={service} connected={connected} />
 }
@@ -353,6 +360,8 @@ function LiveApp({ session, onSessionChange }) {
     }
   }
 
+  const homePage = canUseMusic && view === 'home'
+
   return (
     <>
       <Header showBrandName={false}>
@@ -361,22 +370,22 @@ function LiveApp({ session, onSessionChange }) {
         </span>
       </Header>
       <main ref={layout} className={`layout${canNavigate ? ' layout-with-nav' : ''}${isCoordinator ? '' : ' musician-layout'}`}>
-        {canUseMusic && view === 'home' && <PageHeading title="Inicio" />}
-        <div className="account-bar">
-          <p><strong>{session.user.name}</strong><span>{isCoordinator ? 'Coordinador' : session.invited ? 'Músico' : 'Miembro'}{session.user.isAdmin && ' · Administrador'}</span></p>
-          <IconButton icon="logout" label="Cerrar sesión" disabled={pending} onClick={signOut} />
-        </div>
+        {homePage && <PageHeading title="Inicio" />}
         {error && <p className="error" role="alert">{error}</p>}
-        {!canNavigate ? (
-          <section className="panel waiting"><h1>Sin convocatoria</h1><p>Tu cuenta no está convocada para este servicio.</p></section>
-        ) : view === 'settings' || view === 'members' ? (
-          <Settings user={session.user} openMembers={view === 'members'} onSessionChange={onSessionChange} />
+        {view === 'settings' || (view === 'members' && canNavigate) ? (
+          <Settings user={session.user} invited={session.invited} openMembers={view === 'members'} onSessionChange={onSessionChange}
+            signingOut={pending} onSignOut={signOut} onBack={canNavigate ? undefined : () => navigate('home')} />
+        ) : !canNavigate ? (
+          <><PageHeading title="Sin convocatoria">
+            <button type="button" className="button button-quiet" onClick={() => navigate('settings')}>Ajustes</button>
+          </PageHeading><p className="panel waiting">Tu cuenta no está convocada para este servicio.</p></>
         ) : view === 'chat' ? (
           <GroupChat key={chatHistoryFloor} user={session.user} connected={connected} chatVersion={chatVersion}
             readId={chatReadId} onHistoryCleared={applyChatHistoryFloor}
             onSessionChange={onSessionChange} onRead={markChatRead} />
         ) : !snapshot ? (
-          <section className="panel waiting"><p role="status">Esperando conexión con el servidor.</p></section>
+          <>{!homePage && <PageHeading title={view === 'events' ? 'Eventos' : 'Canciones'} />}
+            <section className="panel waiting"><p role="status">Esperando conexión con el servidor.</p></section></>
         ) : isCoordinator ? (
           <CoordinatorView
             session={{ ...session, musicians: snapshot.musicians ?? session.musicians }}
@@ -454,6 +463,16 @@ export default function App() {
   }
 
   const userId = session?.user.id
+  const canUseChat = Boolean(session && (session.invited || session.user.role === 'coordinator'))
+  useEffect(() => {
+    if (!userId || !canUseChat) return
+    const controller = new AbortController()
+    reconcileChatNotifications(userId, controller.signal).catch(() => {
+      // El chat sigue disponible si falla la comprobación de avisos del navegador.
+    })
+    return () => controller.abort()
+  }, [userId, canUseChat])
+
   const finishPermissionSetup = useCallback((decision) => {
     setPendingNotificationUser(null)
     if (decision === 'granted') activateChatNotifications()

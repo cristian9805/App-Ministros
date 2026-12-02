@@ -80,6 +80,7 @@ test('preserves chord columns, intro repetitions and exact lyric text at the ori
   assert.equal(draft.tone, 'E');
   assert.equal(draft.chordCount, 9);
   assert.deepEqual(tones.map(({ label }) => label), tones.map(({ id }) => id));
+  assert.deepEqual(tones.map(({ id }) => id), ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']);
   const song = { ...draft, title: 'Prueba de columnas' };
   const original = arrangeSong(song);
   assert.equal(original.toneLabel, 'E');
@@ -141,8 +142,8 @@ test('highlights and transposes chord rows with trailing punctuation without cha
   assert.deepEqual(notes(original[5]), []);
 
   const changed = arrangeSong(song, 'Bb').layout;
-  assert.deepEqual(notes(changed[0]), ['Bb', 'C', 'Dm']);
-  assert.deepEqual(notes(changed[2]), ['Bb', 'C', 'Dm']);
+  assert.deepEqual(notes(changed[0]), ['A#', 'C', 'Dm']);
+  assert.deepEqual(notes(changed[2]), ['A#', 'C', 'Dm']);
   assert.equal(textOf(changed[2]).indexOf('C.'), rows[2].indexOf('B.'));
   assert.equal(textOf(changed[2]).indexOf('Dm'), rows[2].indexOf('C#m'));
   assert.equal(textOf(changed[5]), rows[5]);
@@ -160,12 +161,25 @@ test('projects a two-column sheet in reading order on mobile and recognizes chor
   assert.deepEqual(original.layout.map(textOf), mixed);
   assert.deepEqual(original.mobileLayout.map(textOf), [...left, '', ...right]);
   const chordNames = (rows) => rows.flatMap(({ parts }) => parts.filter(({ chord }) => chord).map(({ text }) => text));
-  assert.deepEqual(chordNames(arrangeSong(song, 'Bb').mobileLayout), ['Bb', 'C', 'Dm', 'F', 'Gm', 'C/E']);
+  assert.deepEqual(chordNames(arrangeSong(song, 'Bb').mobileLayout), ['A#', 'C', 'Dm', 'F', 'Gm', 'C/E']);
   assert.deepEqual(chordNames(original.layout), ['A', 'B', 'E', 'F#m', 'C#m', 'B/D#']);
   const withCapo = arrangeSong({ ...song, capo: 2 });
   assert.equal(withCapo.toneLabel, 'A');
   assert.equal(withCapo.shapeToneLabel, 'G');
   assert.deepEqual(chordNames(withCapo.mobileLayout), ['G', 'A', 'Bm', 'D', 'Em', 'A/C#']);
+});
+
+test('displays sharp chord roots and bass notes in aligned and legacy songs without changing the source', () => {
+  const lyric = 'Letra de prueba';
+  const source = '#!columnas\nBb         Eb     Bb/D    Gb7(b9)/Ab\n' + lyric;
+  const song = { tone: 'Bb', mode: 'major', source };
+  const { layout } = arrangeSong(song);
+  assert.equal(textOf(layout[0]), 'A#         D#     A#/D    F#7(b9)/G#');
+  assert.equal(textOf(layout[1]), lyric);
+  assert.equal(song.source, source);
+
+  const legacy = arrangeSong({ ...song, source: '[Bb]Letra [Eb/D]de [Bbm7/Gb]prueba' });
+  assert.deepEqual(legacy.sections[0].lines[0].map(({ chord }) => chord), ['A#', 'D#/D', 'A#m7/F#']);
 });
 
 test('recognizes every chord in decorated progressions without transposing lyrics', () => {
@@ -241,7 +255,7 @@ test('restores a chord stuck at the end of the preceding lyric in saved and newl
     const { mobileLayout } = arrangeSong(candidate);
     assert.deepEqual(mobileLayout.slice(-3).map(textOf), [lyric, 'A', next]);
     assert.deepEqual(mobileLayout.at(-2).parts, [{ text: 'A', chord: true }]);
-    assert.equal(textOf(arrangeSong(candidate, 'F').mobileLayout.at(-2)), 'Bb');
+    assert.equal(textOf(arrangeSong(candidate, 'F').mobileLayout.at(-2)), 'A#');
   }
   const single = makeImportDraft(['Tono: E', 'E    B', merged, next].join('\n'));
   assert.deepEqual(arrangeSong(single).layout.map(textOf), ['E    B', lyric, 'A', next]);

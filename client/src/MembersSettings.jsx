@@ -131,7 +131,7 @@ export default function MembersSettings({ defaultOpen, user, onSessionChange }) 
 
   return (
     <details className="members-list" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary>Administrar miembros {members && <span className="meta">{members.length}</span>}</summary>
+      <summary className="settings-title">Miembros {members && <span className="meta">{members.length}</span>}</summary>
       {open && (
         <>
           {saved && <p className="meta" role="status">Cambios guardados.</p>}
@@ -141,10 +141,10 @@ export default function MembersSettings({ defaultOpen, user, onSessionChange }) 
           <ul>{members?.map((member) => (
             <li key={member.id}>
               <div className="member-row">
-                <div>
+                <div className="user-identity">
                   <strong>{member.name}</strong>
-                  <p className="meta">@{member.username}{member.position && ` · ${member.position}`}</p>
-                  <p className="meta">{roleLabels[member.role]}{member.isAdmin && ' · Administrador'}</p>
+                  <small>@{member.username}{member.position && ` · ${member.position}`}</small>
+                  <small>{roleLabels[member.role]}{member.isAdmin && ' · Administrador'}</small>
                 </div>
                 {(member.canChangeAccess || member.canResetPassword || member.canDelete) && (
                   <button type="button" className="button button-quiet" aria-expanded={selected === member.id}

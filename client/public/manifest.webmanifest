@@ -6,8 +6,8 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#101715",
-  "theme_color": "#101715",
+  "background_color": "#141619",
+  "theme_color": "#141619",
   "icons": [
     {
       "src": "/icons/ministros-192.png?v=2",

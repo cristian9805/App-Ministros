@@ -37,8 +37,8 @@ export function clearChatHistory() {
   return post('/api/chat/clear')
 }
 
-export function sendChatMessage(text, clientId) {
-  return post('/api/chat', { text, clientId })
+export function sendChatMessage(text, clientId, subscription) {
+  return post('/api/chat', { text, clientId, subscription })
 }
 
 export function getChatNotificationKey(signal) {
@@ -57,6 +57,14 @@ export function logout() {
   return post('/api/logout')
 }
 
+export function getProfile(signal) {
+  return requestJson('/api/profile', { signal })
+}
+
+export function saveProfilePhoto(photo) {
+  return post('/api/profile', { photo })
+}
+
 export function getMembers(signal) {
   return requestJson('/api/members', { signal })
 }
@@ -73,8 +81,12 @@ export function getSong(id, signal) {
   return requestJson(`/api/repertoire/songs/${id}`, { signal })
 }
 
-export function getSongDetails(id, signal) {
-  return requestJson('/api/service/songs/' + encodeURIComponent(id), { signal })
+export function getSongDetails(id, signal, capo, tone) {
+  const params = new URLSearchParams()
+  if (capo != null) params.set('capo', capo)
+  if (tone != null) params.set('tone', tone)
+  const query = params.toString()
+  return requestJson('/api/service/songs/' + encodeURIComponent(id) + (query ? '?' + query : ''), { signal })
 }
 
 export function saveSong(id, song) {

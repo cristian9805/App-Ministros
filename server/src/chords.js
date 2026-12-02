@@ -1,20 +1,18 @@
 const toneNames = ['C', 'C#', 'Db', 'D', 'D#', 'Eb', 'E', 'F', 'F#', 'Gb', 'G', 'G#', 'Ab', 'A', 'A#', 'Bb', 'B'];
 const sharps = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-const flats = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
 const majorKeys = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 const minorKeys = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'G#', 'A', 'Bb', 'B'];
 const natural = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 const chordPattern = /^([A-G](?:#|b)?)([0-9a-zA-Z+#b°øΔ(),-]*)(?:\/([A-G](?:#|b)?))?$/u;
 const qualityPattern = /^(?:(?:maj|min|dim|aug|sus|add|omit|no|m|M|°|ø|Δ|[0-9+#b(),-]))*$/u;
-const flatMajor = new Set(['F', 'Bb', 'Eb', 'Ab', 'Db', 'Gb']);
-const flatMinor = new Set(['D', 'G', 'C', 'F', 'Bb', 'Eb', 'Ab']);
 const spanishNotes = { do: 'C', re: 'D', mi: 'E', fa: 'F', sol: 'G', la: 'A', si: 'B' };
 const sectionLabel = /(?:intro(?:ducci[oó]n)?|estrofa|vers[oe]|pre[ -]?coro|coro|refr[aá]n|puente|interludio|instrumental|solo|final|outro|(?:primera|segunda|tercera) parte)(?:\s+\d+)?/iu.source;
 const sectionName = new RegExp('^\\s*' + sectionLabel + '\\s*:?\\s*$', 'iu');
 const namedPrefix = new RegExp('^\\s*' + sectionLabel + '\\s*:\\s*', 'iu');
 export const alignedHeader = '#!columnas\n';
 
-export const tones = toneNames.map((id) => ({ id, label: id }));
+// El selector ofrece una opción por semitono. La validación también admite bemoles guardados.
+export const tones = sharps.map((id) => ({ id, label: id }));
 
 export function expandTabs(line) {
   let result = '';
@@ -57,7 +55,7 @@ function alignedRow(line, repairOcr = false) {
   // Mask separators for recognition only, keeping the printed offsets and text.
   const tokens = line.slice(prefix.length)
     .replace(/-{2,}|-+(?=[A-G])|[\u2013\u2014]/gu, (separator) => ' '.repeat(separator.length))
-    .matchAll(/[^\s()]+(?:\([0-9+#b,-]+\))?/gu);
+    .matchAll(/[^\s()]+(?:\([0-9+#b,-]+\)(?:\/[A-G][#b\u266f\u266d]?)?)?/gu);
   for (const token of tokens) {
     if (/^(?:[x×]\d+|\d+[x×]|[|/:%.,;()]+|-|\[\?\])$/iu.test(token[0])) continue;
     const notation = token[0];
@@ -361,22 +359,27 @@ export function parseChart(source) {
   return result.filter(({ lines }) => lines.length);
 }
 
-export function arrangeSong(song, targetTone = song.tone, capo = song.capo ?? 0) {
-  const keys = song.mode === 'minor' ? minorKeys : majorKeys;
-  // The capo raises the pitch, so the written guitar shapes move down by the same amount.
-  const shapeTone = capo % 12 === 0 ? targetTone : keys[(semitone(targetTone) - capo + 12) % 12];
+export function transposeTone(tone, steps, mode) {
+  // El módulo mantiene los desplazamientos hacia arriba y hacia abajo dentro de una octava.
+  const distance = (steps % 12 + 12) % 12;
+  if (distance === 0) return tone;
+  const keys = mode === 'minor' ? minorKeys : majorKeys;
+  return keys[(semitone(tone) + distance) % 12];
+}
+
+export function arrangeSong(song, targetTone = song.tone, capo = song.capo ?? 0, shapeTone = transposeTone(targetTone, -capo, song.mode)) {
+  // La partitura se transpone a la forma que se toca. targetTone expresa el sonido después del capo.
   const difference = (semitone(shapeTone) - semitone(song.tone) + 12) % 12;
-  const preferFlats = (song.mode === 'minor' ? flatMinor : flatMajor).has(shapeTone);
-  const sameTone = shapeTone === song.tone;
   const suffix = song.mode === 'minor' ? 'm' : '';
 
   function transpose(note) {
-    if (semitone(note) === semitone(song.tone)) return shapeTone;
-    return (preferFlats ? flats : sharps)[(semitone(note) + difference) % 12];
+    // Presenta los bemoles como sostenidos aunque el tono y el capo no desplacen la canción.
+    if (difference === 0 && !note.endsWith('b')) return note;
+    return sharps[(semitone(note) + difference) % 12];
   }
 
   function transposeChord(chord, original = chord) {
-    const parsed = sameTone ? null : parseChord(chord);
+    const parsed = parseChord(chord);
     if (!parsed) return original;
     const [, root, quality, bass] = parsed;
     return transpose(root) + quality + (bass ? '/' + transpose(bass) : '');
@@ -387,11 +390,14 @@ export function arrangeSong(song, targetTone = song.tone, capo = song.capo ?? 0)
     title: song.title,
     artist: song.artist ?? '',
     originalTone: song.tone,
+    originalCapo: song.capo ?? 0,
     capo,
     tone: targetTone,
+    shapeTone,
     mode: song.mode,
-    toneLabel: targetTone + suffix,
-    shapeToneLabel: shapeTone + suffix,
+    // Las etiquetas visibles usan sostenidos junto con el sufijo de modo.
+    toneLabel: sharps[semitone(targetTone)] + suffix,
+    shapeToneLabel: sharps[semitone(shapeTone)] + suffix,
   };
   if (song.source.startsWith(alignedHeader)) {
     const arrangeRow = ({ text, notes, heading }) => {

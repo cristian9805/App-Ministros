@@ -1,32 +1,53 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import IconButton from './IconButton.jsx'
-import { dialogExit, dismissWithMotion } from './motion.js'
+import { dialogExit, dismissWithMotion, isDialogBackdropClick } from './motion.js'
 import PageHeading from './PageHeading.jsx'
 import { formatSongKey } from './song-key.js'
+import SongDetails from './SongDetails.jsx'
 import { useSetlistDrag } from './useSetlistDrag.js'
 
 function searchText(value) {
   return value.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
 }
 
-export default function ServiceSetlist({ service, setlist, repertoire, disabled, act, changeSetlist, onImport, onEdit, onDetails }) {
+export default function ServiceSetlist({ service, setlist, repertoire, userId, onSessionChange, disabled, act,
+  changeSetlist, onImport, onEdit }) {
   const [queuedOrder, setQueuedOrder] = useState(null)
   const [removal, setRemoval] = useState(null)
+  const [details, setDetails] = useState(null)
+  const [songActions, setSongActions] = useState(null)
   const [query, setQuery] = useState('')
+  const [favoritesOnly, setFavoritesOnly] = useState(false)
+  const favoritesKey = `ministros.songs.favorites.${userId}`
+  const [favorites, setFavorites] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(favoritesKey))
+      if (Array.isArray(saved)) return new Set(saved.filter((id) => typeof id === 'string'))
+    } catch {
+      // La lista funciona aunque el navegador bloquee el almacenamiento.
+    }
+    return new Set()
+  })
   const confirmation = useRef(null)
-  const readOnly = Boolean(onDetails)
+  const actionsDialog = useRef(null)
+  const press = useRef(null)
+  const suppressPreview = useRef(false)
+  const readOnly = !onEdit
   const songsById = useMemo(() => new Map(repertoire.map((song) => [song.id, song])), [repertoire])
   // El orden optimista solo se aplica mientras el servidor conserve la misma revisión.
   const optimisticOrder = queuedOrder?.revision === setlist.revision ? queuedOrder : null
   const orderedIds = optimisticOrder?.ids ?? setlist.songIds
   const songIds = orderedIds.filter((id) => songsById.has(id))
+  // Los contadores reflejan las dos listas completas. La búsqueda solo filtra las tarjetas visibles.
+  const favoriteSongIds = songIds.filter((id) => favorites.has(id))
+  const sectionIds = favoritesOnly ? favoriteSongIds : songIds
   const terms = searchText(query).trim().split(/\s+/u).filter(Boolean)
   const filtering = terms.length > 0
-  const visibleIds = filtering ? songIds.filter((id) => {
+  const visibleIds = filtering ? sectionIds.filter((id) => {
     const { title, artist } = songsById.get(id)
     const searchableText = searchText(`${title} ${artist ?? ''}`)
     return terms.every((term) => searchableText.includes(term))
-  }) : songIds
+  }) : sectionIds
 
   function update(ids) {
     // El servidor valida esta revisión antes de escribir para proteger el orden compartido.
@@ -34,10 +55,13 @@ export default function ServiceSetlist({ service, setlist, repertoire, disabled,
   }
 
   async function move(from, to) {
-    if (from === to || from < 0 || from >= songIds.length || to < 0 || to >= songIds.length) return
-    const ids = [...songIds]
-    const [id] = ids.splice(from, 1)
-    ids.splice(to, 0, id)
+    if (from === to || from < 0 || from >= sectionIds.length || to < 0 || to >= sectionIds.length) return
+    const reordered = [...sectionIds]
+    const [id] = reordered.splice(from, 1)
+    reordered.splice(to, 0, id)
+    // Al reordenar favoritas, las demás canciones conservan su posición original.
+    let favoriteIndex = 0
+    const ids = favoritesOnly ? songIds.map((songId) => favorites.has(songId) ? reordered[favoriteIndex++] : songId) : reordered
     setQueuedOrder({ ids, revision: setlist.revision })
     if (!await update(ids)) setQueuedOrder(null)
   }
@@ -47,6 +71,7 @@ export default function ServiceSetlist({ service, setlist, repertoire, disabled,
     disabled: readOnly || disabled || filtering || Boolean(optimisticOrder), move,
   })
   const busy = disabled || Boolean(drag || optimisticOrder)
+  const canUseActions = songActions && !busy && songIds.includes(songActions.id)
   const canRemove = removal && !busy && service?.songId !== removal.id && songIds.includes(removal.id)
 
   useEffect(() => {
@@ -56,6 +81,58 @@ export default function ServiceSetlist({ service, setlist, repertoire, disabled,
     return () => dialog.close()
   }, [removal])
 
+  useEffect(() => {
+    if (!songActions) return
+    const dialog = actionsDialog.current
+    dialog.showModal()
+    return () => dialog.close()
+  }, [songActions])
+
+  function toggleFavorite(id) {
+    const updated = new Set(favorites)
+    if (!updated.delete(id)) updated.add(id)
+    setFavorites(updated)
+    try {
+      localStorage.setItem(favoritesKey, JSON.stringify([...updated]))
+    } catch {
+      // Las marcas se conservan durante la vista si el almacenamiento está bloqueado.
+    }
+  }
+
+  function rememberPress(event) {
+    if (!event.isPrimary || event.button !== 0) return
+    suppressPreview.current = false
+    press.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, startedAt: event.timeStamp }
+  }
+
+  function trackPress(event) {
+    const active = press.current
+    // Si el dedo se mueve para desplazar la página, se cancela la pulsación larga.
+    if (active?.pointerId === event.pointerId && Math.hypot(event.clientX - active.x, event.clientY - active.y) > 10) {
+      press.current = null
+    }
+  }
+
+  function openSongActions(song) {
+    press.current = null
+    // El toque que termina la pulsación larga puede generar un clic en la tarjeta.
+    suppressPreview.current = true
+    setSongActions(song)
+  }
+
+  function closeSongActions() {
+    actionsDialog.current.close()
+    suppressPreview.current = false
+    setSongActions(null)
+  }
+
+  function finishPress(event, song) {
+    const active = press.current
+    if (active?.pointerId !== event.pointerId) return
+    press.current = null
+    if (event.timeStamp - active.startedAt >= 500) openSongActions(song)
+  }
+
   function confirmRemoval() {
     if (!canRemove || confirmation.current.hasAttribute('data-dismissing')) return
     setRemoval(null)
@@ -63,25 +140,35 @@ export default function ServiceSetlist({ service, setlist, repertoire, disabled,
   }
 
   function cancelRemoval() {
-    dismissWithMotion(confirmation.current, dialogExit, () => setRemoval(null))
+    const dialog = confirmation.current
+    dismissWithMotion(dialog, dialogExit, () => {
+      dialog.close()
+      setRemoval(null)
+    })
   }
 
   return (
     <section className="setlist-panel" aria-labelledby="setlist-title">
       <PageHeading id="setlist-title" title="Canciones">
-        <div className="setlist-heading-actions">
-          <span className="meta setlist-count" role="status">
-            {songIds.length} {songIds.length === 1 ? 'canción' : 'canciones'}
-          </span>
-          {!readOnly && <IconButton icon="plus" label="Añadir canción" className="button-main" disabled={busy} onClick={onImport} />}
-        </div>
+        {!readOnly &&
+          <IconButton icon="plus" label="Añadir canción" className="button-main" disabled={busy} onClick={onImport} />
+        }
       </PageHeading>
+      <div className="view-switch" role="group" aria-label="Filtrar canciones" data-secondary={favoritesOnly}>
+        <button type="button" className="view-switch-option" aria-pressed={!favoritesOnly} onClick={() => setFavoritesOnly(false)}>
+          Todas <span className="setlist-filter-count">{songIds.length}</span>
+        </button>
+        <button type="button" className="view-switch-option" aria-pressed={favoritesOnly} onClick={() => setFavoritesOnly(true)}>
+          Favoritas <span className="setlist-filter-count">{favoriteSongIds.length}</span>
+        </button>
+      </div>
       <div className="setlist-search">
         <input type="search" aria-label="Canción, cantante o agrupación" placeholder="Canción, cantante o agrupación"
           value={query} onChange={(event) => setQuery(event.target.value)} disabled={Boolean(drag)} />
       </div>
       {visibleIds.length ? (
-        <ol ref={list} className={drag ? 'setlist-list setlist-reordering' : 'setlist-list'} aria-label="Lista del servicio">
+        <ol ref={list} className={drag ? 'setlist-list setlist-reordering' : 'setlist-list'}
+          aria-label={favoritesOnly ? 'Canciones favoritas' : 'Lista del servicio'}>
           {visibleIds.map((id, index) => {
             const song = songsById.get(id)
             const selected = service?.songId === id
@@ -89,39 +176,83 @@ export default function ServiceSetlist({ service, setlist, repertoire, disabled,
             return (
               <li key={id} className={`setlist-entry${selected ? ' setlist-selected' : ''}${dragging ? ' setlist-dragging' : ''}`}
                 style={{ '--setlist-offset': `${offsetAt(index)}px` }}>
-                <div className="row-text setlist-song">
+                <button type="button" className={`row-text setlist-song setlist-song-open${readOnly ? '' : ' setlist-song-manage'}`}
+                  aria-haspopup="dialog" aria-keyshortcuts={readOnly ? undefined : 'Shift+F10'}
+                  onClick={() => {
+                    if (!suppressPreview.current) setDetails(song)
+                    suppressPreview.current = false
+                  }}
+                  {...(!readOnly && {
+                    onPointerDown: rememberPress,
+                    onPointerMove: trackPress,
+                    onPointerUp: (event) => finishPress(event, song),
+                    onPointerCancel: () => { press.current = null },
+                    onPointerLeave: () => { press.current = null },
+                    onContextMenu: (event) => {
+                      event.preventDefault()
+                      if (press.current || event.button === 2) openSongActions(song)
+                    },
+                    onKeyDown: (event) => {
+                      suppressPreview.current = false
+                      if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+                      event.preventDefault()
+                      openSongActions(song)
+                    },
+                  })}>
                   <strong>{song.title}</strong>
-                  <div className="setlist-song-meta">
+                  <span className="setlist-song-meta">
                     <span className="badge setlist-tone" title="Tonalidad">{formatSongKey(song.tone, song.mode)}</span>
                     {song.artist && <small>{song.artist}</small>}
                     {selected && <span className="badge success">En pantalla</span>}
-                  </div>
+                  </span>
+                </button>
+                <div className="setlist-controls">
+                  <IconButton icon="heart" label={`Marcar como favorita: ${song.title}`} className="button-quiet setlist-favorite"
+                    aria-pressed={favorites.has(id)} onClick={() => toggleFavorite(id)} />
+                  {!readOnly && <>
+                    <IconButton icon="project" label={`Proyectar ${song.title}`} disabled={busy || !service || selected} onClick={() => act('song', { songId: id })} />
+                    {!filtering && <IconButton icon="grip" label={`Reordenar ${song.title}`} className="button-quiet setlist-grip"
+                      disabled={disabled || Boolean(optimisticOrder) || sectionIds.length < 2}
+                      aria-keyshortcuts="ArrowUp ArrowDown"
+                      onPointerDown={(event) => start(event, index)} onPointerMove={follow}
+                      onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}
+                      onKeyDown={(event) => {
+                        const step = { ArrowUp: -1, ArrowDown: 1 }[event.key]
+                        if (step === undefined || drag) return
+                        event.preventDefault()
+                        move(index, index + step)
+                      }} />}
+                  </>}
                 </div>
-                {readOnly ? (
-                  <IconButton icon="details" label={'Ver detalles de ' + song.title} onClick={() => onDetails(song)} />
-                ) : <div className="setlist-controls">
-                  <IconButton icon="project" label={`Proyectar ${song.title}`} disabled={busy || !service || selected} onClick={() => act('song', { songId: id })} />
-                  <IconButton icon="edit" label={`Editar ${song.title}`} disabled={busy} onClick={() => onEdit(id)} />
-                  <IconButton icon="trash" label={`Quitar ${song.title} de la lista`} className="button-quiet button-trash"
-                    disabled={busy || selected} onClick={() => setRemoval({ id, title: song.title })} />
-                  {!filtering && <IconButton icon="grip" label={`Reordenar ${song.title}`} className="button-quiet setlist-grip"
-                    disabled={disabled || Boolean(optimisticOrder) || songIds.length < 2}
-                    aria-keyshortcuts="ArrowUp ArrowDown"
-                    onPointerDown={(event) => start(event, index)} onPointerMove={follow}
-                    onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}
-                    onKeyDown={(event) => {
-                      const step = { ArrowUp: -1, ArrowDown: 1 }[event.key]
-                      if (step === undefined || drag) return
-                      event.preventDefault()
-                      move(index, index + step)
-                    }} />}
-                </div>}
               </li>
             )
           })}
         </ol>
-      ) : <p className="setlist-empty" role="status">{filtering ? 'No hay canciones que coincidan.'
+      ) : <p className="setlist-empty" role="status">{favoritesOnly && !sectionIds.length ? 'Todavía no tienes favoritas en la lista del servicio.'
+        : filtering ? 'No hay canciones que coincidan.'
         : readOnly ? 'Todavía no hay canciones en la lista del servicio.' : 'Importa una canción para preparar el servicio.'}</p>}
+      {details && <SongDetails key={details.id} id={details.id} title={details.title}
+        onClose={() => setDetails(null)} onSessionChange={onSessionChange} />}
+      {songActions && (
+        <dialog ref={actionsDialog} className="remove-dialog setlist-actions-dialog" aria-labelledby="song-actions-title"
+          closedby="closerequest" onCancel={(event) => { event.preventDefault(); closeSongActions() }}
+          onClick={(event) => {
+            if (isDialogBackdropClick(event)) closeSongActions()
+          }}>
+          <h2 id="song-actions-title">{songActions.title}</h2>
+          <div className="setlist-song-actions">
+            <button type="button" className="button button-quiet" disabled={!canUseActions} onClick={() => {
+              closeSongActions()
+              onEdit(songActions.id)
+            }}>Editar</button>
+            <button type="button" className="button button-danger" disabled={!canUseActions || service?.songId === songActions.id}
+              onClick={() => {
+                closeSongActions()
+                setRemoval({ id: songActions.id, title: songActions.title })
+              }}>Quitar de la lista</button>
+          </div>
+        </dialog>
+      )}
       {removal && (
         <dialog ref={confirmation} className="remove-dialog" aria-labelledby="remove-song-title" aria-describedby="remove-song-message"
           onCancel={(event) => { event.preventDefault(); cancelRemoval() }}>

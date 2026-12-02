@@ -3,16 +3,23 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { mergeLiveSnapshot } from '../../client/src/live-snapshot.js';
+import { formatSongKey, toSharpTone } from '../../client/src/song-key.js';
+
+test('selects the sharp equivalent for saved flats and preserves the song mode in labels', () => {
+  assert.deepEqual(['Db', 'Eb', 'Gb', 'Ab', 'Bb'].map(toSharpTone), ['C#', 'D#', 'F#', 'G#', 'A#']);
+  assert.equal(formatSongKey('Bb', 'minor'), 'A#m');
+  assert.equal(formatSongKey('D', 'major'), 'D');
+});
 
 test('reuses only an unchanged projection and does not restore a withdrawn catalog', () => {
-  const song = { id: 'ensayo', revision: 3, tone: 'G', capo: 0 };
+  const song = { id: 'ensayo', revision: 3, tone: 'G', capo: 0, shapeTone: 'G' };
   const previous = { service: { song }, setlist: { revision: 7 }, repertoire: [] };
   const incoming = { service: { song: { ...song }, joined: true }, setlist: { revision: 6 } };
   const next = mergeLiveSnapshot(previous, incoming);
   assert.equal(next.service.song, song);
   assert.equal(next.service.joined, true);
   assert.equal(next.setlist, previous.setlist);
-  for (const change of [{ revision: 4 }, { tone: 'A' }, { capo: 2 }, { revision: undefined }]) {
+  for (const change of [{ revision: 4 }, { tone: 'A' }, { capo: 2 }, { shapeTone: 'F#' }, { revision: undefined }]) {
     const updatedSong = { ...song, ...change };
     const update = { service: { song: updatedSong }, setlist: { revision: 7 } };
     assert.equal(mergeLiveSnapshot(previous, update).service.song, updatedSong);

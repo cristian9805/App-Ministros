@@ -4,6 +4,7 @@ import { playChatSound, unlockChatAudio } from './chat-audio.js'
 import IconButton from './IconButton.jsx'
 import { dialogExit, dismissWithMotion } from './motion.js'
 import PageHeading from './PageHeading.jsx'
+import { getChatSendingSubscription } from './useChatNotifications.js'
 import './GroupChat.css'
 
 const date = new Intl.DateTimeFormat('es-CR', { timeZone: 'America/Costa_Rica', dateStyle: 'long' })
@@ -16,6 +17,20 @@ function mergeMessages(current, incoming, animate = false) {
     if (!byId.has(message.id)) byId.set(message.id, { ...message, animate })
   }
   return [...byId.values()].sort((a, b) => a.id - b.id)
+}
+
+function ChatAvatar({ authorId, authorName, hasAvatar }) {
+  const [failed, setFailed] = useState(false)
+  const initial = Array.from(authorName.trim())[0]?.toLocaleUpperCase('es') ?? '?'
+
+  return (
+    <span className="chat-avatar" aria-hidden="true">
+      {hasAvatar && authorId && !failed
+        ? <img src={`/api/chat/avatars/${encodeURIComponent(authorId)}`} alt="" width="32" height="32"
+          loading="lazy" decoding="async" onError={() => setFailed(true)} />
+        : initial}
+    </span>
+  )
 }
 
 export default function GroupChat({ user, connected, chatVersion, readId, onSessionChange, onRead, onHistoryCleared }) {
@@ -67,7 +82,7 @@ export default function GroupChat({ user, connected, chatVersion, readId, onSess
         }
         const isNew = !opening
         if (isNew && !notified && result.messages.some((message) => message.authorId !== user.id)) {
-          playChatSound(audio.current, 'received')
+          playChatSound(audio.current)
           notified = true
         }
         latest.current = result.messages.at(-1)?.id ?? after ?? 0
@@ -201,9 +216,9 @@ export default function GroupChat({ user, connected, chatVersion, readId, onSess
     setSending(true)
     setSendError('')
     try {
-      const message = await sendChatMessage(body, draft.current.id)
+      const subscription = await getChatSendingSubscription()
+      const message = await sendChatMessage(body, draft.current.id, subscription)
       setMessages((current) => mergeMessages(current, [message], true))
-      playChatSound(audio.current, 'sent')
       setText('')
       draft.current = null
     } catch (error) {
@@ -273,10 +288,13 @@ export default function GroupChat({ user, connected, chatVersion, readId, onSess
                       {unreadStart.count === 1 ? '1 mensaje sin leer' : `${unreadStart.count} mensajes sin leer`}
                     </p>
                   )}
-                  <div className={message.animate ? 'chat-bubble chat-bubble-enter' : 'chat-bubble'}>
-                    <span className="chat-author">{own ? 'Tú' : message.authorName.trim().split(/\s+/u, 1)[0]}</span>
-                    <p>{message.body}</p>
-                    <time dateTime={new Date(message.sentAt).toISOString()}>{time.format(message.sentAt)}</time>
+                  <div className="chat-message-content">
+                    <ChatAvatar authorId={message.authorId} authorName={message.authorName} hasAvatar={message.hasAvatar} />
+                    <div className={message.animate ? 'chat-bubble chat-bubble-enter' : 'chat-bubble'}>
+                      <span className="chat-author">{own ? 'Tú' : message.authorName.trim().split(/\s+/u, 1)[0]}</span>
+                      <p>{message.body}</p>
+                      <time dateTime={new Date(message.sentAt).toISOString()}>{time.format(message.sentAt)}</time>
+                    </div>
                   </div>
                 </li>
               )

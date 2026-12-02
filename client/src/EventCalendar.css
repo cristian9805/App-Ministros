@@ -11,7 +11,7 @@
   overflow: hidden;
   background: linear-gradient(145deg, color-mix(in srgb, var(--event-accent) 15%, var(--surface)), var(--surface));
 }
-:root[data-theme="light"] .panel.event-card {
+:root[data-theme="light"] .panel.event-card:not(.event-card-featured) {
   background: linear-gradient(150deg, var(--surface), color-mix(in srgb, var(--event-accent) 16%, var(--surface-raised)));
   box-shadow: var(--light-shadow);
 }
@@ -26,11 +26,20 @@
 .event-calendar-links { display: flex; flex-wrap: wrap; gap: .45rem; margin: .55rem 0 .35rem; }
 .calendar-action { justify-self: start; }
 a.calendar-action { display: inline-flex; align-items: center; text-decoration: none; }
-.event-card.event-card-featured {
+/* El próximo evento toma el ancho completo y reutiliza su color para el degradado destacado. */
+.panel.event-card.event-card-featured {
+  --featured-tint: 30%;
   display: grid;
   grid-column: 1 / -1;
   grid-template-columns: minmax(0, 1fr);
+  margin-bottom: .65rem;
+  background:
+    radial-gradient(ellipse at 8% 0%, color-mix(in srgb, var(--event-accent) var(--featured-tint), var(--surface)), transparent 82%),
+    linear-gradient(145deg, var(--surface-raised), var(--surface));
+  box-shadow: 0 10px 28px var(--surface-shadow);
 }
+/* Un tinte más suave en el tema claro conserva el contraste del texto. */
+:root[data-theme="light"] .event-card-featured { --featured-tint: 18%; }
 .event-card-featured .event-card-content {
   align-content: center;
   gap: .5rem;
@@ -43,7 +52,8 @@ a.calendar-action { display: inline-flex; align-items: center; text-decoration: 
   overflow-wrap: anywhere;
 }
 .event-card-featured h2, .event-card-featured .event-feature-label { color: var(--event-accent); }
-.event-card-featured time { font-weight: 650; }
+.event-card-featured .event-feature-label { letter-spacing: .08em; text-transform: uppercase; }
+.event-card-featured time { font-weight: 700; }
 .event-card-featured .event-cover {
   order: 1;
   height: clamp(8rem, 38vw, 13rem);

@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react'
 
-export default function ChoiceGrid({ label, title, value, valueLabel, options, groups, disabled, onChange }) {
+export default function ChoiceGrid({ label, title, value, valueLabel, options, groups, disabled, allowReselect = false, onChange }) {
   const dialog = useRef(null)
   const id = useId()
   const [groupId, setGroupId] = useState(null)
@@ -17,7 +17,8 @@ export default function ChoiceGrid({ label, title, value, valueLabel, options, g
 
   function choose(choice) {
     dialog.current.close()
-    if (choice !== value) onChange(choice)
+    // En vivo, confirmar el tono que ya aparece también lo fija para los cambios de capo.
+    if (allowReselect || choice !== value) onChange(choice)
   }
 
   return (
@@ -51,9 +52,13 @@ export default function ChoiceGrid({ label, title, value, valueLabel, options, g
             </div>
           )}
           <div className="choice-grid-options">
-            {choices.map(({ value: choice, label, wide, description }) => (
-              <button key={choice} type="button" className={`button button-quiet${wide ? ' choice-grid-wide' : ''}`}
-                aria-pressed={value === choice} title={description} onClick={() => choose(choice)}>{label}</button>
+            {/* La marca Original identifica el tono guardado. aria-pressed sigue la selección actual. */}
+            {choices.map(({ value: choice, label, wide, description, original }) => (
+              <button key={choice} type="button"
+                className={`button button-quiet${wide ? ' choice-grid-wide' : ''}${original ? ' choice-grid-original' : ''}`}
+                aria-pressed={value === choice} title={description} onClick={() => choose(choice)}>
+                {label}{original && <small>Original</small>}
+              </button>
             ))}
           </div>
         </div>

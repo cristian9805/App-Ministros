@@ -38,6 +38,22 @@ export async function enableGrantedChatNotifications() {
   await updateChatNotifications({ action: 'enable', subscription: subscription.toJSON() })
 }
 
+export async function reconcileChatNotifications(userId, signal) {
+  if (!supportsChatNotifications()) return
+  const registration = await navigator.serviceWorker.getRegistration()
+  const subscription = await registration?.pushManager.getSubscription()
+  if (signal.aborted || !subscription) return
+  await updateChatNotifications({ action: 'reconcile', subscription: subscription.toJSON() }, signal)
+  if (signal.aborted) return
+  const tag = `ministros-chat:${userId}`
+  const notices = await (registration.getNotifications?.({ tag }).catch(() => []) ?? [])
+  if (!signal.aborted) {
+    for (const notice of notices) {
+      if (notice.tag === tag) notice.close()
+    }
+  }
+}
+
 async function loadNotificationDevice(signal) {
   const [registration, { publicKey }] = await Promise.all([
     navigator.serviceWorker.getRegistration(),
@@ -46,6 +62,18 @@ async function loadNotificationDevice(signal) {
   if (!registration) throw new Error('Recarga la aplicación para preparar las notificaciones.')
   const ready = registration.active ? registration : await navigator.serviceWorker.ready
   return { registration: ready, publicKey }
+}
+
+export async function getChatSendingSubscription() {
+  if (!supportsChatNotifications()) return null
+  try {
+    const registration = await navigator.serviceWorker.getRegistration()
+    const subscription = await registration?.pushManager.getSubscription()
+    return subscription?.toJSON() ?? null
+  } catch {
+    // Sin acceso a Push, el chat sigue permitiendo enviar mensajes.
+    return null
+  }
 }
 
 export function useChatNotifications(onSessionChange) {

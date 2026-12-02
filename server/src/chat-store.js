@@ -4,7 +4,11 @@ const contextSize = 8;
 const welcomeClientId = 'registration-welcome';
 const isWelcome = `client_id = '${welcomeClientId}'`;
 const fields = `id, CASE WHEN ${isWelcome} THEN NULL ELSE author_id END AS authorId,
-  author_name AS authorName, body, sent_at AS sentAt`;
+  author_name AS authorName, body, sent_at AS sentAt,
+  CASE WHEN ${isWelcome} THEN 0 ELSE EXISTS (
+    SELECT 1 FROM accounts WHERE accounts.id = group_chat_messages.author_id
+      AND deleted_at IS NULL AND profile_photo IS NOT NULL
+  ) END AS hasAvatar`;
 const incoming = `(author_id <> ? OR ${isWelcome})`;
 
 export function createChatStore(db) {
@@ -58,6 +62,10 @@ export function createChatStore(db) {
   const older = db.prepare(`SELECT ${fields} FROM group_chat_messages WHERE id > ? AND id < ? ORDER BY id DESC LIMIT ?`);
   const newer = db.prepare(`SELECT ${fields} FROM group_chat_messages WHERE id > ? ORDER BY id LIMIT ?`);
   const find = db.prepare(`SELECT ${fields} FROM group_chat_messages WHERE author_id = ? AND client_id = ?`);
+  const findAvatar = db.prepare(`
+    SELECT profile_photo AS photo FROM accounts WHERE id = ? AND deleted_at IS NULL
+      AND EXISTS (SELECT 1 FROM group_chat_messages WHERE author_id = accounts.id AND NOT (${isWelcome}))
+  `);
   const insert = db.prepare(`
     INSERT INTO group_chat_messages (author_id, author_name, client_id, body, sent_at)
     VALUES (?, ?, ?, ?, ?) ON CONFLICT(author_id, client_id) DO NOTHING RETURNING ${fields}
@@ -74,6 +82,7 @@ export function createChatStore(db) {
   }
 
   return {
+    avatar: (authorId) => findAvatar.get(authorId)?.photo,
     hiddenThrough,
     welcomeMessage: (userId) => find.get(userId, welcomeClientId),
     clear: (userId) => updateHistory.get(userId).hidden_through,

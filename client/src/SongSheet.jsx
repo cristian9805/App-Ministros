@@ -192,7 +192,7 @@ export default function SongSheet({ song, className = '', showFit = false, toneC
           {toneControl ?? <span className="badge neutral" title="Tonalidad">{song.toneLabel}</span>}
           {!toneControl && song.capo > 0 && <span className="badge neutral">Capo {song.capo}</span>}
           {song.capo > 0 && song.shapeToneLabel && (
-            <span className="badge neutral">Acordes {song.shapeToneLabel}</span>
+            <span className="badge neutral">Forma de {song.shapeToneLabel}</span>
           )}
           {showFit && <button type="button" className="button button-quiet" aria-label="Ajustar al ancho"
             onClick={() => setZoom(defaultZoom)}>Ajustar</button>}
