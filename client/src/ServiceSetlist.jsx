@@ -3,12 +3,9 @@ import IconButton from './IconButton.jsx'
 import { dialogExit, dismissWithMotion, isDialogBackdropClick } from './motion.js'
 import PageHeading from './PageHeading.jsx'
 import { formatSongKey } from './song-key.js'
+import { filterSongIds, songSearchTerms } from './song-search.js'
 import SongDetails from './SongDetails.jsx'
 import { useSetlistDrag } from './useSetlistDrag.js'
-
-function searchText(value) {
-  return value.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
-}
 
 export default function ServiceSetlist({ service, setlist, repertoire, userId, onSessionChange, disabled, act,
   changeSetlist, onImport, onEdit }) {
@@ -41,13 +38,9 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
   // Los contadores reflejan las dos listas completas. La búsqueda solo filtra las tarjetas visibles.
   const favoriteSongIds = songIds.filter((id) => favorites.has(id))
   const sectionIds = favoritesOnly ? favoriteSongIds : songIds
-  const terms = searchText(query).trim().split(/\s+/u).filter(Boolean)
+  const terms = songSearchTerms(query)
   const filtering = terms.length > 0
-  const visibleIds = filtering ? sectionIds.filter((id) => {
-    const { title, artist } = songsById.get(id)
-    const searchableText = searchText(`${title} ${artist ?? ''}`)
-    return terms.every((term) => searchableText.includes(term))
-  }) : sectionIds
+  const visibleIds = filterSongIds(sectionIds, songsById, terms)
 
   function update(ids) {
     // El servidor valida esta revisión antes de escribir para proteger el orden compartido.

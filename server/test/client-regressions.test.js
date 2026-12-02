@@ -4,6 +4,22 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { mergeLiveSnapshot } from '../../client/src/live-snapshot.js';
 import { formatSongKey, toSharpTone } from '../../client/src/song-key.js';
+import { filterSongIds, songSearchTerms } from '../../client/src/song-search.js';
+
+test('finds songs by title and artist without changing the service order', () => {
+  const songs = new Map([
+    ['luz', { title: 'Luz del Día', artist: 'Música de Fe' }],
+    ['paz', { title: 'Día de Paz', artist: 'Música de Fe' }],
+    ['canto', { title: 'Mi canto' }],
+  ]);
+  const order = ['paz', 'canto', 'luz'];
+  const search = (query) => filterSongIds(order, songs, songSearchTerms(query));
+  assert.deepEqual(search('  DIA  musica '), ['paz', 'luz']);
+  assert.deepEqual(search('luz FE'), ['luz']);
+  assert.deepEqual(search('canto'), ['canto']);
+  assert.deepEqual(search('día canto'), []);
+  assert.deepEqual(search('   '), order);
+});
 
 test('selects the sharp equivalent for saved flats and preserves the song mode in labels', () => {
   assert.deepEqual(['Db', 'Eb', 'Gb', 'Ab', 'Bb'].map(toSharpTone), ['C#', 'D#', 'F#', 'G#', 'A#']);

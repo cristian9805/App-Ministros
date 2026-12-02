@@ -1,0 +1,73 @@
+.song-sheet-expanded:has(> .projection-setlist-handle) { position: relative; }
+
+.button.projection-setlist-handle {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  right: max(5px, env(safe-area-inset-right, 0px));
+  width: 44px;
+  height: 68px;
+  padding: 0;
+  transform: translateY(-50%);
+  border: 0;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--surface-raised) 88%, transparent);
+  color: var(--muted);
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-touch-callout: none;
+  cursor: grab;
+}
+.projection-setlist-handle:active { cursor: grabbing; }
+.projection-setlist-handle:is(:hover, :focus-visible) { background: var(--surface-hover); color: var(--text); }
+.projection-setlist-handle svg { pointer-events: none; }
+
+.projection-setlist {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(29rem, calc(100% - 2.5rem));
+  height: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: max(1rem, env(safe-area-inset-top, 0px)) max(1rem, env(safe-area-inset-right, 0px))
+    max(1rem, env(safe-area-inset-bottom, 0px)) 1rem;
+  overflow: hidden;
+  border: 0;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: -12px 0 36px var(--surface-shadow);
+}
+.projection-setlist[open] { display: flex; flex-direction: column; gap: .85rem; }
+.projection-setlist::backdrop { background: color-mix(in srgb, var(--scrim) 68%, transparent); }
+.projection-setlist .panel-header { flex-wrap: nowrap; }
+.projection-setlist .panel-header h2 { font-size: clamp(1.1rem, 4vw, 1.45rem); }
+.projection-setlist .panel-header .icon-button { flex: none; }
+.projection-setlist .projection-setlist-songs {
+  min-height: 0;
+  padding: 4px;
+  margin: -4px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.button.projection-setlist-song {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .65rem;
+  width: 100%;
+  padding: .65rem .75rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.projection-setlist-song > svg { flex: none; }
+.projection-setlist-song.setlist-selected { opacity: 1; color: var(--text); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .projection-setlist[open] { animation: projection-setlist-enter 220ms cubic-bezier(.2, .8, .25, 1); }
+  .projection-setlist[open]::backdrop { animation: dialog-scrim-enter 180ms ease-out; }
+}
+@keyframes projection-setlist-enter {
+  from { transform: translateX(100%); }
+}

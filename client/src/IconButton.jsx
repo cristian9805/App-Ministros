@@ -3,6 +3,8 @@ const icons = {
   project: <><rect x="3" y="4" width="18" height="13" rx="2" /><path d="M12 17v3m-4 0h8m-5-12 4 2.5-4 2.5Z" /></>,
   expand: <path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5" />,
   collapse: <path d="M4 9h5V4m11 5h-5V4M4 15h5v5m11-5h-5v5" />,
+  chevronLeft: <path d="m15 6-6 6 6 6" />,
+  close: <path d="m6 6 12 12M18 6 6 18" />,
   stop: <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" />,
   edit: <path d="m14 6 4 4M4 20l4-.8L20 7 17 4 4.8 16Z" />,
   heart: <path d="M12 20.5 4.5 13a4.8 4.8 0 0 1 6.8-6.8l.7.7.7-.7a4.8 4.8 0 0 1 6.8 6.8Z" />,

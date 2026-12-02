@@ -9,6 +9,7 @@ import GuitarSongSheet from './GuitarSongSheet.jsx'
 import IconButton from './IconButton.jsx'
 import LoginForm from './LoginForm.jsx'
 import PageHeading from './PageHeading.jsx'
+import ProjectionSetlist from './ProjectionSetlist.jsx'
 import RegistrationWelcome from './RegistrationWelcome.jsx'
 import RegisterForm from './RegisterForm.jsx'
 import QuickNav from './QuickNav.jsx'
@@ -132,7 +133,9 @@ function CoordinatorView({ session, snapshot, view, navigate, connected, calenda
               {guitarSelected ? (
                 <GuitarSongSheet key={`${service.id}:${activeSong.id}:${activeSong.revision}`} projectedSong={activeSong}
                   userId={session.user.id} tones={session.tones} onSessionChange={onSessionChange} reconnecting={!connected} />
-              ) : <SongSheet song={activeSong} className="projected-sheet" allowFullscreen reconnecting={!connected} toneControl={
+              ) : <SongSheet song={activeSong} className="projected-sheet" allowFullscreen reconnecting={!connected}
+                fullscreenTools={<ProjectionSetlist songIds={setlist.songIds} repertoire={repertoire} activeSongId={service.songId}
+                  disabled={disabled} reconnecting={!connected} onSelect={(songId) => act('song', { songId })} />} toneControl={
                 <div className="live-tone">
                   <ChoiceGrid label="Tono" title="Elegir el tono que debe sonar" value={toSharpTone(activeSong.tone)} allowReselect
                     valueLabel={formatSongKey(activeSong.tone, activeSong.mode)} disabled={disabled}

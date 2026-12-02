@@ -111,7 +111,8 @@ function AlignedChart({ layout, zoom, onZoom }) {
   )
 }
 
-export default function SongSheet({ song, className = '', showFit = false, toneControl, allowFullscreen = false, reconnecting = false }) {
+export default function SongSheet({ song, className = '', showFit = false, toneControl, allowFullscreen = false,
+  reconnecting = false, fullscreenTools }) {
   const [zoom, setZoom] = useState(defaultZoom)
   const [nativeFullscreen, setNativeFullscreen] = useState(false)
   const [expanded, setExpanded] = useState(false)
@@ -206,6 +207,7 @@ export default function SongSheet({ song, className = '', showFit = false, toneC
         {fullscreen && <p className="sheet-reconnecting" role="status">{reconnecting ? 'Sin conexión. Reconectando…' : ''}</p>}
       </div>
       <AlignedChart key={song.id} layout={layout} zoom={zoom} onZoom={setZoom} />
+      {fullscreen && fullscreenTools}
     </article>
   )
 
