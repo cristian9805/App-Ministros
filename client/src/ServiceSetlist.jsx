@@ -205,9 +205,9 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
                   <span className="setlist-song-meta">
                     <span className="badge setlist-tone" title="Tonalidad">{formatSongKey(song.tone, song.mode)}</span>
                     {song.artist && <small>{song.artist}</small>}
-                    {selected && <span className="badge success">En pantalla</span>}
                   </span>
                 </button>
+                {selected && <span className="badge success setlist-projection-status">En pantalla</span>}
                 <div className="setlist-controls">
                   <IconButton icon="heart" label={`Marcar como favorita: ${song.title}`} className="setlist-favorite"
                     aria-pressed={favorites.has(id)} onClick={(event) => toggleFavorite(id, event.currentTarget.querySelector('svg'))} />
