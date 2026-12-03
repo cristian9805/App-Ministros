@@ -40,32 +40,24 @@ test('recovers a silent live stream and resumes immediately when the browser goe
   assert.equal(first.closed, true);
   assert.deepEqual(disconnects, [true]);
   assert.deepEqual(snapshots, ['primera canción']);
-  mock.timers.tick(500);
+  mock.timers.tick(2_499);
+  assert.equal(sources.length, 1);
+  mock.timers.tick(1);
   const connecting = sources[1];
   connecting.dispatchEvent(new Event('heartbeat'));
-  mock.timers.tick(500);
+  mock.timers.tick(2_500);
   assert.equal(connecting.closed, true);
   const failed = sources[2];
   failed.onerror();
   failed.onerror();
   assert.deepEqual(disconnects, [true, true, true]);
   assert.equal(failed.closed, true);
-  mock.timers.tick(499);
-  assert.equal(sources.length, 3);
-  mock.timers.tick(1);
-  sources[3].onerror();
-  mock.timers.tick(500);
-  sources[4].onerror();
-  mock.timers.tick(500);
-  assert.equal(sources.length, 6);
-  mock.timers.tick(500);
-  assert.equal(sources[5].closed, true);
-  mock.timers.tick(2_499);
-  assert.equal(sources.length, 6);
-  mock.timers.tick(1);
-  assert.equal(sources.length, 7);
-  mock.timers.tick(3_000);
-  assert.equal(sources.length, 8);
+  for (let expected = 4; expected <= 8; expected++) {
+    mock.timers.tick(2_499);
+    assert.equal(sources.length, expected - 1);
+    mock.timers.tick(1);
+    assert.equal(sources.length, expected);
+  }
 
   network.navigator.onLine = false;
   network.dispatchEvent(new Event('offline'));
@@ -81,7 +73,7 @@ test('recovers a silent live stream and resumes immediately when the browser goe
   assert.deepEqual(snapshots, ['primera canción', 'canción vigente']);
   assert.equal(calendarChanges, 1);
   restored.onerror();
-  mock.timers.tick(500);
+  mock.timers.tick(2_500);
   assert.equal(sources.length, 10);
   close();
   network.dispatchEvent(new Event('online'));
