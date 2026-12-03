@@ -664,6 +664,7 @@ h1 { font-size: clamp(1.85rem, 5vw, 3.25rem); line-height: 1.08; letter-spacing:
 .setlist-song-open { padding: 0; border: 0; background: transparent; color: inherit; text-align: start; }
 .setlist-song-open::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
 .setlist-song-manage { touch-action: pan-y; user-select: none; -webkit-touch-callout: none; }
+.setlist-favorite { background: transparent; color: var(--accent); -webkit-tap-highlight-color: transparent; }
 .setlist-favorite[aria-pressed="true"] { color: var(--danger); }
 .setlist-favorite[aria-pressed="true"] svg { fill: currentColor; }
 .setlist-song-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .55rem; }
@@ -859,7 +860,8 @@ body:has(.song-fullscreen-dialog[open]) { overflow: hidden; }
 
 @media (prefers-reduced-motion: no-preference) {
   .button { transition: scale 200ms cubic-bezier(.2, .85, .35, 1.35), background-color 180ms, box-shadow 180ms; }
-  .button:not(:disabled, .choice-grid-trigger, .choice-grid-content button):active { scale: .96; }
+  .button:not(:disabled, .choice-grid-trigger, .choice-grid-content button, .setlist-favorite):active { scale: .96; }
+  .setlist-favorite:active svg { scale: .9; }
   .choice-grid-dialog[open] { animation: confirmation-enter 240ms ease-out; }
   .choice-grid-dialog[open]::backdrop { animation: dialog-scrim-enter 200ms ease-out; }
   .setlist-reordering .setlist-entry:not(.setlist-dragging) {

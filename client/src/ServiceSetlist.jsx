@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import IconButton from './IconButton.jsx'
-import { dialogExit, dismissWithMotion, isDialogBackdropClick } from './motion.js'
+import { dialogExit, dismissWithMotion, isDialogBackdropClick, motionAllowed } from './motion.js'
 import PageHeading from './PageHeading.jsx'
 import { formatSongKey } from './song-key.js'
 import { filterSongIds, songSearchTerms } from './song-search.js'
@@ -81,10 +81,19 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
     return () => dialog.close()
   }, [songActions])
 
-  function toggleFavorite(id) {
+  function toggleFavorite(id, icon) {
     const updated = new Set(favorites)
-    if (!updated.delete(id)) updated.add(id)
+    const added = !updated.delete(id)
+    if (added) updated.add(id)
     setFavorites(updated)
+    if (icon?.animate && motionAllowed()) {
+      icon.getAnimations().forEach((animation) => animation.cancel())
+      icon.animate([
+        { transform: 'scale(1)' },
+        { transform: added ? 'scale(1.28)' : 'scale(.82)', offset: .4 },
+        { transform: 'scale(1)' },
+      ], { duration: added ? 290 : 210, easing: 'ease-out' })
+    }
     try {
       localStorage.setItem(favoritesKey, JSON.stringify([...updated]))
     } catch {
@@ -200,8 +209,8 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
                   </span>
                 </button>
                 <div className="setlist-controls">
-                  <IconButton icon="heart" label={`Marcar como favorita: ${song.title}`} className="button-quiet setlist-favorite"
-                    aria-pressed={favorites.has(id)} onClick={() => toggleFavorite(id)} />
+                  <IconButton icon="heart" label={`Marcar como favorita: ${song.title}`} className="setlist-favorite"
+                    aria-pressed={favorites.has(id)} onClick={(event) => toggleFavorite(id, event.currentTarget.querySelector('svg'))} />
                   {!readOnly && <>
                     <IconButton icon="project" label={`Proyectar ${song.title}`} disabled={busy || !service || selected} onClick={() => act('song', { songId: id })} />
                     {!filtering && <IconButton icon="grip" label={`Reordenar ${song.title}`} className="button-quiet setlist-grip"
