@@ -1,6 +1,6 @@
-const firstRetry = 1_000
-const maximumRetry = 8_000
-const openingLimit = 8_000
+const firstRetry = 500
+const maximumRetry = 3_000
+const openingLimit = 5_000
 const silenceLimit = 40_000
 
 export function openLiveConnection({ onSnapshot, onDisconnect, listeners }, {
