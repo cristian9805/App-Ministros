@@ -119,6 +119,7 @@ h1 { font-size: clamp(1.85rem, 5vw, 3.25rem); line-height: 1.08; letter-spacing:
 .topbar-actions { gap: .55rem; }
 .topbar-settings:not([aria-current], :hover) { background: transparent; }
 .topbar-settings[aria-current] { background: var(--surface-selected); }
+.topbar-settings svg { width: 26px; height: 26px; }
 @media (prefers-reduced-motion: no-preference) {
   .topbar-settings svg { transition: transform 350ms cubic-bezier(.2, .75, .3, 1); }
   .topbar-settings[aria-current] svg { transform: rotate(135deg); }
