@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { searchGuitarChords } from './guitar-chords.js'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { findGuitarChordRoot, guitarChordRoots, searchGuitarChords } from './guitar-chords.js'
 import IconButton from './IconButton.jsx'
 import PageHeading from './PageHeading.jsx'
 import './ChordLibrary.css'
@@ -77,35 +77,63 @@ function ChordPositions({ chord }) {
 
 export default function ChordLibrary() {
   const [query, setQuery] = useState('')
-  const [selectedSymbol, selectSymbol] = useState(null)
-  const results = useMemo(() => searchGuitarChords(query), [query])
-  const selected = results.find(({ symbol }) => symbol === selectedSymbol) ?? results[0]
+  const [root, setRoot] = useState(null)
+  const [selected, selectChord] = useState(null)
+  const backButton = useRef(null)
+  const results = useMemo(() => searchGuitarChords(query, root), [query, root])
+  const exactRoot = !root && findGuitarChordRoot(query)
+  const matchingRoots = new Set(results.map((chord) => chord.root))
+  const visibleRoots = guitarChordRoots.filter(({ symbol }) => exactRoot ? symbol === exactRoot : matchingRoots.has(symbol))
+  const items = root ? results : visibleRoots
+
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0)
+    backButton.current?.focus({ preventScroll: true })
+  }, [root, selected])
+
+  function openRoot(symbol) {
+    if (exactRoot) setQuery('')
+    setRoot(symbol)
+  }
+
+  function goBack() {
+    if (selected) selectChord(null)
+    else {
+      setQuery('')
+      setRoot(null)
+    }
+  }
 
   return (
     <section className="chord-library" aria-labelledby="chord-library-title">
-      <PageHeading id="chord-library-title" title="Acordes" />
-      <div className="chord-library-layout">
+      <PageHeading id="chord-library-title" title={root ? `Acordes de ${root}` : 'Acordes'}>
+        {root && <IconButton ref={backButton} icon="chevronLeft"
+          label={selected ? 'Volver a las variantes' : 'Volver a las notas'} onClick={goBack} />}
+      </PageHeading>
+      {selected ? <ChordPositions key={selected.symbol} chord={selected} /> : (
         <div className="chord-library-search">
           <div className="setlist-search" role="search" aria-label="Biblioteca de acordes">
-            <input type="search" aria-label="Buscar acorde" placeholder="Busca por nombre, por ejemplo Bm7"
-              value={query} onChange={(event) => {
-                setQuery(event.target.value)
-                selectSymbol(null)
-              }} />
+            <input type="search" aria-label={root ? 'Buscar una variante' : 'Buscar una nota o acorde'}
+              placeholder={root ? `Buscar variante de ${root}` : 'Buscar nota o acorde'}
+              value={query} onChange={(event) => setQuery(event.target.value)} />
           </div>
-          {results.length ? (
-            <ul className="chord-library-results" aria-label={query.trim() ? 'Resultados de búsqueda' : 'Acordes comunes'}>
-              {results.map(({ symbol }) => (
-                <li key={symbol}>
-                  <button type="button" className="button button-quiet" aria-pressed={selected.symbol === symbol}
-                    onClick={() => selectSymbol(symbol)}>{symbol}</button>
-                </li>
-              ))}
+          {items.length ? (
+            <ul className={`chord-library-results ${root ? 'chord-library-variants' : 'chord-library-roots'}`}
+              aria-label={root ? `Variantes de ${root}` : 'Notas raíz'}>
+              {items.map((item) => {
+                const description = item.name ?? item.flat
+                return (
+                  <li key={item.symbol}>
+                    <button className="button button-quiet" type="button" onClick={() => root ? selectChord(item) : openRoot(item.symbol)}>
+                      <strong>{item.symbol}</strong>{description && <small>{description}</small>}
+                    </button>
+                  </li>
+                )
+              })}
             </ul>
-          ) : <p className="meta" role="status">No se encontraron acordes con ese nombre.</p>}
+          ) : <p className="meta" role="status">No se encontraron acordes para esa búsqueda.</p>}
         </div>
-        {selected && <ChordPositions key={selected.symbol} chord={selected} />}
-      </div>
+      )}
     </section>
   )
 }

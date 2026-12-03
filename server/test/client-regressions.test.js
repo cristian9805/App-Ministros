@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { guitarChords, searchGuitarChords } from '../../client/src/guitar-chords.js';
+import { findGuitarChordRoot, guitarChordRoots, guitarChords, searchGuitarChords } from '../../client/src/guitar-chords.js';
 import { openLiveConnection } from '../../client/src/live-connection.js';
 import { mergeLiveSnapshot } from '../../client/src/live-snapshot.js';
 import { formatSongKey, toSharpTone } from '../../client/src/song-key.js';
@@ -15,6 +15,11 @@ test('guitar diagrams play the advertised notes in standard tuning', () => {
     '': [0, 4, 7], m: [0, 3, 7], 7: [0, 4, 7, 10], maj7: [0, 4, 7, 11], m7: [0, 3, 7, 10],
     sus2: [0, 2, 7], sus4: [0, 5, 7], add9: [0, 2, 4, 7], dim: [0, 3, 6], dim7: [0, 3, 6, 9],
     m7b5: [0, 3, 6, 10], aug: [0, 4, 8],
+    5: [0, 7], 6: [0, 4, 7, 9], m6: [0, 3, 7, 9], 'm(maj7)': [0, 3, 7, 11], madd9: [0, 2, 3, 7],
+    add11: [0, 4, 5, 7], 9: [0, 2, 4, 7, 10], maj9: [0, 2, 4, 7, 11], m9: [0, 2, 3, 7, 10],
+    // La digitación de m11 omite la novena y la de 13 omite la onceava.
+    m11: [0, 3, 5, 7, 10], 13: [0, 2, 4, 7, 9, 10], '7sus4': [0, 5, 7, 10],
+    '7b5': [0, 4, 6, 10], '7#5': [0, 4, 8, 10], '7b9': [0, 1, 4, 7, 10], '7#9': [0, 3, 4, 7, 10],
   };
   for (const { symbol, positions } of guitarChords) {
     const [, root, quality, bass = root] = /^([A-G]#?)([^/]*)(?:\/([A-G]#?))?$/u.exec(symbol);
@@ -32,6 +37,8 @@ test('guitar diagrams play the advertised notes in standard tuning', () => {
         return fret === null ? [] : [tuning[index] + fret];
       });
       const pitches = new Set(sounding.map((pitch) => pitch % 12));
+      const fretted = position.flatMap(({ fret }) => fret > 0 ? [fret] : []);
+      assert.ok(Math.max(...fretted) - Math.min(...fretted) <= 4, `${symbol} cabe en cinco trastes`);
       // La posición abierta de C7 omite la quinta justa y conserva la tercera y la séptima.
       const required = symbol === 'C7' && position[5].fret === 0 ? expected.filter((pitch) => pitch !== notes.indexOf('G')) : expected;
       assert.deepEqual([...pitches].sort((a, b) => a - b), required, symbol);
@@ -59,6 +66,19 @@ test('finds guitar chords by symbol, equivalent flats and Spanish chord name', (
   assert.equal(searchGuitarChords('D/G♭')[0].symbol, 'D/F#');
   assert.equal(searchGuitarChords('Cadd9')[0].positions[0][1].fret, 3);
   assert.deepEqual(searchGuitarChords('texto sin acorde'), []);
+});
+
+test('groups guitar variants by root and searches suffixes within the selected root', () => {
+  assert.equal(guitarChordRoots.length, 12);
+  assert.equal(findGuitarChordRoot('D♭'), 'C#');
+  assert.equal(findGuitarChordRoot('C'), 'C');
+  assert.equal(findGuitarChordRoot('Cm7'), undefined);
+  const variants = searchGuitarChords('', 'C');
+  assert.ok(variants.every((chord) => chord.root === 'C'));
+  for (const symbol of ['C', 'Cm7', 'Cmaj9', 'C7#9', 'C/E', 'Cm/D#']) assert.ok(variants.some((chord) => chord.symbol === symbol));
+  assert.equal(variants.length, searchGuitarChords('', 'B').length);
+  assert.equal(searchGuitarChords('m7', 'C')[0].symbol, 'Cm7');
+  assert.deepEqual(searchGuitarChords('Bm7', 'C'), []);
 });
 
 test('recovers a silent live stream and resumes immediately when the browser goes online', ({ mock }) => {

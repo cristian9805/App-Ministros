@@ -16,6 +16,22 @@ const qualities = [
   ['dim7', 'Séptima disminuida', null, 'x01212/012324'],
   ['m7b5', 'Semidisminuido', null, 'x0101x/012130'],
   ['aug', 'Aumentado', null, 'x0322x/014230'],
+  ['5', 'Quinta', null, 'x022xx/013400'],
+  ['6', 'Sexta mayor', null, 'x02222/013333'],
+  ['m6', 'Sexta menor', null, 'x02212/013324'],
+  ['m(maj7)', 'Menor con séptima mayor', '021000/132111'],
+  ['madd9', 'Menor con novena añadida', '022002/123114'],
+  ['add11', 'Onceava añadida', null, 'x00220/011231'],
+  ['9', 'Novena dominante', null, 'x02423/012423'],
+  ['maj9', 'Novena mayor', null, 'x02424/012324'],
+  ['m9', 'Novena menor', '020002/131114'],
+  ['m11', 'Onceava menor', '020203/131214'],
+  ['13', 'Treceava dominante', '020122/131244'],
+  ['7sus4', 'Séptima suspendida', null, 'x02030/012131'],
+  ['7b5', 'Séptima con quinta bemol', null, 'x0102x/012130'],
+  ['7#5', 'Séptima con quinta sostenida', null, 'x0302x/013120'],
+  ['7b9', 'Séptima con novena bemol', null, 'x02323/012324'],
+  ['7#9', 'Séptima con novena sostenida', '0x0103/101214'],
 ]
 
 const openForms = {
@@ -29,10 +45,19 @@ const openForms = {
   Cadd9: 'x32033/021034',
 }
 
-const inversions = {
+const openInversions = {
   'A/C#': 'x42220/041110', 'Am/G': '302210/402310', 'C/E': '032010/032010', 'C/G': '332010/342010',
   'D/F#': '2x0232/100243', 'E/G#': '4x2400/301400', 'G/B': 'x20033/010034', 'G/D': 'xx0003/000003',
 }
+
+// Tónica de la forma, tipo de acorde, distancia al bajo y digitación transportable.
+const inversions = [
+  ['C', '', 4, '032010/143121'],
+  ['G', '', 7, 'xx0003/001114'],
+  ['A', 'm', 3, 'x3221x/042310'],
+  ['A', 'm', 7, '002210/113421'],
+  ['A', 'm', 10, '302210/413321'],
+]
 
 function shape(code, offset = 0) {
   const [frets, fingers] = code.split('/')
@@ -43,7 +68,7 @@ function shape(code, offset = 0) {
   })
 }
 
-function createChord(symbol, name, shapes) {
+function createChord(root, symbol, name, shapes) {
   const seen = new Set()
   const positions = shapes.filter((strings) => {
     const key = strings.map(({ fret }) => fret ?? 'x').join(',')
@@ -52,8 +77,8 @@ function createChord(symbol, name, shapes) {
     return true
   })
   const flats = symbol.replace(/[A-G]#/gu, (note) => flatNames[note] ?? note)
-  const root = symbol.match(/^[A-G][#b]?/u)[0]
-  return { symbol, name, positions, aliases: [symbol, flats, `${root} ${name}`, name].map(searchKey) }
+  const suffix = searchKey(symbol.slice(root.length))
+  return { root, symbol, name, positions, suffix, aliases: [symbol, flats, `${root} ${name}`, name].map(searchKey) }
 }
 
 function searchKey(value) {
@@ -61,26 +86,38 @@ function searchKey(value) {
     .replace(/^([A-G][#b]?)M7/u, '$1maj7').toLowerCase().replace(/\s+/gu, '')
 }
 
-export const guitarChords = [
-  ...roots.flatMap((root, index) => qualities.map(([suffix, name, fromE, fromA]) => {
+export const guitarChordRoots = roots.map((symbol) => ({ symbol, flat: flatNames[symbol] }))
+
+export const guitarChords = roots.flatMap((root, index) => [
+  ...qualities.map(([suffix, name, fromE, fromA]) => {
     const symbol = root + suffix
     const closed = [[fromE, (index + 8) % 12], [fromA, (index + 3) % 12]]
       .filter(([code]) => code).sort((a, b) => a[1] - b[1])
     const positions = closed.map(([code, offset]) => shape(code, offset))
     if (openForms[symbol]) positions.unshift(shape(openForms[symbol]))
-    return createChord(symbol, name, positions)
-  })),
-  ...Object.entries(inversions).map(([symbol, code]) => createChord(symbol, 'Con bajo indicado', [shape(code)])),
-]
+    return createChord(root, symbol, name, positions)
+  }),
+  ...inversions.map(([base, suffix, interval, code]) => {
+    const bass = roots[(index + interval) % 12]
+    const symbol = `${root}${suffix}/${bass}`
+    const positions = [shape(code, (index - roots.indexOf(base) + 12) % 12)]
+    if (openInversions[symbol]) positions.unshift(shape(openInversions[symbol]))
+    return createChord(root, symbol, 'Con bajo indicado', positions)
+  }),
+])
 
-const popularSymbols = ['C', 'D', 'E', 'G', 'A', 'Am', 'Em', 'Dm', 'F', 'Bm', 'F#m', 'Cadd9']
-const popularChords = popularSymbols.map((symbol) => guitarChords.find((chord) => chord.symbol === symbol))
-
-export function searchGuitarChords(query) {
+export function findGuitarChordRoot(query) {
   const term = searchKey(query.trim())
-  if (!term) return popularChords
-  const matches = guitarChords.filter(({ aliases }) =>
-    aliases.slice(0, 2).some((alias) => alias.startsWith(term)) ||
+  return guitarChordRoots.find(({ symbol, flat }) => searchKey(symbol) === term || flat && searchKey(flat) === term)?.symbol
+}
+
+export function searchGuitarChords(query, root) {
+  const available = root ? guitarChords.filter((chord) => chord.root === root) : guitarChords
+  const term = searchKey(query.trim())
+  if (!term) return available
+  const matches = available.filter(({ aliases, suffix }) =>
+    suffix.startsWith(term) || aliases.slice(0, 2).some((alias) => alias.startsWith(term)) ||
     (term.length >= 3 && aliases.slice(2).some((alias) => alias.startsWith(term))))
-  return matches.sort((first, second) => Number(second.aliases.slice(0, 2).includes(term)) - Number(first.aliases.slice(0, 2).includes(term)))
+  const rank = ({ aliases, suffix }) => aliases.slice(0, 2).includes(term) ? 2 : Number(suffix === term)
+  return matches.sort((first, second) => rank(second) - rank(first))
 }
