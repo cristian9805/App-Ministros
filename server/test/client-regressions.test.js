@@ -28,7 +28,7 @@ test('guitar diagrams play the advertised notes in standard tuning', () => {
       ...intervals[quality].map((semitones) => (notes.indexOf(root) + semitones) % 12), notes.indexOf(bass),
     ])].sort((a, b) => a - b);
     const signatures = new Set();
-    assert.ok(positions.length, symbol);
+    assert.ok(positions.length >= 4, symbol);
     const openFlags = positions.map((position) => Number(position.some(({ fret }) => fret === 0)));
     assert.deepEqual(openFlags, openFlags.toSorted((a, b) => b - a), `${symbol} muestra primero las posiciones abiertas`);
     for (const position of positions) {
@@ -36,7 +36,7 @@ test('guitar diagrams play the advertised notes in standard tuning', () => {
       const signature = position.map(({ fret }) => fret ?? 'x').join(',');
       signatures.add(signature);
       const sounding = position.flatMap(({ fret, finger }, index) => {
-        assert.ok(fret === null || Number.isInteger(fret) && fret >= 0, symbol);
+        assert.ok(fret === null || Number.isInteger(fret) && fret >= 0 && fret <= 22, symbol);
         assert.ok(fret > 0 ? finger >= 1 && finger <= 4 : finger === 0, `${symbol}, cuerda ${6 - index}`);
         return fret === null ? [] : [tuning[index] + fret];
       });
@@ -45,7 +45,11 @@ test('guitar diagrams play the advertised notes in standard tuning', () => {
       assert.ok(Math.max(...fretted) - Math.min(...fretted) <= 4, `${symbol} cabe en cinco trastes`);
       // La posición abierta de C7 omite la quinta justa y conserva la tercera y la séptima.
       const required = symbol === 'C7' && signature === 'x,3,2,3,1,0' ? expected.filter((pitch) => pitch !== notes.indexOf('G')) : expected;
-      assert.deepEqual([...pitches].sort((a, b) => a - b), required, symbol);
+      if (quality === '13') {
+        const optional = [7, 2].map((interval) => (notes.indexOf(root) + interval) % 12);
+        assert.ok([...pitches].every((pitch) => expected.includes(pitch)), `${symbol} no agrega notas ajenas`);
+        assert.ok(required.every((pitch) => optional.includes(pitch) || pitches.has(pitch)), `${symbol} conserva las notas esenciales`);
+      } else assert.deepEqual([...pitches].sort((a, b) => a - b), required, symbol);
       assert.equal(notes[Math.min(...sounding) % 12], bass, symbol);
       for (const finger of [1, 2, 3, 4]) {
         const from = position.findIndex((string) => string.finger === finger);
@@ -69,9 +73,15 @@ test('finds guitar chords by symbol, equivalent flats and Spanish chord name', (
   assert.equal(searchGuitarChords('C mayor')[0].symbol, 'C');
   assert.equal(searchGuitarChords('D/G♭')[0].symbol, 'D/F#');
   assert.equal(searchGuitarChords('Cadd9')[0].positions[0][1].fret, 3);
-  assert.equal(searchGuitarChords('Cadd9')[0].positions.filter((position) => position.some(({ fret }) => fret === 0)).length, 3);
+  assert.ok(searchGuitarChords('Cadd9')[0].positions.filter((position) => position.some(({ fret }) => fret === 0)).length >= 3);
   assert.ok(searchGuitarChords('F#m7')[0].positions[0].some(({ fret }) => fret === 0));
   assert.deepEqual(searchGuitarChords('texto sin acorde'), []);
+});
+
+test('includes fourteen D sharp guitar shapes and the high A-shape voicing', () => {
+  const { positions } = searchGuitarChords('D#')[0];
+  assert.equal(positions.length, 14);
+  assert.ok(positions.some((position) => position.map(({ fret }) => fret ?? 'x').join(',') === 'x,18,20,20,20,18'));
 });
 
 test('groups guitar variants by root and searches suffixes within the selected root', () => {

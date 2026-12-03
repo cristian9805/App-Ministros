@@ -1,3 +1,5 @@
+import { expandGuitarPositions, lastGuitarFret } from './guitar-voicings.js'
+
 const roots = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
 const flatNames = { 'C#': 'Db', 'D#': 'Eb', 'F#': 'Gb', 'G#': 'Ab', 'A#': 'Bb' }
 
@@ -142,7 +144,14 @@ function shape(code, offset = 0) {
   })
 }
 
-function createChord(root, symbol, name, shapes) {
+function transportedPositions(code, offset) {
+  const positions = [shape(code, offset)]
+  const octave = shape(code, offset + 12)
+  if (octave.every(({ fret }) => fret === null || fret <= lastGuitarFret)) positions.push(octave)
+  return positions
+}
+
+function createChord(root, symbol, name, shapes, optionalNotes = []) {
   const seen = new Set()
   const positions = shapes.filter((strings) => {
     const key = strings.map(({ fret }) => fret ?? 'x').join(',')
@@ -152,7 +161,11 @@ function createChord(root, symbol, name, shapes) {
   })
   const flats = symbol.replace(/[A-G]#/gu, (note) => flatNames[note] ?? note)
   const suffix = searchKey(symbol.slice(root.length))
-  return { root, symbol, name, positions, suffix, aliases: [symbol, flats, `${root} ${name}`, name].map(searchKey) }
+  let expanded
+  return {
+    root, symbol, name, suffix, aliases: [symbol, flats, `${root} ${name}`, name].map(searchKey),
+    get positions() { return expanded ??= expandGuitarPositions(positions, optionalNotes) },
+  }
 }
 
 function searchKey(value) {
@@ -167,13 +180,17 @@ export const guitarChords = roots.flatMap((root, index) => [
     const symbol = root + suffix
     const closed = [[fromE, (index + 8) % 12], [fromA, (index + 3) % 12]]
       .filter(([code]) => code).sort((a, b) => a[1] - b[1])
-    const positions = [...(openForms[symbol] ?? []).map((code) => shape(code)), ...closed.map(([code, offset]) => shape(code, offset))]
-    return createChord(root, symbol, name, positions)
+    const positions = [...(openForms[symbol] ?? []).map((code) => shape(code)),
+      ...closed.flatMap(([code, offset]) => transportedPositions(code, offset))]
+    // En la 13.ª dominante se pueden omitir la quinta y la novena para tocarla con menos cuerdas.
+    const optionalNotes = suffix === '13' ? [index + 7, index + 2] : []
+    return createChord(root, symbol, name, positions, optionalNotes)
   }),
   ...inversions.map(([base, suffix, interval, code]) => {
     const bass = roots[(index + interval) % 12]
     const symbol = `${root}${suffix}/${bass}`
-    const positions = [...(openForms[symbol] ?? []).map((form) => shape(form)), shape(code, (index - roots.indexOf(base) + 12) % 12)]
+    const positions = [...(openForms[symbol] ?? []).map((form) => shape(form)),
+      ...transportedPositions(code, (index - roots.indexOf(base) + 12) % 12)]
     return createChord(root, symbol, 'Con bajo indicado', positions)
   }),
 ])
