@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { findGuitarChordRoot, guitarChordRoots, guitarChords, searchGuitarChords } from '../../client/src/guitar-chords.js';
+import { findGuitarChord, findGuitarChordRoot, guitarChordRoots, guitarChords, searchGuitarChords } from '../../client/src/guitar-chords.js';
 import { openLiveConnection } from '../../client/src/live-connection.js';
 import { mergeLiveSnapshot } from '../../client/src/live-snapshot.js';
 import { isBlackPianoKey, pianoChordNotes } from '../../client/src/piano-chords.js';
@@ -82,6 +82,19 @@ test('includes fourteen D sharp guitar shapes and the high A-shape voicing', () 
   const { positions } = searchGuitarChords('D#')[0];
   assert.equal(positions.length, 14);
   assert.ok(positions.some((position) => position.map(({ fret }) => fret ?? 'x').join(',') === 'x,18,20,20,20,18'));
+});
+
+test('song symbols open the matching library chord without falling back to another quality or bass', () => {
+  for (const chord of guitarChords) assert.equal(findGuitarChord(chord.symbol), chord);
+  assert.equal(findGuitarChord('E♭'), findGuitarChord('D#'));
+  assert.equal(findGuitarChord('D♭/F').symbol, 'C#/F');
+  assert.equal(findGuitarChord('C#/G♭'), undefined);
+  assert.equal(findGuitarChord('C#min7'), findGuitarChord('C#m7'));
+  assert.equal(findGuitarChord('CM7'), findGuitarChord('Cmaj7'));
+  assert.equal(findGuitarChord('C°7'), findGuitarChord('Cdim7'));
+  assert.equal(findGuitarChord('B#'), findGuitarChord('C'));
+  assert.equal(findGuitarChord('Cmaj11'), undefined);
+  assert.equal(findGuitarChord('N.C.'), undefined);
 });
 
 test('groups guitar variants by root and searches suffixes within the selected root', () => {

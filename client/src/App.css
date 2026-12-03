@@ -852,6 +852,15 @@ body:has(.song-fullscreen-dialog[open]) { overflow: hidden; }
   color: var(--chord);
   -webkit-text-stroke: .025em currentColor;
 }
+button.aligned-chord {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  line-height: inherit;
+  white-space: inherit;
+  vertical-align: baseline;
+}
+button.aligned-chord:is(:hover, :focus-visible) { text-decoration: underline; }
 .import-file { border-bottom: 1px solid var(--border); }
 .import-file .meta { margin-top: .5rem; overflow-wrap: anywhere; }
 .import-status { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-top: .5rem; }

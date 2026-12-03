@@ -1,7 +1,10 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import ChordDialog from './ChordDialog.jsx'
+import { findGuitarChord } from './guitar-chords.js'
 import IconButton from './IconButton.jsx'
 import { dismissWithMotion, motionAllowed } from './motion.js'
 import { keepScreenAwake } from './screen-wake-lock.js'
+import { useChordInstrument } from './useChordInstrument.js'
 
 const defaultZoom = 100
 const minimumZoom = 60
@@ -53,12 +56,17 @@ function legacyLayout(sections) {
 
 function AlignedChart({ layout, zoom, onZoom }) {
   const viewport = useRef(null)
+  const [selectedChord, selectChord] = useState(null)
+  const [piano, chooseInstrument] = useChordInstrument()
   const currentZoom = useEffectEvent(() => zoom)
   // El gesto de zoom solo modifica la escala. La estructura de la partitura se mantiene.
   const columns = useMemo(() => layout.reduce((width, row) => Math.max(width, row.columns), 1), [layout])
   const chart = useMemo(() => layout.map(({ parts }, index) => (
     <div key={index}>
-      {parts.length ? parts.map(({ text, chord }, partIndex) => (
+      {parts.length ? parts.map(({ text, chord }, partIndex) => chord && text !== 'N.C.' ? (
+        <button type="button" className="aligned-chord" key={partIndex} aria-haspopup="dialog"
+          aria-label={`Ver diagrama de ${text}`} onClick={() => selectChord(text)}>{text}</button>
+      ) : (
         <span className={chord ? 'aligned-chord' : undefined} key={partIndex}>{text}</span>
       )) : '\u00a0'}
     </div>
@@ -103,11 +111,15 @@ function AlignedChart({ layout, zoom, onZoom }) {
   }, [onZoom])
 
   return (
-    <div ref={viewport} className="aligned-sheet" tabIndex={zoom > defaultZoom ? 0 : undefined} role="region" aria-label="Letra y acordes">
-      <div className="aligned-chart" style={{ '--chart-columns': columns, '--chart-zoom': zoom / defaultZoom }}>
-        {chart}
+    <>
+      <div ref={viewport} className="aligned-sheet" tabIndex={zoom > defaultZoom ? 0 : undefined} role="region" aria-label="Letra y acordes">
+        <div className="aligned-chart" style={{ '--chart-columns': columns, '--chart-zoom': zoom / defaultZoom }}>
+          {chart}
+        </div>
       </div>
-    </div>
+      {selectedChord && <ChordDialog chord={findGuitarChord(selectedChord)} symbol={selectedChord} piano={piano}
+        onInstrumentChange={chooseInstrument} closeLabel="Volver a la canción" onClose={() => selectChord(null)} />}
+    </>
   )
 }
 
@@ -206,7 +218,7 @@ export default function SongSheet({ song, className = '', showFit = false, toneC
         )}
         {fullscreen && <p className="sheet-reconnecting" role="status">{reconnecting ? 'Sin conexión. Reconectando…' : ''}</p>}
       </div>
-      <AlignedChart key={song.id} layout={layout} zoom={zoom} onZoom={setZoom} />
+      <AlignedChart key={`${song.id}:${song.revision}:${song.tone}:${song.capo}`} layout={layout} zoom={zoom} onZoom={setZoom} />
       {fullscreen && fullscreenTools}
     </article>
   )

@@ -1,4 +1,5 @@
 import { expandGuitarPositions, lastGuitarFret } from './guitar-voicings.js'
+import { toSharpTone } from './song-key.js'
 
 const roots = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
 const flatNames = { 'C#': 'Db', 'D#': 'Eb', 'F#': 'Gb', 'G#': 'Ab', 'A#': 'Bb' }
@@ -194,6 +195,25 @@ export const guitarChords = roots.flatMap((root, index) => [
     return createChord(root, symbol, 'Con bajo indicado', positions)
   }),
 ])
+
+const chordsBySymbol = new Map(guitarChords.map((chord) => [chord.symbol, chord]))
+const enharmonicNotes = { 'B#': 'C', Cb: 'B', 'E#': 'F', Fb: 'E' }
+const alternateQualities = {
+  maj: '', min: 'm', M7: 'maj7', M9: 'maj9', 'Δ7': 'maj7', 'Δ9': 'maj9',
+  min7: 'm7', min9: 'm9', sus: 'sus4', '7sus': '7sus4',
+  '°': 'dim', '°7': 'dim7', 'ø': 'm7b5', 'ø7': 'm7b5', '+': 'aug',
+}
+
+export function findGuitarChord(symbol) {
+  const match = /^([A-G][#b]?)([^/]*)(?:\/([A-G][#b]?))?$/u.exec(
+    symbol.trim().replaceAll('♯', '#').replaceAll('♭', 'b'),
+  )
+  if (!match) return undefined
+  const [, root, suffix, bass] = match
+  const note = (value) => enharmonicNotes[value] ?? toSharpTone(value)
+  const quality = Object.hasOwn(alternateQualities, suffix) ? alternateQualities[suffix] : suffix
+  return chordsBySymbol.get(note(root) + quality + (bass ? '/' + note(bass) : ''))
+}
 
 export function findGuitarChordRoot(query) {
   const term = searchKey(query.trim())

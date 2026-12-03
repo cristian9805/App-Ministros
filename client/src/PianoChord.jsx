@@ -5,7 +5,7 @@ const blackWidth = 18
 const whiteHeight = 120
 const blackHeight = 76
 
-export default function PianoChord({ chord }) {
+export default function PianoChord({ chord, symbol, titleId }) {
   const notes = pianoChordNotes(chord)
   const activePitches = new Set(notes.map(({ pitch }) => pitch))
   const before = notes[0].pitch - 1
@@ -21,11 +21,11 @@ export default function PianoChord({ chord }) {
   }
 
   return (
-    <section className="panel chord-library-detail piano-chord-detail" aria-labelledby="chord-library-selection">
-      <h2 id="chord-library-selection">{chord.symbol}</h2>
+    <section className="panel chord-library-detail piano-chord-detail" aria-labelledby={titleId}>
+      <h2 id={titleId}>{symbol}</h2>
       <p className="meta">{chord.name}</p>
       <svg className="piano-keyboard" viewBox={`0 0 ${whiteKeys.length * whiteWidth} ${whiteHeight}`}
-        role="img" aria-label={`Teclas de ${chord.symbol}: ${notes.map(({ name, bass }) => bass ? `${name} en el bajo` : name).join(', ')}`}>
+        role="img" aria-label={`Teclas de ${symbol}: ${notes.map(({ name, bass }) => bass ? `${name} en el bajo` : name).join(', ')}`}>
         {whiteKeys.map(({ pitch, x }) => <rect key={pitch} className="piano-key-white" data-playing={activePitches.has(pitch)}
           x={x + .5} y=".5" width={whiteWidth - 1} height={whiteHeight - 1} rx="3" />)}
         {blackKeys.map(({ pitch, x }) => <rect key={pitch} className="piano-key-black" data-playing={activePitches.has(pitch)}
