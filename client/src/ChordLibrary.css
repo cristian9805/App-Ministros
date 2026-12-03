@@ -12,23 +12,34 @@
   list-style: none;
 }
 .chord-library-results button { width: 100%; padding-inline: .35rem; }
-.chord-library :is(.chord-library-results, .chord-library-positions) button[aria-pressed="true"] {
+.chord-library-results button[aria-pressed="true"] {
   background: var(--accent);
   color: var(--on-accent);
 }
-.chord-library-detail { display: grid; justify-items: center; gap: .75rem; padding: 1rem; }
-.chord-library-detail-heading { text-align: center; }
-.chord-library-detail-heading h2 { font-size: 1.8rem; line-height: 1.2; }
-.chord-library-positions { display: flex; flex-wrap: wrap; justify-content: center; gap: .35rem; }
-.chord-library-positions button { font-size: .8rem; }
-.guitar-diagram { width: min(100%, 15rem); height: auto; }
-.guitar-diagram-grid { fill: none; stroke: var(--field-border); }
+.chord-library-detail { display: grid; justify-items: center; gap: .75rem; padding: 1.15rem 1rem 1rem; }
+.chord-library-detail h2 { color: var(--accent); font-size: 2rem; line-height: 1.15; }
+.chord-library-positions {
+  display: grid;
+  grid-template-columns: 44px minmax(4.75rem, 1fr) 44px;
+  min-height: 44px;
+  align-items: center;
+  justify-items: center;
+}
+.chord-library-positions .icon-button { background: transparent; color: var(--muted); }
+.chord-library-positions .icon-button:hover:enabled { background: var(--surface-hover); color: var(--accent); }
+.chord-library-previous { grid-column: 1; grid-row: 1; }
+.chord-library-next { grid-column: 3; grid-row: 1; }
+.chord-library-next svg { transform: scaleX(-1); }
+.chord-library-position-count { grid-column: 2; grid-row: 1; color: var(--muted); font-variant-numeric: tabular-nums; }
+.guitar-diagram { display: block; width: min(100%, 12.5rem); height: auto; }
+.guitar-diagram-grid { fill: none; stroke: var(--field-border); stroke-width: 2; stroke-linecap: round;
+  mask-image: linear-gradient(var(--text) 77%, transparent); }
 .guitar-diagram-note, .guitar-diagram-finger { dominant-baseline: middle; text-anchor: middle; font-weight: 700; }
 .guitar-diagram-note { fill: var(--muted); font-size: 13px; }
-.guitar-diagram-open { fill: none; stroke: var(--muted); stroke-width: 1.7; }
-.guitar-diagram-barre { stroke: var(--accent); stroke-width: 9; }
+.guitar-diagram-open { fill: none; stroke: var(--accent); stroke-width: 2; }
+.guitar-diagram-barre { stroke: var(--accent); stroke-width: 15; stroke-linecap: round; }
 .guitar-diagram-dot { fill: var(--accent); }
-.guitar-diagram-finger { fill: var(--on-accent); font-size: 12px; }
+.guitar-diagram-finger { fill: var(--on-accent); font-size: 14px; }
 .chord-library-legend { text-align: center; }
 
 @media (min-width: 650px) {

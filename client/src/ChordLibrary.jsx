@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react'
 import { searchGuitarChords } from './guitar-chords.js'
+import IconButton from './IconButton.jsx'
 import PageHeading from './PageHeading.jsx'
 import './ChordLibrary.css'
 
-const strings = ['E', 'A', 'D', 'G', 'B', 'E']
-const fretLines = [0, 1, 2, 3, 4, 5]
-const stringX = (index) => 48 + index * 25
-const fretY = (index) => 34 + index * 25
+const fretLines = [0, 1, 2, 3, 4]
+const stringX = (index) => 32.5 + index * 27
+const fretY = (index) => 12 + index * 37
+const markerY = 222
 
 function ChordDiagram({ symbol, position }) {
   const fretted = position.filter(({ fret }) => fret > 0).map(({ fret }) => fret)
@@ -25,31 +26,29 @@ function ChordDiagram({ symbol, position }) {
   }).join('. ')
 
   return (
-    <svg className="guitar-diagram" viewBox="0 0 220 192" role="img" aria-label={`${symbol}. ${description}.`}>
-      {firstFret > 1 && <text className="guitar-diagram-note" x="23" y={fretY(.5)}>{firstFret}</text>}
+    <svg className="guitar-diagram" viewBox="0 0 200 234" role="img" aria-label={`${symbol}. ${description}.`}>
+      {firstFret > 1 && <text className="guitar-diagram-note" x="13" y={fretY(.5)}>{firstFret}</text>}
       <g className="guitar-diagram-grid">
         {fretLines.map((index) => <line key={index} x1={stringX(0)} x2={stringX(5)} y1={fretY(index)} y2={fretY(index)}
-          strokeWidth={firstFret === 1 && index === 0 ? 4 : 1} />)}
-        {strings.map((_, index) => <line key={index} x1={stringX(index)} x2={stringX(index)} y1={fretY(0)} y2={fretY(5)} />)}
+          strokeWidth={firstFret === 1 && index === 0 ? 7 : 2} />)}
+        {position.map((_, index) => <line key={index} x1={stringX(index)} x2={stringX(index)} y1={fretY(0)} y2={fretY(5)} />)}
       </g>
-      {[...frettingFingers].filter(([, { from, to }]) => from !== to).map(([finger, { fret, from, to }]) => (
-        <line className="guitar-diagram-barre" key={finger} x1={stringX(from)} x2={stringX(to)}
-          y1={fretY(fret - firstFret + .5)} y2={fretY(fret - firstFret + .5)} />
-      ))}
-      {position.map(({ fret, finger }, index) => {
-        const x = stringX(index)
+      {[...frettingFingers].map(([finger, { fret, from, to }]) => {
+        const x = stringX(from)
+        const end = stringX(to)
         const y = fretY(fret - firstFret + .5)
         return (
-          <g key={index}>
-            {fret === null && <text className="guitar-diagram-note" x={x} y="18">×</text>}
-            {fret === 0 && <circle className="guitar-diagram-open" cx={x} cy="18" r="4.5" />}
-            {fret > 0 && <>
-              <circle className="guitar-diagram-dot" cx={x} cy={y} r="9.5" />
-              <text className="guitar-diagram-finger" x={x} y={y}>{finger}</text>
-            </>}
-            <text className="guitar-diagram-note" x={x} y="178">{strings[index]}</text>
+          <g key={finger}>
+            {from === to ? <circle className="guitar-diagram-dot" cx={x} cy={y} r="13" /> :
+              <line className="guitar-diagram-barre" x1={x} x2={end} y1={y} y2={y} />}
+            <text className="guitar-diagram-finger" x={(x + end) / 2} y={y}>{finger}</text>
           </g>
         )
+      })}
+      {position.map(({ fret, finger }, index) => {
+        const x = stringX(index)
+        return fret === null ? <text className="guitar-diagram-note" key={index} x={x} y={markerY}>×</text> :
+          <circle className={finger ? 'guitar-diagram-dot' : 'guitar-diagram-open'} key={index} cx={x} cy={markerY} r="5.4" />
       })}
     </svg>
   )
@@ -59,20 +58,19 @@ function ChordPositions({ chord }) {
   const [positionIndex, setPositionIndex] = useState(0)
   return (
     <section className="panel chord-library-detail" aria-labelledby="chord-library-selection">
-      <div className="chord-library-detail-heading">
-        <h2 id="chord-library-selection">{chord.symbol}</h2>
-        <p className="meta">{chord.name} · Afinación estándar</p>
+      <h2 id="chord-library-selection">{chord.symbol}</h2>
+      <div className="chord-library-positions" role="group" aria-label="Posiciones del acorde">
+        {chord.positions.length > 1 && <IconButton icon="chevronLeft" label="Posición anterior" className="chord-library-previous"
+          disabled={positionIndex === 0} onClick={() => setPositionIndex((index) => index - 1)} />}
+        <span role="status" className="chord-library-position-count">{positionIndex + 1} de {chord.positions.length}</span>
+        {chord.positions.length > 1 && <IconButton icon="chevronLeft" label="Posición siguiente" className="chord-library-next"
+          disabled={positionIndex === chord.positions.length - 1} onClick={() => setPositionIndex((index) => index + 1)} />}
       </div>
-      {chord.positions.length > 1 && (
-        <div className="chord-library-positions" role="group" aria-label="Posiciones del acorde">
-          {chord.positions.map((_, index) => (
-            <button className="button button-quiet" key={index} type="button" aria-pressed={positionIndex === index}
-              onClick={() => setPositionIndex(index)}>Posición {index + 1}</button>
-          ))}
-        </div>
-      )}
       <ChordDiagram symbol={chord.symbol} position={chord.positions[positionIndex]} />
-      <p className="meta chord-library-legend">× Apagada · ○ Al aire · 1–4 Dedos</p>
+      <div className="meta chord-library-legend">
+        <p>{chord.name} · Afinación estándar</p>
+        <p>× Apagada · ○ Al aire · ● Pisada · 1–4 Dedos</p>
+      </div>
     </section>
   )
 }
