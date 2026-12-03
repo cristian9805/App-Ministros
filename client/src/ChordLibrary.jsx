@@ -3,11 +3,13 @@ import ChordDialog, { ChordInstrumentSwitch } from './ChordDialog.jsx'
 import { findGuitarChordRoot, guitarChordRoots, searchGuitarChords } from './guitar-chords.js'
 import IconButton from './IconButton.jsx'
 import PageHeading from './PageHeading.jsx'
-import { useChordInstrument } from './useChordInstrument.js'
+import { useDefaultChordPiano } from './useDefaultChordPiano.js'
 
 export default function ChordLibrary() {
   const [query, setQuery] = useState('')
-  const [piano, chooseInstrument] = useChordInstrument()
+  const defaultPiano = useDefaultChordPiano()
+  const [instrumentChoice, chooseInstrument] = useState(null)
+  const piano = instrumentChoice ?? defaultPiano
   const [root, setRoot] = useState(null)
   const [selected, selectChord] = useState(null)
   const backButton = useRef(null)

@@ -767,6 +767,7 @@ test('registers a member with a chosen username and displays their first name', 
     assert.equal((await register({ ...account, username: 'mari bat' })).status, 422);
     assert.equal((await register({ ...account, username: 'Ana' })).status, 409);
     assert.equal((await register({ ...account, confirmation: 'incorrecta' })).status, 422);
+    assert.equal((await register({ ...account, position: 'Servicio escrito a mano' })).status, 422);
     assert.equal((await register(account, admin)).status, 409);
     const chatRoute = '/api/chat';
     const oldMessage = await (await app.request(chatRoute, { text: 'Antes del registro', clientId: 'b'.repeat(32) }, admin, origin)).json();
@@ -781,6 +782,7 @@ test('registers a member with a chosen username and displays their first name', 
     assert.equal(session.user.role, 'musician');
     assert.equal(session.user.name, 'Mariana');
     assert.equal(session.user.username, 'mari.bat_7');
+    assert.equal(session.user.position, 'Baterista');
     assert.equal(session.invited, true);
     const team = (await states(app, admin, true).next()).value.musicians;
     assert.deepEqual(team.find(({ id }) => id === session.user.id), { id: session.user.id, name: 'Mariana', role: 'Baterista' });
@@ -819,6 +821,60 @@ test('registers a member with a chosen username and displays their first name', 
     assert.deepEqual((await history()).messages.map(({ id }) => id), [next.id]);
     assert.equal((await app.request('/api/login', { username: 'Mariana López', password: testPassword }, undefined, origin)).status, 401);
     assert.equal((await app.login('cristian')).session.user.role, 'coordinator');
+  } finally {
+    await app.close();
+  }
+});
+
+test('keeps legacy musical positions and delivers administrator changes without modifying access', async (t) => {
+  const database = await fixture(t, [['cristian', 'coordinator'], ['director', 'coordinator'], ['ana', 'musician'], ['invitado', 'musician']]);
+  const previous = openDatabase(database);
+  try {
+    previous.exec(`
+      ALTER TABLE accounts DROP COLUMN musical_position;
+      INSERT INTO invited_members (account_id, position) VALUES ('ana', 'Piano y voz');
+    `);
+  } finally {
+    previous.close();
+  }
+  let app = await openApp(database);
+  try {
+    const { cookie: admin } = await app.login('cristian');
+    const { cookie: director } = await app.login('director');
+    const { cookie: ana, session } = await app.login('ana');
+    const { cookie: guest } = await app.login('invitado');
+    const change = (cookie, id, position) => app.request('/api/members/position', { id, position }, cookie, app.url);
+    assert.equal(session.user.position, 'Piano y voz');
+    assert.equal((await change(ana, 'ana', 'Bajista')).status, 403);
+    assert.equal((await change(director, 'ana', 'Bajista')).status, 403);
+    assert.equal((await change(admin, 'ana', 'Texto libre')).status, 422);
+
+    const stream = await app.request('/api/events', undefined, ana);
+    const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
+    try {
+      await readChatNotice(reader, 0);
+      assert.equal((await change(admin, 'ana', 'Tecladista')).status, 204);
+      let update = '';
+      while (!update.includes('"position":"Tecladista"')) {
+        const chunk = await reader.read();
+        assert.equal(chunk.done, false);
+        update += chunk.value;
+      }
+      assert.match(update, /event: account-access\ndata: /u);
+    } finally {
+      await reader.cancel();
+    }
+    assert.equal((await change(admin, 'invitado', 'Guitarrista')).status, 204);
+    const guestSession = await (await app.request('/api/session', undefined, guest)).json();
+    assert.equal(guestSession.user.position, 'Guitarrista');
+    assert.equal(guestSession.invited, false);
+    const roster = (await states(app, admin, true).next()).value.musicians;
+    assert.equal(roster.find(({ id }) => id === 'ana').role, 'Tecladista');
+    await app.close();
+    app = await openApp(database);
+    const after = (await app.login('ana')).session;
+    assert.equal(after.user.position, 'Tecladista');
+    assert.equal(after.user.role, 'musician');
   } finally {
     await app.close();
   }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { musicalPositions, usesPianoForChords } from '../../shared/musical-positions.js';
 import { runInNewContext } from 'node:vm';
 import { findGuitarChord, findGuitarChordRoot, guitarChordRoots, guitarChords, searchGuitarChords } from '../../client/src/guitar-chords.js';
 import { openLiveConnection } from '../../client/src/live-connection.js';
@@ -95,6 +96,13 @@ test('song symbols open the matching library chord without falling back to anoth
   assert.equal(findGuitarChord('B#'), findGuitarChord('C'));
   assert.equal(findGuitarChord('Cmaj11'), undefined);
   assert.equal(findGuitarChord('N.C.'), undefined);
+});
+
+test('defaults chords to piano for keyboard players and guitar for everyone else', () => {
+  assert.deepEqual(musicalPositions.filter(usesPianoForChords), ['Tecladista', 'Pianista']);
+  assert.equal(usesPianoForChords('PIANO y voz'), true);
+  assert.equal(usesPianoForChords('Teclados'), true);
+  assert.equal(usesPianoForChords(), false);
 });
 
 test('groups guitar variants by root and searches suffixes within the selected root', () => {

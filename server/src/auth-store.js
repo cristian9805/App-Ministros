@@ -24,7 +24,8 @@ export function createAuthStore(db) {
       name TEXT NOT NULL,
       role TEXT NOT NULL CHECK (role IN ('coordinator', 'musician')),
       salt TEXT NOT NULL,
-      password_hash TEXT NOT NULL
+      password_hash TEXT NOT NULL,
+      musical_position TEXT NOT NULL DEFAULT ''
     ) STRICT;
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY,
@@ -47,6 +48,16 @@ export function createAuthStore(db) {
   if (!accountColumns.includes('profile_photo')) {
     db.exec('ALTER TABLE accounts ADD COLUMN profile_photo BLOB');
   }
+  if (!accountColumns.includes('musical_position')) {
+    accountTransaction(() => {
+      db.exec(`
+        ALTER TABLE accounts ADD COLUMN musical_position TEXT NOT NULL DEFAULT '';
+        UPDATE accounts SET musical_position = COALESCE(
+          (SELECT position FROM invited_members WHERE account_id = accounts.id), ''
+        );
+      `);
+    });
+  }
   db.prepare("UPDATE accounts SET is_admin = 1, role = 'coordinator' WHERE id = ?").run(primaryAdministratorId);
   if (!db.prepare('PRAGMA table_info(invited_members)').all().some(({ name }) => name === 'login_name')) {
     db.exec('ALTER TABLE invited_members ADD COLUMN login_name TEXT');
@@ -65,7 +76,8 @@ export function createAuthStore(db) {
     SELECT accounts.* FROM invited_members JOIN accounts ON accounts.id = account_id WHERE login_name = ? AND deleted_at IS NULL
   `);
   const insertAccount = db.prepare(`
-    INSERT INTO accounts (id, name, role, salt, password_hash, is_admin) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
+    INSERT INTO accounts (id, name, role, salt, password_hash, is_admin, musical_position)
+    VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
   `);
   const saveSession = db.prepare('INSERT INTO sessions VALUES (?, ?, ?)');
   const findSession = db.prepare(`
@@ -75,32 +87,34 @@ export function createAuthStore(db) {
   `);
   const removeSession = db.prepare('DELETE FROM sessions WHERE token_hash = ?');
   const removeExpired = db.prepare('DELETE FROM sessions WHERE expires_at <= ?');
-  const insertMember = db.prepare('INSERT INTO invited_members (account_id, position, login_name) VALUES (?, ?, ?)');
+  const insertMember = db.prepare('INSERT INTO invited_members (account_id, login_name) VALUES (?, ?)');
   const memberLogin = db.prepare('SELECT login_name FROM invited_members WHERE account_id = ?');
+  const memberPosition = db.prepare('SELECT musical_position AS position FROM accounts WHERE id = ?');
   const findMember = db.prepare('SELECT 1 FROM invited_members WHERE account_id = ?');
   const findMusician = db.prepare("SELECT 1 FROM accounts WHERE id = ? AND role = 'musician' AND deleted_at IS NULL");
   const listMembers = db.prepare(`
-    SELECT accounts.id, accounts.name, invited_members.position
+    SELECT accounts.id, accounts.name, accounts.musical_position AS position
     FROM invited_members JOIN accounts ON accounts.id = invited_members.account_id
     WHERE accounts.role = 'musician' AND accounts.deleted_at IS NULL
     ORDER BY accounts.name, accounts.id
   `);
   const listAccounts = db.prepare(`
     SELECT accounts.id, accounts.name, accounts.role, is_admin AS isAdmin,
-      COALESCE(login_name, accounts.id) AS username, COALESCE(position, '') AS position
+      COALESCE(login_name, accounts.id) AS username, accounts.musical_position AS position
     FROM accounts LEFT JOIN invited_members ON accounts.id = account_id
     WHERE deleted_at IS NULL ORDER BY accounts.name COLLATE NOCASE, accounts.id
   `);
   const updateAccess = db.prepare('UPDATE accounts SET role = ?, is_admin = ? WHERE id = ?');
+  const updatePosition = db.prepare('UPDATE accounts SET musical_position = ? WHERE id = ? AND deleted_at IS NULL');
   const ensureMember = db.prepare('INSERT OR IGNORE INTO invited_members (account_id) VALUES (?)');
   const updatePassword = db.prepare('UPDATE accounts SET salt = ?, password_hash = ? WHERE id = ?');
   const readProfile = db.prepare(`
-    SELECT name, COALESCE(login_name, accounts.id) AS username, COALESCE(position, '') AS position, profile_photo AS photo
+    SELECT name, COALESCE(login_name, accounts.id) AS username, musical_position AS position, profile_photo AS photo
     FROM accounts LEFT JOIN invited_members ON accounts.id = account_id
     WHERE accounts.id = ? AND deleted_at IS NULL
   `);
   const saveProfilePhoto = db.prepare('UPDATE accounts SET profile_photo = ? WHERE id = ? AND deleted_at IS NULL');
-  const markDeleted = db.prepare("UPDATE accounts SET deleted_at = ?, is_admin = 0, name = '', salt = '', password_hash = '', profile_photo = NULL WHERE id = ?");
+  const markDeleted = db.prepare("UPDATE accounts SET deleted_at = ?, is_admin = 0, name = '', salt = '', password_hash = '', profile_photo = NULL, musical_position = '' WHERE id = ?");
   const removeMember = db.prepare('DELETE FROM invited_members WHERE account_id = ?');
   const removeAccountSessions = db.prepare('DELETE FROM sessions WHERE account_id = ?');
   const getSession = (token) => token ? findSession.get(hashToken(token), Date.now()) : undefined;
@@ -129,6 +143,7 @@ export function createAuthStore(db) {
     },
     saveProfilePhoto: (id, photo) => saveProfilePhoto.run(photo, id),
     isMember: (id) => Boolean(findMember.get(id)),
+    positionFor: (id) => memberPosition.get(id)?.position ?? '',
     hasMusician: (id) => Boolean(findMusician.get(id)),
     teamMembers: () => listMembers.all(),
     manageableMembers: () => listAccounts.all().map((account) => ({ ...account, isAdmin: Boolean(account.isAdmin) })),
@@ -145,6 +160,14 @@ export function createAuthStore(db) {
         // Una cuenta anterior al registro público también puede pasar a ser músico del equipo.
         ensureMember.run(id);
         return 'saved';
+      });
+    },
+    changeMemberPosition(token, id, position) {
+      return accountTransaction(() => {
+        const actor = getSession(token);
+        if (!actor) return 'unauthorized';
+        if (!actor.isAdmin) return 'forbidden';
+        return updatePosition.run(position, id).changes ? 'saved' : 'missing';
       });
     },
     async resetMemberPassword(token, id, password) {
@@ -188,8 +211,8 @@ export function createAuthStore(db) {
           return null;
         }
         const id = randomUUID();
-        insertAccount.run(id, name, 'musician', salt, key.toString('hex'), 0);
-        insertMember.run(id, position, username);
+        insertAccount.run(id, name, 'musician', salt, key.toString('hex'), 0, position);
+        insertMember.run(id, username);
         db.exec('COMMIT');
         return { id, name, role: 'musician' };
       } catch (error) {
@@ -203,7 +226,7 @@ export function createAuthStore(db) {
       const salt = randomBytes(16).toString('hex');
       const key = await deriveKey(password, salt, 64, scryptOptions);
       const admin = id === primaryAdministratorId;
-      return insertAccount.run(id, name, admin ? 'coordinator' : role, salt, key.toString('hex'), Number(admin)).changes > 0;
+      return insertAccount.run(id, name, admin ? 'coordinator' : role, salt, key.toString('hex'), Number(admin), '').changes > 0;
     },
     async authenticate(name, password) {
       const username = loginKey(name);

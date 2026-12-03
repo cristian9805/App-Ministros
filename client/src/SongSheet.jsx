@@ -4,7 +4,7 @@ import { findGuitarChord } from './guitar-chords.js'
 import IconButton from './IconButton.jsx'
 import { dismissWithMotion, motionAllowed } from './motion.js'
 import { keepScreenAwake } from './screen-wake-lock.js'
-import { useChordInstrument } from './useChordInstrument.js'
+import { useDefaultChordPiano } from './useDefaultChordPiano.js'
 
 const defaultZoom = 100
 const minimumZoom = 60
@@ -57,7 +57,7 @@ function legacyLayout(sections) {
 function AlignedChart({ layout, zoom, onZoom }) {
   const viewport = useRef(null)
   const [selectedChord, selectChord] = useState(null)
-  const [piano, chooseInstrument] = useChordInstrument()
+  const defaultPiano = useDefaultChordPiano()
   const currentZoom = useEffectEvent(() => zoom)
   // El gesto de zoom solo modifica la escala. La estructura de la partitura se mantiene.
   const columns = useMemo(() => layout.reduce((width, row) => Math.max(width, row.columns), 1), [layout])
@@ -65,7 +65,7 @@ function AlignedChart({ layout, zoom, onZoom }) {
     <div key={index}>
       {parts.length ? parts.map(({ text, chord }, partIndex) => chord && text !== 'N.C.' ? (
         <button type="button" className="aligned-chord" key={partIndex} aria-haspopup="dialog"
-          aria-label={`Ver diagrama de ${text}`} onClick={() => selectChord(text)}>{text}</button>
+          aria-label={`Ver diagrama de ${text}`} onClick={() => selectChord({ symbol: text })}>{text}</button>
       ) : (
         <span className={chord ? 'aligned-chord' : undefined} key={partIndex}>{text}</span>
       )) : '\u00a0'}
@@ -117,8 +117,9 @@ function AlignedChart({ layout, zoom, onZoom }) {
           {chart}
         </div>
       </div>
-      {selectedChord && <ChordDialog chord={findGuitarChord(selectedChord)} symbol={selectedChord} piano={piano}
-        onInstrumentChange={chooseInstrument} closeLabel="Volver a la canción" onClose={() => selectChord(null)} />}
+      {selectedChord && <ChordDialog chord={findGuitarChord(selectedChord.symbol)} symbol={selectedChord.symbol}
+        piano={selectedChord.piano ?? defaultPiano} onInstrumentChange={(piano) => selectChord({ ...selectedChord, piano })}
+        closeLabel="Volver a la canción" onClose={() => selectChord(null)} />}
     </>
   )
 }

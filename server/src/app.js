@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
+import { musicalPositions } from '../../shared/musical-positions.js';
 import { createAuthStore, firstName, primaryAdministratorId } from './auth-store.js';
 import { calendarCoverLimit, createCalendarStore } from './calendar-store.js';
 import { createChatStore } from './chat-store.js';
@@ -180,7 +181,8 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   }
 
   function teamRoster() {
-    const pilotMusicians = musicians.filter(({ id }) => auth.hasMusician(id));
+    const pilotMusicians = musicians.filter(({ id }) => auth.hasMusician(id))
+      .map((member) => ({ ...member, role: auth.positionFor(member.id) || member.role }));
     const registered = auth.teamMembers().filter(({ id }) => !pilotMusicianIds.has(id));
     return [...pilotMusicians, ...registered.map(({ position, ...member }) => ({ ...member, role: position || 'Músico' }))]
       .map((member) => ({ ...member, name: firstName(member.name) }));
@@ -354,7 +356,6 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     const { name, username, position, password, confirmation } = await readJson(request);
     if (auth.getSession(token)) throw new RequestError(409, 'Cierra sesión para crear otra cuenta.');
     const displayName = typeof name === 'string' ? name.trim().replace(/\s+/gu, ' ') : '';
-    const memberPosition = typeof position === 'string' ? position.trim() : '';
     const login = typeof username === 'string' ? username.trim().normalize('NFKC') : '';
     if (!/^[\p{L}\p{N}][\p{L}\p{N}._-]{2,31}$/u.test(login)) {
       throw new RequestError(422, 'Elige un usuario de 3 a 32 caracteres, con letras, números, punto, guion o guion bajo.');
@@ -362,19 +363,20 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     if (pilotMusicianIds.has(login.toLowerCase()) || login.toLowerCase() === 'cristian') {
       throw new RequestError(409, 'Ese usuario ya está reservado. Elige otro.');
     }
-    if (!/\p{L}/u.test(displayName) || displayName.length > 80 || !memberPosition || memberPosition.length > 60 ||
+    if (!musicalPositions.includes(position)) throw new RequestError(422, 'Selecciona un servicio musical de la lista.');
+    if (!/\p{L}/u.test(displayName) || displayName.length > 80 ||
         typeof password !== 'string' || password.trim().length < 8 || password.length > 128 || password !== confirmation) {
-      throw new RequestError(422, 'Revisa el nombre, la función y que las contraseñas coincidan y tengan al menos 8 caracteres.');
+      throw new RequestError(422, 'Revisa el nombre y que las contraseñas coincidan y tengan al menos 8 caracteres.');
     }
     if (pendingRegistrations >= 2) throw new RequestError(429, 'Hay otros registros en curso. Intenta en un momento.');
     pendingRegistrations++;
     try {
-      const user = await auth.registerMember({ name: displayName, username: login, position: memberPosition, password });
+      const user = await auth.registerMember({ name: displayName, username: login, position, password });
       if (!user) throw new RequestError(409, 'Ese usuario ya está en uso. Elige otro.');
       openSession(response, user, token);
       publish();
       notifyChat(chat.welcomeMessage(user.id));
-      chatPush.notifyMember(firstName(user.name), memberPosition).catch(() => console.warn('No se pudo notificar el ingreso del nuevo miembro.'));
+      chatPush.notifyMember(firstName(user.name), position).catch(() => console.warn('No se pudo notificar el ingreso del nuevo miembro.'));
       return sendJson(response, 201, bootstrap(user));
     } finally {
       pendingRegistrations--;
@@ -399,7 +401,8 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   function bootstrap(user) {
     const isCoordinator = user.role === 'coordinator';
     const invited = !isCoordinator && isInvited(user.id);
-    return { user: { ...user, isAdmin: Boolean(user.isAdmin), name: firstName(user.name), username: auth.usernameFor(user.id) }, invited, leader,
+    return { user: { ...user, isAdmin: Boolean(user.isAdmin), name: firstName(user.name),
+      username: auth.usernameFor(user.id), position: auth.positionFor(user.id) }, invited, leader,
       musicians: isCoordinator ? teamRoster() : [], tones: isCoordinator ? tones : [] };
   }
 
@@ -419,7 +422,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       return sendJson(response, 200, members);
     }
 
-    const { id, role, isAdmin, password, confirmation } = await readJson(request);
+    const { id, role, isAdmin, position, password, confirmation } = await readJson(request);
     if (typeof id !== 'string' || !id || id.length > 128) throw new RequestError(422, 'Selecciona un miembro válido.');
     let result;
     if (action === 'access') {
@@ -427,6 +430,9 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         throw new RequestError(422, 'Selecciona un rol válido.');
       }
       result = auth.changeMemberAccess(token, id, role, isAdmin);
+    } else if (action === 'position') {
+      if (!musicalPositions.includes(position)) throw new RequestError(422, 'Selecciona un servicio musical de la lista.');
+      result = auth.changeMemberPosition(token, id, position);
     } else if (action === 'password') {
       if (typeof password !== 'string' || password.trim().length < 8 || password.length > 128 || password !== confirmation) {
         throw new RequestError(422, 'Las contraseñas deben coincidir y tener al menos 8 caracteres.');
@@ -438,7 +444,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     if (result === 'unauthorized') throw new RequestError(401, 'Inicia sesión para continuar.');
     if (result === 'forbidden') throw new RequestError(403, 'Tu cuenta no tiene permiso para realizar esta acción.');
     if (result === 'missing') throw new RequestError(404, 'No se encontró el miembro.');
-    if (action === 'access') {
+    if (action === 'access' || action === 'position') {
       for (const [stream, sessionToken] of connections) {
         const current = auth.getSession(sessionToken);
         if (current?.id === id) sendToConnection(stream, accessEvent(current));
@@ -614,7 +620,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         return;
       }
 
-      const memberAction = method === 'POST' && /^\/api\/members\/(access|password|delete)$/u.exec(path)?.[1];
+      const memberAction = method === 'POST' && /^\/api\/members\/(access|position|password|delete)$/u.exec(path)?.[1];
       if (memberAction || (method === 'GET' && path === '/api/members')) {
         return await manageMembers(request, response, token, memberAction);
       }

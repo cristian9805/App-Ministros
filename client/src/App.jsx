@@ -6,6 +6,7 @@ import ChoiceGrid from './ChoiceGrid.jsx'
 import EventCalendar from './EventCalendar.jsx'
 import GroupChat from './GroupChat.jsx'
 import GuitarSongSheet from './GuitarSongSheet.jsx'
+import { MusicalPositionContext } from './useDefaultChordPiano.js'
 import IconButton from './IconButton.jsx'
 import LoginForm from './LoginForm.jsx'
 import PageHeading from './PageHeading.jsx'
@@ -497,8 +498,12 @@ export default function App() {
   if (!startupElapsed || (session === undefined && !error) || needsPermission) {
     return <StartupScreen needsPermission={needsPermission} onPermissionDecision={finishPermissionSetup} />
   }
-  if (session && !welcome) return <LiveApp key={`${session.user.id}:${session.user.role}:${session.user.isAdmin}`}
-    session={session} onSessionChange={setSession} />
+  if (session && !welcome) return (
+    <MusicalPositionContext value={session.user.position ?? ''}>
+      <LiveApp key={`${session.user.id}:${session.user.role}:${session.user.isAdmin}`}
+        session={session} onSessionChange={setSession} />
+    </MusicalPositionContext>
+  )
 
   return (
     <>

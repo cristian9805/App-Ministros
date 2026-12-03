@@ -125,7 +125,7 @@ export function useLiveService(userId, onSessionChange) {
       const next = JSON.parse(event.data)
       onSessionChange((current) => current && (current.user.id !== next.user.id ||
         current.user.role !== next.user.role || current.user.isAdmin !== next.user.isAdmin ||
-        current.invited !== next.invited) ? next : current)
+        current.user.position !== next.user.position || current.invited !== next.invited) ? next : current)
     }
 
     const closeConnection = openLiveConnection({

@@ -1,12 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { getMembers, updateMember } from './api.js'
 import { dialogExit, dismissWithMotion } from './motion.js'
+import MusicalPositionSelect from './MusicalPositionSelect.jsx'
 
 const roleLabels = { coordinator: 'Coordinador', musician: 'Músico' }
 
 function MemberEditor({ member, user, onSaved, onSessionChange }) {
   const [role, setRole] = useState(member.role)
   const [isAdmin, setIsAdmin] = useState(member.isAdmin)
+  const [position, setPosition] = useState(member.position)
   const deleteDialog = useRef(null)
   const dialogId = useId()
   const [deleteError, setDeleteError] = useState('')
@@ -46,6 +48,16 @@ function MemberEditor({ member, user, onSaved, onSessionChange }) {
 
   return (
     <div className="member-actions">
+      {user.isAdmin && (
+        <form onSubmit={(event) => {
+          event.preventDefault()
+          save('position', { position })
+        }}>
+          <MusicalPositionSelect value={position} onChange={(event) => setPosition(event.target.value)} disabled={busy} />
+          <button type="submit" className="button button-main"
+            disabled={busy || position === member.position}>Guardar servicio musical</button>
+        </form>
+      )}
       {member.canChangeAccess && (
         <form onSubmit={(event) => {
           event.preventDefault()
@@ -146,7 +158,7 @@ export default function MembersSettings({ defaultOpen, user, onSessionChange }) 
                   <small>@{member.username}{member.position && ` · ${member.position}`}</small>
                   <small>{roleLabels[member.role]}{member.isAdmin && ' · Administrador'}</small>
                 </div>
-                {(member.canChangeAccess || member.canResetPassword || member.canDelete) && (
+                {(user.isAdmin || member.canChangeAccess || member.canResetPassword || member.canDelete) && (
                   <button type="button" className="button button-quiet" aria-expanded={selected === member.id}
                     aria-label={`Editar a ${member.name}`} onClick={() => {
                       setSaved(false)

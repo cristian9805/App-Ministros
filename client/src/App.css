@@ -522,7 +522,8 @@ h1 { font-size: clamp(1.85rem, 5vw, 3.25rem); line-height: 1.08; letter-spacing:
 .login-form, .login-form label { display: grid; }
 .login-form { gap: 1rem; }
 .login-form label { gap: .35rem; font-weight: 650; }
-.login-form input {
+.musical-position-field { display: grid; gap: .35rem; font-weight: 650; }
+.login-form input, .musical-position-field select {
   width: 100%;
   min-height: 44px;
   padding: .55rem .75rem;
@@ -733,7 +734,7 @@ h1 { font-size: clamp(1.85rem, 5vw, 3.25rem); line-height: 1.08; letter-spacing:
   color: var(--muted);
   opacity: 1;
 }
-:root[data-theme="light"] :is(.login-form input, .member-password input, .setlist-search input, .editor-form :is(input, textarea):not([type="checkbox"]), .chat-compose textarea) {
+:root[data-theme="light"] :is(.login-form input, .musical-position-field select, .member-password input, .setlist-search input, .editor-form :is(input, textarea):not([type="checkbox"]), .chat-compose textarea) {
   background: var(--surface);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--field-border) 45%, transparent);
 }
