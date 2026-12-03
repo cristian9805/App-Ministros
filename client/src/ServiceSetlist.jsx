@@ -207,24 +207,26 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
                     {song.artist && <small>{song.artist}</small>}
                   </span>
                 </button>
-                {selected && <span className="badge success setlist-projection-status">En pantalla</span>}
-                <div className="setlist-controls">
-                  <IconButton icon="heart" label={`Marcar como favorita: ${song.title}`} className="setlist-favorite"
-                    aria-pressed={favorites.has(id)} onClick={(event) => toggleFavorite(id, event.currentTarget.querySelector('svg'))} />
-                  {!readOnly && <>
-                    <IconButton icon="project" label={`Proyectar ${song.title}`} disabled={busy || !service || selected} onClick={() => act('song', { songId: id })} />
-                    {!filtering && <IconButton icon="grip" label={`Reordenar ${song.title}`} className="button-quiet setlist-grip"
-                      disabled={disabled || Boolean(optimisticOrder) || sectionIds.length < 2}
-                      aria-keyshortcuts="ArrowUp ArrowDown"
-                      onPointerDown={(event) => start(event, index)} onPointerMove={follow}
-                      onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}
-                      onKeyDown={(event) => {
-                        const step = { ArrowUp: -1, ArrowDown: 1 }[event.key]
-                        if (step === undefined || drag) return
-                        event.preventDefault()
-                        move(index, index + step)
-                      }} />}
-                  </>}
+                <div className="setlist-actions">
+                  <div className="setlist-controls">
+                    <IconButton icon="heart" label={`Marcar como favorita: ${song.title}`} className="setlist-favorite"
+                      aria-pressed={favorites.has(id)} onClick={(event) => toggleFavorite(id, event.currentTarget.querySelector('svg'))} />
+                    {!readOnly && <>
+                      <IconButton icon="project" label={`Proyectar ${song.title}`} disabled={busy || !service || selected} onClick={() => act('song', { songId: id })} />
+                      {!filtering && <IconButton icon="grip" label={`Reordenar ${song.title}`} className="button-quiet setlist-grip"
+                        disabled={disabled || Boolean(optimisticOrder) || sectionIds.length < 2}
+                        aria-keyshortcuts="ArrowUp ArrowDown"
+                        onPointerDown={(event) => start(event, index)} onPointerMove={follow}
+                        onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}
+                        onKeyDown={(event) => {
+                          const step = { ArrowUp: -1, ArrowDown: 1 }[event.key]
+                          if (step === undefined || drag) return
+                          event.preventDefault()
+                          move(index, index + step)
+                        }} />}
+                    </>}
+                  </div>
+                  {selected && <span className="badge success setlist-projection-status">En pantalla</span>}
                 </div>
               </li>
             )
