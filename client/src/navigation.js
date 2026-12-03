@@ -1,6 +1,7 @@
 export const navigationViews = [
   { id: 'home', label: 'Inicio' },
   { id: 'list', label: 'Canciones' },
+  { id: 'chords', label: 'Acordes' },
   { id: 'events', label: 'Eventos' },
   { id: 'chat', label: 'Chat' },
 ]

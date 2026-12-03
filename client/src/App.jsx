@@ -26,6 +26,7 @@ import './App.css'
 
 // La pantalla de proyección no descarga el editor hasta que el coordinador lo abre.
 const SongEditor = lazy(() => import('./SongEditor.jsx'))
+const ChordLibrary = lazy(() => import('./ChordLibrary.jsx'))
 
 const startupMinimumMs = 2000
 const sessionTimeoutMs = 10000
@@ -273,7 +274,7 @@ function LiveApp({ session, onSessionChange }) {
   const [error, setError] = useState('')
   const [view, setView] = useState(() => {
     const requested = new URLSearchParams(window.location.search).get('view')
-    return ['chat', 'members'].includes(requested) ? requested : 'home'
+    return ['chat', 'chords', 'members'].includes(requested) ? requested : 'home'
   })
   const layout = useRef(null)
   const previousView = useRef(view)
@@ -391,6 +392,10 @@ function LiveApp({ session, onSessionChange }) {
           <GroupChat key={chatHistoryFloor} user={session.user} connected={connected} chatVersion={chatVersion}
             readId={chatReadId} onHistoryCleared={applyChatHistoryFloor}
             onSessionChange={onSessionChange} onRead={markChatRead} />
+        ) : view === 'chords' ? (
+          <Suspense fallback={<p className="meta" role="status">Cargando biblioteca de acordes.</p>}>
+            <ChordLibrary />
+          </Suspense>
         ) : !snapshot ? (
           <>{!homePage && <PageHeading title={view === 'events' ? 'Eventos' : 'Canciones'} />}
             <section className="panel waiting"><p role="status">Esperando conexión con el servidor.</p></section></>
