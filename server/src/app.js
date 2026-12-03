@@ -256,6 +256,8 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     return `event: account-access\ndata: ${JSON.stringify(bootstrap(user))}\n\n`;
   }
 
+  const heartbeatEvent = 'event: heartbeat\ndata: alive\n\n';
+
   function publish(heartbeat = false) {
     let state;
     let catalog;
@@ -266,7 +268,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         connections.delete(response);
         response.end();
       }
-      else if (heartbeat) sendToConnection(response, ': conexión activa\n\n');
+      else if (heartbeat) sendToConnection(response, heartbeatEvent);
       else {
         state ??= snapshot();
         const visible = isTeamMember(user) ? (catalog ??= sharedCatalog())[user.role] : undefined;
@@ -288,7 +290,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     const catalog = isTeamMember(user) ? sharedCatalog()[user.role] : undefined;
     const chatStatus = catalog
       ? `event: chat-history\ndata: ${chat.hiddenThrough(user.id)}\n\nevent: chat\ndata: ${chat.latestIncomingId(user.id)}\n\n` : '';
-    sendToConnection(response, `retry: 1000\n${stateEvent(state, user, catalog)}${accessEvent(user)}${chatStatus}${catalog ? calendarNotice : ''}`);
+    sendToConnection(response, `retry: 1000\n\n${heartbeatEvent}${stateEvent(state, user, catalog)}${accessEvent(user)}${chatStatus}${catalog ? calendarNotice : ''}`);
   }
 
   function coordinatorCatalog() {

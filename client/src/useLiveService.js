@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { getChatMessages, getSession } from './api.js'
+import { openLiveConnection } from './live-connection.js'
 import { mergeLiveSnapshot } from './live-snapshot.js'
 
 function parseMessageId(value) {
@@ -81,11 +82,7 @@ export function useLiveService(userId, onSessionChange) {
   }
 
   useEffect(() => {
-    const controller = new AbortController()
-    const { signal } = controller
-    let events
-    let reconnect
-    let checkingSession = false
+    let sessionCheck
 
     function receiveChat(event) {
       const id = parseMessageId(event.data)
@@ -96,53 +93,54 @@ export function useLiveService(userId, onSessionChange) {
     function receiveSnapshot(event) {
       // Cada mensaje contiene el estado vigente para el rol y puede reemplazar el anterior.
       const next = JSON.parse(event.data)
+      sessionCheck?.abort()
       setSnapshot((previous) => mergeLiveSnapshot(previous, next))
       setConnected(true)
     }
 
-    async function handleDisconnect(event) {
-      if (signal.aborted) return
+    async function handleDisconnect(hasNetwork) {
       // Conserva la última canción y su posición mientras se restablece la conexión.
       setConnected(false)
-      // Si una respuesta HTTP cerró el canal, el navegador ya no reintenta por sí solo.
-      if (event.currentTarget.readyState === EventSource.CLOSED) {
-        clearTimeout(reconnect)
-        reconnect = setTimeout(connect, 2000)
+      if (!hasNetwork) {
+        sessionCheck?.abort()
+        return
       }
-      if (checkingSession) return
+      if (sessionCheck && !sessionCheck.signal.aborted) return
 
-      checkingSession = true
+      const check = new AbortController()
+      sessionCheck = check
+      const timeout = setTimeout(() => check.abort(), 8_000)
       try {
-        const session = await getSession(signal)
-        if (!signal.aborted && session.user.id !== userId) onSessionChange(session)
+        const session = await getSession(check.signal)
+        if (!check.signal.aborted && session.user.id !== userId) onSessionChange(session)
       } catch (error) {
-        if (!signal.aborted && error.status === 401) onSessionChange(null)
+        if (!check.signal.aborted && error.status === 401) onSessionChange(null)
       } finally {
-        checkingSession = false
+        clearTimeout(timeout)
+        if (sessionCheck === check) sessionCheck = undefined
       }
     }
 
-    function connect() {
-      if (signal.aborted) return
-      events = new EventSource('/api/events')
-      events.addEventListener('account-access', (event) => {
-        const next = JSON.parse(event.data)
-        onSessionChange((current) => current && (current.user.id !== next.user.id ||
-          current.user.role !== next.user.role || current.user.isAdmin !== next.user.isAdmin ||
-          current.invited !== next.invited) ? next : current)
-      })
-      events.addEventListener('chat-history', (event) => applyChatHistoryFloor(parseMessageId(event.data)))
-      events.addEventListener('chat', receiveChat)
-      events.addEventListener('calendar', () => setCalendarVersion((version) => version + 1))
-      events.onmessage = receiveSnapshot
-      events.onerror = handleDisconnect
+    function receiveAccess(event) {
+      const next = JSON.parse(event.data)
+      onSessionChange((current) => current && (current.user.id !== next.user.id ||
+        current.user.role !== next.user.role || current.user.isAdmin !== next.user.isAdmin ||
+        current.invited !== next.invited) ? next : current)
     }
 
-    connect()
+    const closeConnection = openLiveConnection({
+      onSnapshot: receiveSnapshot,
+      onDisconnect: handleDisconnect,
+      listeners: {
+        'account-access': receiveAccess,
+        'chat-history': (event) => applyChatHistoryFloor(parseMessageId(event.data)),
+        chat: receiveChat,
+        calendar: () => setCalendarVersion((version) => version + 1),
+      },
+    })
     return () => {
-      controller.abort()
-      clearTimeout(reconnect)
-      events.close()
+      closeConnection()
+      sessionCheck?.abort()
     }
   }, [applyChatHistoryFloor, userId, onSessionChange])
 

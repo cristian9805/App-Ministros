@@ -620,7 +620,7 @@ test('notifies an open musician connection about calendar changes and reconnects
     let id;
     let revision;
     try {
-      await readLiveNotice(reader, notice);
+      assert.match(await readLiveNotice(reader, notice), /event: heartbeat\ndata: alive\n\n/u);
       const created = await app.request(endpoint, event, coordinator);
       assert.equal(created.status, 201);
       ({ id, revision } = await created.json());

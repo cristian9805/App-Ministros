@@ -2,9 +2,78 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
+import { openLiveConnection } from '../../client/src/live-connection.js';
 import { mergeLiveSnapshot } from '../../client/src/live-snapshot.js';
 import { formatSongKey, toSharpTone } from '../../client/src/song-key.js';
 import { filterSongIds, songSearchTerms } from '../../client/src/song-search.js';
+
+test('recovers a silent live stream and resumes immediately when the browser goes online', ({ mock }) => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const network = new EventTarget();
+  network.navigator = { onLine: true };
+  const sources = [];
+  const snapshots = [];
+  const disconnects = [];
+  let calendarChanges = 0;
+  const close = openLiveConnection({
+    onSnapshot: ({ data }) => snapshots.push(data),
+    onDisconnect: (hasNetwork) => disconnects.push(hasNetwork),
+    listeners: { calendar: () => { calendarChanges++; } },
+  }, {
+    network,
+    createSource() {
+      const source = new EventTarget();
+      source.close = () => { source.closed = true; };
+      sources.push(source);
+      return source;
+    },
+  });
+
+  const first = sources[0];
+  first.dispatchEvent(new Event('heartbeat'));
+  first.onmessage({ data: 'primera canción' });
+  mock.timers.tick(15_000);
+  first.dispatchEvent(new Event('heartbeat'));
+  mock.timers.tick(39_999);
+  assert.equal(first.closed, undefined);
+  mock.timers.tick(1);
+  assert.equal(first.closed, true);
+  assert.deepEqual(disconnects, [true]);
+  assert.deepEqual(snapshots, ['primera canción']);
+  mock.timers.tick(1_000);
+  const connecting = sources[1];
+  connecting.dispatchEvent(new Event('heartbeat'));
+  mock.timers.tick(8_000);
+  assert.equal(connecting.closed, true);
+  mock.timers.tick(2_000);
+  const failed = sources[2];
+  failed.onerror();
+  failed.onerror();
+  assert.deepEqual(disconnects, [true, true, true]);
+  assert.equal(failed.closed, true);
+
+  network.navigator.onLine = false;
+  network.dispatchEvent(new Event('offline'));
+  mock.timers.tick(20_000);
+  assert.equal(sources.length, 3);
+  assert.equal(disconnects.at(-1), false);
+  network.navigator.onLine = true;
+  network.dispatchEvent(new Event('online'));
+  const restored = sources[3];
+  first.onmessage({ data: 'evento viejo' });
+  restored.onmessage({ data: 'canción vigente' });
+  restored.dispatchEvent(new Event('calendar'));
+  assert.deepEqual(snapshots, ['primera canción', 'canción vigente']);
+  assert.equal(calendarChanges, 1);
+  restored.onerror();
+  mock.timers.tick(1_000);
+  assert.equal(sources.length, 5);
+  close();
+  network.dispatchEvent(new Event('online'));
+  mock.timers.tick(40_000);
+  assert.equal(sources.length, 5);
+  assert.equal(sources[4].closed, true);
+});
 
 test('finds songs by title and artist without changing the service order', () => {
   const songs = new Map([
