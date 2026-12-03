@@ -146,14 +146,16 @@ h1 { font-size: clamp(1.85rem, 5vw, 3.25rem); line-height: 1.08; letter-spacing:
   box-shadow: none;
 }
 .musician-standby .standby { background: var(--accent); color: var(--on-accent); }
-:root[data-theme="light"] :is(.button-main, .banner-primary) {
-  background: linear-gradient(145deg, var(--light-gradient-start), var(--light-gradient-stop));
-  color: var(--accent);
+:root[data-theme="light"] .banner-primary {
+  background: var(--accent);
+  color: var(--on-accent);
 }
-:root[data-theme="light"] :is(.button-main, .banner-primary):hover:enabled {
-  background: linear-gradient(145deg, var(--surface-selected), var(--light-gradient-stop));
-  color: var(--accent-hover);
+:root[data-theme="light"] .banner-primary:hover:enabled { background: var(--accent-hover); }
+:root[data-theme="light"] .badge:is(.live, .success) {
+  background: var(--accent);
+  color: var(--on-accent);
 }
+:root[data-theme="light"] .badge.neutral { background: var(--surface-selected); }
 :root[data-theme="light"] :is(.login-panel, .setlist-entry) {
   background: var(--light-panel-gradient);
 }
@@ -588,6 +590,9 @@ h1 { font-size: clamp(1.85rem, 5vw, 3.25rem); line-height: 1.08; letter-spacing:
   color: var(--gold);
 }
 .choice-grid-original small { font-size: .65rem; line-height: 1.05; }
+:root[data-theme="light"] :is(.choice-grid-content .choice-grid-original.button, .badge.setlist-tone) {
+  background: var(--light-tone-surface);
+}
 .setlist-panel { display: grid; gap: 1rem; }
 .setlist-empty { color: var(--muted); }
 .view-switch {
@@ -723,6 +728,10 @@ h1 { font-size: clamp(1.85rem, 5vw, 3.25rem); line-height: 1.08; letter-spacing:
 .login-form input::placeholder, .setlist-search input::placeholder, .editor-form :is(input, textarea)::placeholder {
   color: var(--muted);
   opacity: 1;
+}
+:root[data-theme="light"] :is(.login-form input, .member-password input, .setlist-search input, .editor-form :is(input, textarea):not([type="checkbox"]), .chat-compose textarea) {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--field-border) 45%, transparent);
 }
 .editor-form textarea { resize: vertical; font-family: ui-monospace, monospace; }
 .editor-form .error { margin: 0; }
