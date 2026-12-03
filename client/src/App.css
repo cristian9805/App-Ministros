@@ -679,6 +679,7 @@ h1 { font-size: clamp(1.85rem, 5vw, 3.25rem); line-height: 1.08; letter-spacing:
   white-space: nowrap;
 }
 .setlist-actions { display: grid; justify-items: center; gap: .3rem; margin-inline-start: auto; }
+.setlist-song-manage + .setlist-actions { justify-items: end; }
 .setlist-controls { position: relative; z-index: 1; display: flex; gap: .15rem; }
 .setlist-projection-status { white-space: nowrap; }
 .remove-dialog.setlist-actions-dialog { width: min(18rem, calc(100% - 2rem)); padding: .75rem; overflow-wrap: anywhere; }
