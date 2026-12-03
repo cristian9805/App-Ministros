@@ -409,7 +409,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   async function manageMembers(request, response, token, action) {
     const user = auth.getSession(token);
     if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
-    if (!user.isAdmin && (user.role !== 'coordinator' || (action && action !== 'access'))) {
+    if (!user.isAdmin && (user.role !== 'coordinator' || (action && !['access', 'update'].includes(action)))) {
       throw new RequestError(403, 'Tu cuenta no tiene permiso para realizar esta acción.');
     }
     if (!action) {
@@ -425,26 +425,40 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     const { id, role, isAdmin, position, password, confirmation } = await readJson(request);
     if (typeof id !== 'string' || !id || id.length > 128) throw new RequestError(422, 'Selecciona un miembro válido.');
     let result;
-    if (action === 'access') {
-      if (!['coordinator', 'musician'].includes(role) || (isAdmin !== undefined && typeof isAdmin !== 'boolean')) {
-        throw new RequestError(422, 'Selecciona un rol válido.');
-      }
-      result = auth.changeMemberAccess(token, id, role, isAdmin);
-    } else if (action === 'position') {
-      if (!musicalPositions.includes(position)) throw new RequestError(422, 'Selecciona un servicio musical de la lista.');
-      result = auth.changeMemberPosition(token, id, position);
-    } else if (action === 'password') {
-      if (typeof password !== 'string' || password.trim().length < 8 || password.length > 128 || password !== confirmation) {
-        throw new RequestError(422, 'Las contraseñas deben coincidir y tener al menos 8 caracteres.');
-      }
-      result = await auth.resetMemberPassword(token, id, password);
-    } else {
+    const changes = {};
+    if (action === 'delete') {
       result = auth.deleteMember(token, id);
+    } else {
+      const editingAll = action === 'update';
+      const editsRole = action === 'access' || (editingAll && (role !== undefined || isAdmin !== undefined));
+      const editsPosition = action === 'position' || (editingAll && position !== undefined);
+      const editsPassword = action === 'password' || (editingAll && (password !== undefined || confirmation !== undefined));
+      if (!editsRole && !editsPosition && !editsPassword) throw new RequestError(422, 'Selecciona un cambio para guardar.');
+      if (editsRole) {
+        const needsRole = action === 'access' || role !== undefined;
+        if ((needsRole && !['coordinator', 'musician'].includes(role)) ||
+            (isAdmin !== undefined && typeof isAdmin !== 'boolean')) {
+          throw new RequestError(422, 'Selecciona un rol válido.');
+        }
+        Object.assign(changes, { role, isAdmin });
+      }
+      if (editsPosition) {
+        if (!musicalPositions.includes(position)) throw new RequestError(422, 'Selecciona un servicio musical de la lista.');
+        changes.position = position;
+      }
+      if (editsPassword) {
+        if (typeof password !== 'string' || password.trim().length < 8 ||
+            password.length > 128 || password !== confirmation) {
+          throw new RequestError(422, 'Las contraseñas deben coincidir y tener al menos 8 caracteres.');
+        }
+        changes.password = password;
+      }
+      result = await auth.changeMemberDetails(token, id, changes);
     }
     if (result === 'unauthorized') throw new RequestError(401, 'Inicia sesión para continuar.');
     if (result === 'forbidden') throw new RequestError(403, 'Tu cuenta no tiene permiso para realizar esta acción.');
     if (result === 'missing') throw new RequestError(404, 'No se encontró el miembro.');
-    if (action === 'access' || action === 'position') {
+    if (changes.role !== undefined || changes.isAdmin !== undefined || changes.position !== undefined) {
       for (const [stream, sessionToken] of connections) {
         const current = auth.getSession(sessionToken);
         if (current?.id === id) sendToConnection(stream, accessEvent(current));
@@ -620,7 +634,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         return;
       }
 
-      const memberAction = method === 'POST' && /^\/api\/members\/(access|position|password|delete)$/u.exec(path)?.[1];
+      const memberAction = method === 'POST' && /^\/api\/members\/(access|position|password|update|delete)$/u.exec(path)?.[1];
       if (memberAction || (method === 'GET' && path === '/api/members')) {
         return await manageMembers(request, response, token, memberAction);
       }

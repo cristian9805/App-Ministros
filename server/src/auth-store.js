@@ -147,41 +147,38 @@ export function createAuthStore(db) {
     hasMusician: (id) => Boolean(findMusician.get(id)),
     teamMembers: () => listMembers.all(),
     manageableMembers: () => listAccounts.all().map((account) => ({ ...account, isAdmin: Boolean(account.isAdmin) })),
-    changeMemberAccess(token, id, role, admin) {
-      return accountTransaction(() => {
-        const actor = getSession(token);
-        if (!actor) return 'unauthorized';
-        if (actor.role !== 'coordinator' && !actor.isAdmin) return 'forbidden';
-        if (admin !== undefined && !actor.isAdmin) return 'forbidden';
-        const target = findAccount.get(id);
-        if (!target || target.deleted_at !== null) return 'missing';
-        if ((target.is_admin && !actor.isAdmin) || id === primaryAdministratorId || id === actor.id) return 'forbidden';
-        updateAccess.run(role, admin === undefined ? target.is_admin : Number(admin), id);
-        // Una cuenta anterior al registro público también puede pasar a ser músico del equipo.
-        ensureMember.run(id);
-        return 'saved';
-      });
-    },
-    changeMemberPosition(token, id, position) {
-      return accountTransaction(() => {
+    async changeMemberDetails(token, id, { role, isAdmin, position, password }) {
+      const accessChanged = role !== undefined || isAdmin !== undefined;
+      let credentials;
+      if (password !== undefined) {
         const actor = getSession(token);
         if (!actor) return 'unauthorized';
         if (!actor.isAdmin) return 'forbidden';
-        return updatePosition.run(position, id).changes ? 'saved' : 'missing';
-      });
-    },
-    async resetMemberPassword(token, id, password) {
-      if (!getSession(token)?.isAdmin) return 'forbidden';
-      const salt = randomBytes(16).toString('hex');
-      const key = await deriveKey(password, salt, 64, scryptOptions);
+        const salt = randomBytes(16).toString('hex');
+        const key = await deriveKey(password, salt, 64, scryptOptions);
+        credentials = [salt, key.toString('hex')];
+      }
       return accountTransaction(() => {
         const actor = getSession(token);
         if (!actor) return 'unauthorized';
-        if (!actor.isAdmin || (id === primaryAdministratorId && actor.id !== id)) return 'forbidden';
+        if (!actor.isAdmin && (actor.role !== 'coordinator' || isAdmin !== undefined ||
+            position !== undefined || credentials)) return 'forbidden';
         const target = findAccount.get(id);
         if (!target || target.deleted_at !== null) return 'missing';
-        updatePassword.run(salt, key.toString('hex'), id);
-        revokeAccountSessions(id);
+        if (accessChanged && ((target.is_admin && !actor.isAdmin) ||
+            id === primaryAdministratorId || id === actor.id)) return 'forbidden';
+        if (credentials && id === primaryAdministratorId && actor.id !== id) return 'forbidden';
+
+        if (accessChanged) {
+          updateAccess.run(role ?? target.role, isAdmin === undefined ? target.is_admin : Number(isAdmin), id);
+          // Una cuenta anterior al registro público también puede pasar a ser músico del equipo.
+          ensureMember.run(id);
+        }
+        if (position !== undefined) updatePosition.run(position, id);
+        if (credentials) {
+          updatePassword.run(...credentials, id);
+          revokeAccountSessions(id);
+        }
         return 'saved';
       });
     },

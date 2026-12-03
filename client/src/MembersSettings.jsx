@@ -9,11 +9,20 @@ function MemberEditor({ member, user, onSaved, onSessionChange }) {
   const [role, setRole] = useState(member.role)
   const [isAdmin, setIsAdmin] = useState(member.isAdmin)
   const [position, setPosition] = useState(member.position)
+  const [password, setPassword] = useState('')
+  const [confirmation, setConfirmation] = useState('')
   const deleteDialog = useRef(null)
   const dialogId = useId()
   const [deleteError, setDeleteError] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const changes = {
+    ...(member.canChangeAccess && role !== member.role && { role }),
+    ...(member.canChangeAccess && user.isAdmin && isAdmin !== member.isAdmin && { isAdmin }),
+    ...(user.isAdmin && position !== member.position && { position }),
+    ...(member.canResetPassword && (password || confirmation) && { password, confirmation }),
+  }
+  const hasChanges = Object.keys(changes).length > 0
 
   async function save(action, details) {
     if (busy) return
@@ -24,7 +33,7 @@ function MemberEditor({ member, user, onSaved, onSessionChange }) {
     reportError('')
     try {
       await updateMember(action, member.id, details)
-      if (action === 'password' && member.id === user.id) onSessionChange(null)
+      if (details?.password && member.id === user.id) onSessionChange(null)
       else if (deleting) {
         const dialog = deleteDialog.current
         dismissWithMotion(dialog, dialogExit, () => {
@@ -48,21 +57,14 @@ function MemberEditor({ member, user, onSaved, onSessionChange }) {
 
   return (
     <div className="member-actions">
-      {user.isAdmin && (
-        <form onSubmit={(event) => {
-          event.preventDefault()
-          save('position', { position })
-        }}>
-          <MusicalPositionSelect value={position} onChange={(event) => setPosition(event.target.value)} disabled={busy} />
-          <button type="submit" className="button button-main"
-            disabled={busy || position === member.position}>Guardar servicio musical</button>
-        </form>
-      )}
-      {member.canChangeAccess && (
-        <form onSubmit={(event) => {
-          event.preventDefault()
-          save('access', { role, ...(user.isAdmin && { isAdmin }) })
-        }}>
+      <form onSubmit={(event) => {
+        event.preventDefault()
+        if (hasChanges) save('update', changes)
+      }}>
+        {user.isAdmin && (
+          <MusicalPositionSelect value={position} onChange={(event) => setPosition(event.target.value)} disabled={busy} required={false} />
+        )}
+        {member.canChangeAccess && (
           <fieldset disabled={busy}>
             <legend>Rol en el equipo</legend>
             {Object.entries(roleLabels).map(([value, label]) => (
@@ -72,26 +74,21 @@ function MemberEditor({ member, user, onSaved, onSessionChange }) {
             {user.isAdmin && <label><input type="checkbox" checked={isAdmin}
               onChange={(event) => setIsAdmin(event.target.checked)} /> Administrador</label>}
           </fieldset>
-          <button type="submit" className="button button-main"
-            disabled={busy || (role === member.role && isAdmin === member.isAdmin)}>Guardar roles</button>
-        </form>
-      )}
-      {member.canResetPassword && (
-        <details>
-          <summary>Cambiar contraseña</summary>
-          <form className="member-password" onSubmit={(event) => {
-            event.preventDefault()
-            const data = new FormData(event.currentTarget)
-            save('password', { password: data.get('password'), confirmation: data.get('confirmation') })
-          }}>
-            <label>Nueva contraseña<input type="password" name="password" autoComplete="new-password"
-              disabled={busy} minLength={8} maxLength={128} required /></label>
-            <label>Repite la contraseña<input type="password" name="confirmation" autoComplete="new-password"
-              disabled={busy} minLength={8} maxLength={128} required /></label>
-            <button type="submit" className="button button-main" disabled={busy}>Cambiar contraseña</button>
-          </form>
-        </details>
-      )}
+        )}
+        {member.canResetPassword && (
+          <details>
+            <summary>Cambiar contraseña</summary>
+            <div className="member-password">
+              <label>Nueva contraseña<input type="password" name="password" autoComplete="new-password"
+                disabled={busy} value={password} onChange={(event) => setPassword(event.target.value)} maxLength={128} /></label>
+              <label>Repite la contraseña<input type="password" name="confirmation" autoComplete="new-password"
+                disabled={busy} value={confirmation} onChange={(event) => setConfirmation(event.target.value)} maxLength={128} /></label>
+            </div>
+          </details>
+        )}
+        <button type="submit" className="button button-main" disabled={busy || !hasChanges}>Guardar cambios</button>
+        {error && <p className="error" role="alert">{error}</p>}
+      </form>
       {member.canDelete && (
         <>
           <button type="button" className="button button-danger" disabled={busy} onClick={() => {
@@ -115,7 +112,6 @@ function MemberEditor({ member, user, onSaved, onSessionChange }) {
           </dialog>
         </>
       )}
-      {error && <p className="error" role="alert">{error}</p>}
     </div>
   )
 }

@@ -880,6 +880,39 @@ test('keeps legacy musical positions and delivers administrator changes without 
   }
 });
 
+test('saves all changes together and rejects the entire member edit if one change is invalid or forbidden', async (t) => {
+  const database = await fixture(t, [['cristian', 'coordinator'], ['director', 'coordinator'], ['ana', 'musician']]);
+  const app = await openApp(database);
+  try {
+    const { cookie: admin } = await app.login('cristian');
+    const { cookie: director } = await app.login('director');
+    const { cookie: ana } = await app.login('ana');
+    const edits = { id: 'ana', role: 'coordinator', isAdmin: true, position: 'Tecladista',
+      password: 'ClaveNueva-42', confirmation: 'ClaveNueva-42' };
+    const save = (body, cookie = admin) => app.request('/api/members/update', body, cookie, app.url);
+    assert.equal((await save({ id: 'ana' })).status, 422);
+    assert.equal((await save({ ...edits, confirmation: 'Incorrecta' })).status, 422);
+    assert.equal((await save({ id: 'ana', role: 'coordinator', position: 'Pianista' }, director)).status, 403);
+    const before = (await (await app.request('/api/session', undefined, ana)).json()).user;
+    assert.equal(before.position, '');
+    assert.equal(before.role, 'musician');
+    assert.equal(before.isAdmin, false);
+    assert.equal((await save(edits)).status, 204);
+    assert.equal((await app.request('/api/session', undefined, ana)).status, 401);
+    const login = await app.request('/api/login', { username: 'ana', password: edits.password });
+    assert.equal(login.status, 200);
+    const { user } = await login.json();
+    assert.equal(user.role, 'coordinator');
+    assert.equal(user.isAdmin, true);
+    assert.equal(user.position, 'Tecladista');
+    assert.equal((await save({ id: 'cristian', position: 'Bajista' })).status, 204);
+    const self = (await (await app.request('/api/session', undefined, admin)).json()).user;
+    assert.equal(self.position, 'Bajista');
+  } finally {
+    await app.close();
+  }
+});
+
 test('assigns team and administrator roles separately and restricts account removal and password resets', async (t) => {
   const database = await fixture(t, [['cristian', 'coordinator'], ['ana', 'musician'], ['daniel', 'musician']]);
   const app = await openApp(database);
