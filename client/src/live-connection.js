@@ -1,5 +1,6 @@
-const firstRetry = 500
-const maximumRetry = 3_000
+const fastRetry = 500
+const fastAttemptCount = 5
+const steadyRetry = 3_000
 const openingLimit = 5_000
 const silenceLimit = 40_000
 
@@ -10,7 +11,8 @@ export function openLiveConnection({ onSnapshot, onDisconnect, listeners }, {
   let source = null
   let retryTimer
   let silenceTimer
-  let retryDelay = firstRetry
+  let recoveryAttempts = 0
+  let nextAttemptAt = 0
 
   function closeSource() {
     clearTimeout(silenceTimer)
@@ -30,8 +32,16 @@ export function openLiveConnection({ onSnapshot, onDisconnect, listeners }, {
     const hasNetwork = network.navigator.onLine !== false
     onDisconnect(hasNetwork)
     if (!hasNetwork) return
-    retryTimer = setTimeout(connect, retryDelay)
-    retryDelay = Math.min(retryDelay * 2, maximumRetry)
+    const delay = recoveryAttempts ? nextAttemptAt - Date.now() : fastRetry
+    if (delay > 0) retryTimer = setTimeout(connectForRecovery, delay)
+    else connectForRecovery()
+  }
+
+  function connectForRecovery() {
+    recoveryAttempts++
+    const interval = recoveryAttempts < fastAttemptCount ? fastRetry : steadyRetry
+    nextAttemptAt = Date.now() + interval
+    connect(recoveryAttempts <= fastAttemptCount ? fastRetry : steadyRetry)
   }
 
   function watch(limit) {
@@ -39,7 +49,7 @@ export function openLiveConnection({ onSnapshot, onDisconnect, listeners }, {
     silenceTimer = setTimeout(retry, limit)
   }
 
-  function connect() {
+  function connect(responseLimit = openingLimit) {
     clearTimeout(retryTimer)
     if (network.navigator.onLine === false) return
     closeSource()
@@ -47,7 +57,7 @@ export function openLiveConnection({ onSnapshot, onDisconnect, listeners }, {
     source = connection
     let watchHeartbeat = false
     let receivedSnapshot = false
-    watch(openingLimit)
+    watch(responseLimit)
 
     function current(handle) {
       return (event) => {
@@ -57,7 +67,7 @@ export function openLiveConnection({ onSnapshot, onDisconnect, listeners }, {
 
     connection.onerror = current(retry)
     connection.onmessage = current((event) => {
-      retryDelay = firstRetry
+      recoveryAttempts = 0
       receivedSnapshot = true
       // Los servidores anteriores solo enviaban comentarios de mantenimiento invisibles al cliente.
       if (watchHeartbeat) watch(silenceLimit)
@@ -72,8 +82,8 @@ export function openLiveConnection({ onSnapshot, onDisconnect, listeners }, {
   }
 
   function online() {
-    retryDelay = firstRetry
-    connect()
+    recoveryAttempts = 0
+    connectForRecovery()
   }
 
   network.addEventListener('offline', offline)
