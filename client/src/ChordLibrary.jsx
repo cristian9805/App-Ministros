@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { findGuitarChordRoot, guitarChordRoots, searchGuitarChords } from './guitar-chords.js'
 import IconButton from './IconButton.jsx'
+import { dialogExit, dismissWithMotion, isDialogBackdropClick } from './motion.js'
 import PageHeading from './PageHeading.jsx'
 import PianoChord from './PianoChord.jsx'
 import './ChordLibrary.css'
@@ -78,6 +79,43 @@ function ChordPositions({ chord }) {
   )
 }
 
+function ChordDialog({ chord, piano, instrumentSwitch, onClose }) {
+  const dialog = useRef(null)
+
+  useLayoutEffect(() => {
+    const element = dialog.current
+    element.showModal()
+    return () => element.close()
+  }, [])
+
+  function dismiss() {
+    const element = dialog.current
+    if (!element.open || element.hasAttribute('data-dismissing')) return
+    const { opacity, transform } = getComputedStyle(element)
+    dismissWithMotion(element, [{ opacity, transform }, dialogExit[1]], () => {
+      element.close()
+      onClose()
+    })
+  }
+
+  return (
+    <dialog ref={dialog} className="song-editor detail-dialog chord-detail-dialog" aria-labelledby="chord-library-selection"
+      onCancel={(event) => {
+        event.preventDefault()
+        dismiss()
+      }}
+      onClick={(event) => {
+        if (isDialogBackdropClick(event)) dismiss()
+      }}>
+      <div className="panel-header chord-dialog-header">
+        {instrumentSwitch}
+        <IconButton icon="close" label="Volver a las variantes" onClick={dismiss} />
+      </div>
+      {piano ? <PianoChord chord={chord} /> : <ChordPositions chord={chord} />}
+    </dialog>
+  )
+}
+
 export default function ChordLibrary() {
   const [query, setQuery] = useState('')
   const [piano, setPiano] = useState(() => {
@@ -86,6 +124,7 @@ export default function ChordLibrary() {
   const [root, setRoot] = useState(null)
   const [selected, selectChord] = useState(null)
   const backButton = useRef(null)
+  const trigger = useRef(null)
   const results = useMemo(() => searchGuitarChords(query, root), [query, root])
   const exactRoot = !root && findGuitarChordRoot(query)
   const matchingRoots = new Set(results.map((chord) => chord.root))
@@ -95,7 +134,7 @@ export default function ChordLibrary() {
   useLayoutEffect(() => {
     window.scrollTo(0, 0)
     backButton.current?.focus({ preventScroll: true })
-  }, [root, selected])
+  }, [root])
 
   function openRoot(symbol) {
     if (exactRoot) setQuery('')
@@ -111,48 +150,56 @@ export default function ChordLibrary() {
     }
   }
 
-  function goBack() {
-    if (selected) selectChord(null)
-    else {
-      setQuery('')
-      setRoot(null)
-    }
+  function closeChord() {
+    selectChord(null)
+    trigger.current?.focus({ preventScroll: true })
   }
+
+  const instrumentSwitch = (
+    <div className="view-switch" role="group" aria-label="Instrumento" data-secondary={piano}>
+      <button type="button" className="view-switch-option" aria-pressed={!piano} onClick={() => chooseInstrument(false)}>Guitarra</button>
+      <button type="button" className="view-switch-option" aria-pressed={piano} onClick={() => chooseInstrument(true)}>Piano</button>
+    </div>
+  )
 
   return (
     <section className="chord-library" aria-labelledby="chord-library-title">
       <PageHeading id="chord-library-title" title={root ? `Acordes de ${root}` : 'Acordes'}>
-        {root && <IconButton ref={backButton} icon="chevronLeft"
-          label={selected ? 'Volver a las variantes' : 'Volver a las notas'} onClick={goBack} />}
+        {root && <IconButton ref={backButton} icon="chevronLeft" label="Volver a las notas" onClick={() => {
+          setQuery('')
+          setRoot(null)
+        }} />}
       </PageHeading>
-      <div className="view-switch" role="group" aria-label="Instrumento" data-secondary={piano}>
-        <button type="button" className="view-switch-option" aria-pressed={!piano} onClick={() => chooseInstrument(false)}>Guitarra</button>
-        <button type="button" className="view-switch-option" aria-pressed={piano} onClick={() => chooseInstrument(true)}>Piano</button>
-      </div>
-      {selected ? (piano ? <PianoChord chord={selected} /> : <ChordPositions key={selected.symbol} chord={selected} />) : (
-        <div className="chord-library-search">
-          <div className="setlist-search" role="search" aria-label="Biblioteca de acordes">
-            <input type="search" aria-label={root ? 'Buscar una variante' : 'Buscar una nota o acorde'}
-              placeholder={root ? `Buscar variante de ${root}` : 'Buscar nota o acorde'}
-              value={query} onChange={(event) => setQuery(event.target.value)} />
-          </div>
-          {items.length ? (
-            <ul className={`chord-library-results ${root ? 'chord-library-variants' : 'chord-library-roots'}`}
-              aria-label={root ? `Variantes de ${root}` : 'Notas raíz'}>
-              {items.map((item) => {
-                const description = item.name ?? item.flat
-                return (
-                  <li key={item.symbol}>
-                    <button className="button button-quiet" type="button" onClick={() => root ? selectChord(item) : openRoot(item.symbol)}>
-                      <strong>{item.symbol}</strong>{description && <small>{description}</small>}
-                    </button>
-                  </li>
-                )
-              })}
-            </ul>
-          ) : <p className="meta" role="status">No se encontraron acordes para esa búsqueda.</p>}
+      {instrumentSwitch}
+      <div className="chord-library-search">
+        <div className="setlist-search" role="search" aria-label="Biblioteca de acordes">
+          <input type="search" aria-label={root ? 'Buscar una variante' : 'Buscar una nota o acorde'}
+            placeholder={root ? `Buscar variante de ${root}` : 'Buscar nota o acorde'}
+            value={query} onChange={(event) => setQuery(event.target.value)} />
         </div>
-      )}
+        {items.length ? (
+          <ul className={`chord-library-results ${root ? 'chord-library-variants' : 'chord-library-roots'}`}
+            aria-label={root ? `Variantes de ${root}` : 'Notas raíz'}>
+            {items.map((item) => {
+              const description = item.name ?? item.flat
+              return (
+                <li key={item.symbol}>
+                  <button className="button button-quiet" type="button" aria-haspopup={root ? 'dialog' : undefined} onClick={(event) => {
+                    if (root) {
+                      trigger.current = event.currentTarget
+                      selectChord(item)
+                    } else openRoot(item.symbol)
+                  }}>
+                    <strong>{item.symbol}</strong>{description && <small>{description}</small>}
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        ) : <p className="meta" role="status">No se encontraron acordes para esa búsqueda.</p>}
+      </div>
+      {selected && <ChordDialog key={selected.symbol} chord={selected} piano={piano}
+        instrumentSwitch={instrumentSwitch} onClose={closeChord} />}
     </section>
   )
 }

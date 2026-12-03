@@ -59,6 +59,10 @@
 .guitar-diagram-dot { fill: var(--accent); }
 .guitar-diagram-finger { fill: var(--on-accent); font-size: 14px; }
 .chord-library-legend { text-align: center; }
+.chord-detail-dialog { width: min(36rem, calc(100% - 2rem)); }
+.chord-dialog-header { padding: .75rem 1rem 0; flex-wrap: nowrap; }
+.chord-dialog-header .view-switch { width: min(100%, 12rem); }
+body:has(.chord-detail-dialog[open]) { overflow: hidden; }
 .piano-chord-detail { width: min(100%, 36rem); }
 .piano-keyboard { display: block; width: 100%; max-width: 28rem; max-height: 10rem; height: auto; }
 .piano-key-white { fill: #f7f9fc; stroke: #627083; }
