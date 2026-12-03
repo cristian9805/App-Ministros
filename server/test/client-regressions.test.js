@@ -29,12 +29,12 @@ test('guitar diagrams play the advertised notes in standard tuning', () => {
     ])].sort((a, b) => a - b);
     const signatures = new Set();
     assert.ok(positions.length, symbol);
-    if (positions.some((position) => position.some(({ fret }) => fret === 0))) {
-      assert.ok(positions[0].some(({ fret }) => fret === 0), `${symbol} muestra primero una posición abierta`);
-    }
+    const openFlags = positions.map((position) => Number(position.some(({ fret }) => fret === 0)));
+    assert.deepEqual(openFlags, openFlags.toSorted((a, b) => b - a), `${symbol} muestra primero las posiciones abiertas`);
     for (const position of positions) {
       assert.equal(position.length, 6, symbol);
-      signatures.add(position.map(({ fret }) => fret ?? 'x').join(','));
+      const signature = position.map(({ fret }) => fret ?? 'x').join(',');
+      signatures.add(signature);
       const sounding = position.flatMap(({ fret, finger }, index) => {
         assert.ok(fret === null || Number.isInteger(fret) && fret >= 0, symbol);
         assert.ok(fret > 0 ? finger >= 1 && finger <= 4 : finger === 0, `${symbol}, cuerda ${6 - index}`);
@@ -44,7 +44,7 @@ test('guitar diagrams play the advertised notes in standard tuning', () => {
       const fretted = position.flatMap(({ fret }) => fret > 0 ? [fret] : []);
       assert.ok(Math.max(...fretted) - Math.min(...fretted) <= 4, `${symbol} cabe en cinco trastes`);
       // La posición abierta de C7 omite la quinta justa y conserva la tercera y la séptima.
-      const required = symbol === 'C7' && position[5].fret === 0 ? expected.filter((pitch) => pitch !== notes.indexOf('G')) : expected;
+      const required = symbol === 'C7' && signature === 'x,3,2,3,1,0' ? expected.filter((pitch) => pitch !== notes.indexOf('G')) : expected;
       assert.deepEqual([...pitches].sort((a, b) => a - b), required, symbol);
       assert.equal(notes[Math.min(...sounding) % 12], bass, symbol);
       for (const finger of [1, 2, 3, 4]) {
@@ -69,6 +69,8 @@ test('finds guitar chords by symbol, equivalent flats and Spanish chord name', (
   assert.equal(searchGuitarChords('C mayor')[0].symbol, 'C');
   assert.equal(searchGuitarChords('D/G♭')[0].symbol, 'D/F#');
   assert.equal(searchGuitarChords('Cadd9')[0].positions[0][1].fret, 3);
+  assert.equal(searchGuitarChords('Cadd9')[0].positions.filter((position) => position.some(({ fret }) => fret === 0)).length, 3);
+  assert.ok(searchGuitarChords('F#m7')[0].positions[0].some(({ fret }) => fret === 0));
   assert.deepEqual(searchGuitarChords('texto sin acorde'), []);
 });
 
