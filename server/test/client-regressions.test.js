@@ -5,6 +5,7 @@ import { runInNewContext } from 'node:vm';
 import { findGuitarChordRoot, guitarChordRoots, guitarChords, searchGuitarChords } from '../../client/src/guitar-chords.js';
 import { openLiveConnection } from '../../client/src/live-connection.js';
 import { mergeLiveSnapshot } from '../../client/src/live-snapshot.js';
+import { isBlackPianoKey, pianoChordNotes } from '../../client/src/piano-chords.js';
 import { formatSongKey, toSharpTone } from '../../client/src/song-key.js';
 import { filterSongIds, songSearchTerms } from '../../client/src/song-search.js';
 
@@ -28,6 +29,9 @@ test('guitar diagrams play the advertised notes in standard tuning', () => {
     ])].sort((a, b) => a - b);
     const signatures = new Set();
     assert.ok(positions.length, symbol);
+    if (positions.some((position) => position.some(({ fret }) => fret === 0))) {
+      assert.ok(positions[0].some(({ fret }) => fret === 0), `${symbol} muestra primero una posición abierta`);
+    }
     for (const position of positions) {
       assert.equal(position.length, 6, symbol);
       signatures.add(position.map(({ fret }) => fret ?? 'x').join(','));
@@ -79,6 +83,26 @@ test('groups guitar variants by root and searches suffixes within the selected r
   assert.equal(variants.length, searchGuitarChords('', 'B').length);
   assert.equal(searchGuitarChords('m7', 'C')[0].symbol, 'Cm7');
   assert.deepEqual(searchGuitarChords('Bm7', 'C'), []);
+});
+
+test('shows piano keys and the lowest note for every chord in the library', () => {
+  const tuning = [40, 45, 50, 55, 59, 64];
+  for (const chord of guitarChords) {
+    const guitarPitches = chord.positions[0].flatMap(({ fret }, index) => fret === null ? [] : [tuning[index] + fret]);
+    const notes = pianoChordNotes(chord);
+    const pianoPitches = notes.map(({ pitch }) => pitch);
+    const pitchClasses = new Set(pianoPitches.map((pitch) => pitch % 12));
+    assert.ok(guitarPitches.every((pitch) => pitchClasses.has(pitch % 12)), chord.symbol);
+    assert.equal(pianoPitches[0] % 12, Math.min(...guitarPitches) % 12, chord.symbol);
+    assert.ok(pianoPitches.every((pitch, index) => index === 0 || pitch > pianoPitches[index - 1]), chord.symbol);
+  }
+
+  const notesFor = (symbol) => pianoChordNotes(searchGuitarChords(symbol)[0]);
+  assert.deepEqual(notesFor('C').map(({ name }) => name), ['C', 'E', 'G']);
+  assert.deepEqual(notesFor('Cm7').map(({ name }) => name), ['C', 'E♭', 'G', 'B♭']);
+  assert.deepEqual(notesFor('C/E'), [{ pitch: 64, name: 'E', bass: true }, { pitch: 67, name: 'G' }, { pitch: 72, name: 'C' }]);
+  assert.ok(notesFor('C7#9').some(({ name, pitch }) => name === 'D♯' && isBlackPianoKey(pitch)));
+  assert.ok(notesFor('Cadd9').every(({ pitch }) => !isBlackPianoKey(pitch)));
 });
 
 test('recovers a silent live stream and resumes immediately when the browser goes online', ({ mock }) => {

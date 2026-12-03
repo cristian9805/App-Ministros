@@ -2,12 +2,14 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { findGuitarChordRoot, guitarChordRoots, searchGuitarChords } from './guitar-chords.js'
 import IconButton from './IconButton.jsx'
 import PageHeading from './PageHeading.jsx'
+import PianoChord from './PianoChord.jsx'
 import './ChordLibrary.css'
 
 const fretLines = [0, 1, 2, 3, 4]
 const stringX = (index) => 32.5 + index * 27
 const fretY = (index) => 12 + index * 37
 const markerY = 222
+const instrumentStorageKey = 'ministros.chords.instrument'
 
 function ChordDiagram({ symbol, position }) {
   const fretted = position.filter(({ fret }) => fret > 0).map(({ fret }) => fret)
@@ -56,6 +58,7 @@ function ChordDiagram({ symbol, position }) {
 
 function ChordPositions({ chord }) {
   const [positionIndex, setPositionIndex] = useState(0)
+  const position = chord.positions[positionIndex]
   return (
     <section className="panel chord-library-detail" aria-labelledby="chord-library-selection">
       <h2 id="chord-library-selection">{chord.symbol}</h2>
@@ -66,9 +69,9 @@ function ChordPositions({ chord }) {
         {chord.positions.length > 1 && <IconButton icon="chevronLeft" label="Posición siguiente" className="chord-library-next"
           disabled={positionIndex === chord.positions.length - 1} onClick={() => setPositionIndex((index) => index + 1)} />}
       </div>
-      <ChordDiagram symbol={chord.symbol} position={chord.positions[positionIndex]} />
+      <ChordDiagram symbol={chord.symbol} position={position} />
       <div className="meta chord-library-legend">
-        <p>{chord.name} · Afinación estándar</p>
+        <p>{chord.name} · {position.some(({ fret }) => fret === 0) ? 'Posición abierta' : 'Afinación estándar'}</p>
         <p>× Apagada · ○ Al aire · ● Pisada · 1–4 Dedos</p>
       </div>
     </section>
@@ -77,6 +80,9 @@ function ChordPositions({ chord }) {
 
 export default function ChordLibrary() {
   const [query, setQuery] = useState('')
+  const [piano, setPiano] = useState(() => {
+    try { return localStorage.getItem(instrumentStorageKey) === 'piano' } catch { return false }
+  })
   const [root, setRoot] = useState(null)
   const [selected, selectChord] = useState(null)
   const backButton = useRef(null)
@@ -96,6 +102,15 @@ export default function ChordLibrary() {
     setRoot(symbol)
   }
 
+  function chooseInstrument(showPiano) {
+    setPiano(showPiano)
+    try {
+      localStorage.setItem(instrumentStorageKey, showPiano ? 'piano' : 'guitar')
+    } catch {
+      // La biblioteca sigue disponible si el navegador bloquea el almacenamiento.
+    }
+  }
+
   function goBack() {
     if (selected) selectChord(null)
     else {
@@ -110,7 +125,11 @@ export default function ChordLibrary() {
         {root && <IconButton ref={backButton} icon="chevronLeft"
           label={selected ? 'Volver a las variantes' : 'Volver a las notas'} onClick={goBack} />}
       </PageHeading>
-      {selected ? <ChordPositions key={selected.symbol} chord={selected} /> : (
+      <div className="view-switch" role="group" aria-label="Instrumento" data-secondary={piano}>
+        <button type="button" className="view-switch-option" aria-pressed={!piano} onClick={() => chooseInstrument(false)}>Guitarra</button>
+        <button type="button" className="view-switch-option" aria-pressed={piano} onClick={() => chooseInstrument(true)}>Piano</button>
+      </div>
+      {selected ? (piano ? <PianoChord chord={selected} /> : <ChordPositions key={selected.symbol} chord={selected} />) : (
         <div className="chord-library-search">
           <div className="setlist-search" role="search" aria-label="Biblioteca de acordes">
             <input type="search" aria-label={root ? 'Buscar una variante' : 'Buscar una nota o acorde'}
