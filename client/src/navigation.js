@@ -3,9 +3,8 @@ export const navigationViews = [
   { id: 'list', label: 'Canciones' },
   { id: 'events', label: 'Eventos' },
   { id: 'chat', label: 'Chat' },
-  { id: 'settings', label: 'Ajustes' },
 ]
 
 export function quickNavIndex(view) {
-  return Math.max(0, navigationViews.findIndex(({ id }) => id === (view === 'members' ? 'settings' : view)))
+  return navigationViews.findIndex(({ id }) => id === view)
 }

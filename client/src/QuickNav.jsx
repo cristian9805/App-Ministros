@@ -11,9 +11,10 @@ export default function QuickNav({ view, onNavigate, unreadCount }) {
   const previousUnreadCount = useRef(unreadCount)
 
   useLayoutEffect(() => {
-    const direction = Math.sign(activeIndex - previousIndex.current)
+    const from = previousIndex.current
     previousIndex.current = activeIndex
-    if (!direction || !motionAllowed()) return
+    if (from < 0 || activeIndex < 0 || from === activeIndex || !motionAllowed()) return
+    const direction = Math.sign(activeIndex - from)
 
     // El contenedor se desplaza en CSS mientras la línea cambia de ancho.
     const stretch = underline.current?.animate?.([
@@ -41,10 +42,10 @@ export default function QuickNav({ view, onNavigate, unreadCount }) {
 
   return (
     <nav className="quick-nav" aria-label="Accesos rápidos">
-      <div className="quick-nav-inner" style={{ '--active-index': activeIndex }}>
-        <div className="quick-nav-indicator" aria-hidden="true">
+      <div className="quick-nav-inner" style={{ '--nav-count': navigationViews.length, '--active-index': activeIndex }}>
+        {activeIndex >= 0 && <div className="quick-nav-indicator" aria-hidden="true">
           <span ref={underline} />
-        </div>
+        </div>}
         {navigationViews.map(({ id, label }) => {
           const unread = id === 'chat' ? unreadCount : 0
           return (

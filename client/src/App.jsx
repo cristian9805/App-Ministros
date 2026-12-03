@@ -282,7 +282,9 @@ function LiveApp({ session, onSessionChange }) {
     const from = previousView.current
     previousView.current = view
     if (from === view || !motionAllowed()) return
-    const direction = Math.sign(quickNavIndex(view) - quickNavIndex(from))
+    const fromIndex = quickNavIndex(from)
+    const toIndex = quickNavIndex(view)
+    const direction = fromIndex < 0 || toIndex < 0 ? 0 : Math.sign(toIndex - fromIndex)
 
     // Solo la navegación anima la vista. Los cambios del servicio en vivo se muestran al instante.
     const transition = layout.current?.animate?.([
@@ -364,24 +366,27 @@ function LiveApp({ session, onSessionChange }) {
   }
 
   const homePage = canUseMusic && view === 'home'
+  const settingsOpen = view === 'settings' || (view === 'members' && canNavigate)
 
   return (
     <>
       <Header showBrandName={false}>
-        <span className={`connection ${connected ? 'online' : ''}`} role="status">
-          {connected ? 'Conectado' : (snapshot ? 'Reconectando…' : 'Conectando…')}
-        </span>
+        <div className="topbar-actions">
+          <span className={`connection ${connected ? 'online' : ''}`} role="status">
+            {connected ? 'Conectado' : (snapshot ? 'Reconectando…' : 'Conectando…')}
+          </span>
+          <IconButton icon="settings" label="Ajustes" className="button-quiet topbar-settings"
+            aria-current={settingsOpen ? 'page' : undefined} onClick={() => navigate('settings')} />
+        </div>
       </Header>
       <main ref={layout} className={`layout${canNavigate ? ' layout-with-nav' : ''}${isCoordinator ? '' : ' musician-layout'}`}>
         {homePage && <PageHeading title="Inicio" />}
         {error && <p className="error" role="alert">{error}</p>}
-        {view === 'settings' || (view === 'members' && canNavigate) ? (
+        {settingsOpen ? (
           <Settings user={session.user} invited={session.invited} openMembers={view === 'members'} onSessionChange={onSessionChange}
             signingOut={pending} onSignOut={signOut} onBack={canNavigate ? undefined : () => navigate('home')} />
         ) : !canNavigate ? (
-          <><PageHeading title="Sin convocatoria">
-            <button type="button" className="button button-quiet" onClick={() => navigate('settings')}>Ajustes</button>
-          </PageHeading><p className="panel waiting">Tu cuenta no está convocada para este servicio.</p></>
+          <><PageHeading title="Sin convocatoria" /><p className="panel waiting">Tu cuenta no está convocada para este servicio.</p></>
         ) : view === 'chat' ? (
           <GroupChat key={chatHistoryFloor} user={session.user} connected={connected} chatVersion={chatVersion}
             readId={chatReadId} onHistoryCleared={applyChatHistoryFloor}
@@ -408,7 +413,7 @@ function LiveApp({ session, onSessionChange }) {
             calendarVersion={calendarVersion} onSessionChange={onSessionChange} />
         )}
       </main>
-      {canNavigate && <QuickNav view={view === 'members' ? 'settings' : view} onNavigate={navigate} unreadCount={unreadCount} />}
+      {canNavigate && <QuickNav view={view} onNavigate={navigate} unreadCount={unreadCount} />}
     </>
   )
 }
