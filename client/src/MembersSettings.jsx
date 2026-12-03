@@ -1,16 +1,18 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { getMembers, updateMember } from './api.js'
-import { dialogExit, dismissWithMotion } from './motion.js'
+import IconButton from './IconButton.jsx'
+import { dialogExit, dismissWithMotion, isDialogBackdropClick } from './motion.js'
 import MusicalPositionSelect from './MusicalPositionSelect.jsx'
 
 const roleLabels = { coordinator: 'Coordinador', musician: 'Músico' }
 
-function MemberEditor({ member, user, onSaved, onSessionChange }) {
+function MemberEditor({ member, user, onClose, onSaved, onSessionChange }) {
   const [role, setRole] = useState(member.role)
   const [isAdmin, setIsAdmin] = useState(member.isAdmin)
   const [position, setPosition] = useState(member.position)
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
+  const editor = useRef(null)
   const deleteDialog = useRef(null)
   const dialogId = useId()
   const [deleteError, setDeleteError] = useState('')
@@ -24,8 +26,28 @@ function MemberEditor({ member, user, onSaved, onSessionChange }) {
   }
   const hasChanges = Object.keys(changes).length > 0
 
+  useLayoutEffect(() => {
+    const element = editor.current
+    element.showModal()
+    return () => element.close()
+  }, [])
+
+  function closeEditor(onDismissed) {
+    const element = editor.current
+    if (!element?.open || element.hasAttribute('data-dismissing')) return
+    const { opacity, transform } = getComputedStyle(element)
+    dismissWithMotion(element, [{ opacity, transform }, dialogExit[1]], () => {
+      element.close()
+      onDismissed()
+    })
+  }
+
+  function dismiss() {
+    if (!busy) closeEditor(onClose)
+  }
+
   async function save(action, details) {
-    if (busy) return
+    if (busy || editor.current.hasAttribute('data-dismissing')) return
     const deleting = action === 'delete'
     if (deleting && deleteDialog.current.hasAttribute('data-dismissing')) return
     const reportError = deleting ? setDeleteError : setError
@@ -38,9 +60,9 @@ function MemberEditor({ member, user, onSaved, onSessionChange }) {
         const dialog = deleteDialog.current
         dismissWithMotion(dialog, dialogExit, () => {
           dialog?.close()
-          onSaved()
+          closeEditor(onSaved)
         })
-      } else onSaved()
+      } else closeEditor(onSaved)
     } catch (failure) {
       if (failure.status === 401) onSessionChange(null)
       else reportError(failure.message)
@@ -56,63 +78,77 @@ function MemberEditor({ member, user, onSaved, onSessionChange }) {
   }
 
   return (
-    <div className="member-actions">
-      <form onSubmit={(event) => {
+    <dialog ref={editor} className="song-editor detail-dialog member-editor-dialog" aria-labelledby={`${dialogId}-editor`}
+      onCancel={(event) => {
         event.preventDefault()
-        if (hasChanges) save('update', changes)
+        dismiss()
+      }}
+      onClick={(event) => {
+        if (isDialogBackdropClick(event)) dismiss()
       }}>
-        {user.isAdmin && (
-          <MusicalPositionSelect value={position} onChange={(event) => setPosition(event.target.value)} disabled={busy} required={false} />
+      <div className="panel-header">
+        <h2 id={`${dialogId}-editor`}>{member.name}</h2>
+        <IconButton icon="close" label="Cerrar edición" disabled={busy} onClick={dismiss} />
+      </div>
+      <div className="member-actions">
+        <form onSubmit={(event) => {
+          event.preventDefault()
+          if (hasChanges) save('update', changes)
+        }}>
+          {user.isAdmin && (
+            <MusicalPositionSelect value={position} onChange={(event) => setPosition(event.target.value)} disabled={busy} required={false} />
+          )}
+          {member.canChangeAccess && (
+            <fieldset disabled={busy}>
+              <legend>Rol en el equipo</legend>
+              {Object.entries(roleLabels).map(([value, label]) => (
+                <label key={value}><input type="radio" name="member-role" checked={role === value}
+                  onChange={() => setRole(value)} /> {label}</label>
+              ))}
+              {user.isAdmin && <label><input type="checkbox" checked={isAdmin}
+                onChange={(event) => setIsAdmin(event.target.checked)} /> Administrador</label>}
+            </fieldset>
+          )}
+          {member.canResetPassword && (
+            <details>
+              <summary>Cambiar contraseña</summary>
+              <div className="member-password">
+                <label>Nueva contraseña<input type="password" name="password" autoComplete="new-password"
+                  disabled={busy} value={password} onChange={(event) => setPassword(event.target.value)} maxLength={128} /></label>
+                <label>Repite la contraseña<input type="password" name="confirmation" autoComplete="new-password"
+                  disabled={busy} value={confirmation} onChange={(event) => setConfirmation(event.target.value)} maxLength={128} /></label>
+              </div>
+            </details>
+          )}
+          <button type="submit" className="button button-main" disabled={busy || !hasChanges}>Guardar cambios</button>
+          {error && <p className="error" role="alert">{error}</p>}
+        </form>
+        {member.canDelete && (
+          <>
+            <button type="button" className="button button-danger" disabled={busy} onClick={() => {
+              setDeleteError('')
+              deleteDialog.current.showModal()
+            }}>Eliminar cuenta</button>
+            <dialog ref={deleteDialog} className="remove-dialog" aria-labelledby={dialogId} aria-describedby={`${dialogId}-message`}
+              onCancel={(event) => {
+                event.preventDefault()
+                event.stopPropagation()
+                cancelDelete()
+              }}>
+              <h2 id={dialogId}>¿Eliminar cuenta?</h2>
+              <p id={`${dialogId}-message`}><strong>{member.name}</strong> perderá el acceso y se cerrarán sus sesiones.</p>
+              {deleteError && <p className="error" role="alert">{deleteError}</p>}
+              <div className="editor-actions">
+                <button type="button" className="button button-quiet" disabled={busy} onClick={cancelDelete} autoFocus>Cancelar</button>
+                <button type="button" className="button button-danger" disabled={busy} onClick={() => save('delete')}>
+                  {busy ? 'Eliminando…' : 'Eliminar cuenta'}
+                </button>
+              </div>
+            </dialog>
+          </>
         )}
-        {member.canChangeAccess && (
-          <fieldset disabled={busy}>
-            <legend>Rol en el equipo</legend>
-            {Object.entries(roleLabels).map(([value, label]) => (
-              <label key={value}><input type="radio" name="member-role" checked={role === value}
-                onChange={() => setRole(value)} /> {label}</label>
-            ))}
-            {user.isAdmin && <label><input type="checkbox" checked={isAdmin}
-              onChange={(event) => setIsAdmin(event.target.checked)} /> Administrador</label>}
-          </fieldset>
-        )}
-        {member.canResetPassword && (
-          <details>
-            <summary>Cambiar contraseña</summary>
-            <div className="member-password">
-              <label>Nueva contraseña<input type="password" name="password" autoComplete="new-password"
-                disabled={busy} value={password} onChange={(event) => setPassword(event.target.value)} maxLength={128} /></label>
-              <label>Repite la contraseña<input type="password" name="confirmation" autoComplete="new-password"
-                disabled={busy} value={confirmation} onChange={(event) => setConfirmation(event.target.value)} maxLength={128} /></label>
-            </div>
-          </details>
-        )}
-        <button type="submit" className="button button-main" disabled={busy || !hasChanges}>Guardar cambios</button>
-        {error && <p className="error" role="alert">{error}</p>}
-      </form>
-      {member.canDelete && (
-        <>
-          <button type="button" className="button button-danger" disabled={busy} onClick={() => {
-            setDeleteError('')
-            deleteDialog.current.showModal()
-          }}>Eliminar cuenta</button>
-          <dialog ref={deleteDialog} className="remove-dialog" aria-labelledby={dialogId} aria-describedby={`${dialogId}-message`}
-            onCancel={(event) => {
-              event.preventDefault()
-              cancelDelete()
-            }}>
-            <h2 id={dialogId}>¿Eliminar cuenta?</h2>
-            <p id={`${dialogId}-message`}><strong>{member.name}</strong> perderá el acceso y se cerrarán sus sesiones.</p>
-            {deleteError && <p className="error" role="alert">{deleteError}</p>}
-            <div className="editor-actions">
-              <button type="button" className="button button-quiet" disabled={busy} onClick={cancelDelete} autoFocus>Cancelar</button>
-              <button type="button" className="button button-danger" disabled={busy} onClick={() => save('delete')}>
-                {busy ? 'Eliminando…' : 'Eliminar cuenta'}
-              </button>
-            </div>
-          </dialog>
-        </>
-      )}
-    </div>
+      </div>
+    </dialog>
   )
 }
 
@@ -155,14 +191,16 @@ export default function MembersSettings({ defaultOpen, user, onSessionChange }) 
                   <small>{roleLabels[member.role]}{member.isAdmin && ' · Administrador'}</small>
                 </div>
                 {(user.isAdmin || member.canChangeAccess || member.canResetPassword || member.canDelete) && (
-                  <button type="button" className="button button-quiet" aria-expanded={selected === member.id}
-                    aria-label={`Editar a ${member.name}`} onClick={() => {
+                  <IconButton icon="edit" className="member-edit-button" label={`Editar a ${member.name}`}
+                    aria-haspopup="dialog" onClick={(event) => {
+                      event.currentTarget.focus({ preventScroll: true })
                       setSaved(false)
-                      setSelected(selected === member.id ? null : member.id)
-                    }}>Editar</button>
+                      setSelected(member.id)
+                    }} />
                 )}
               </div>
               {selected === member.id && <MemberEditor member={member} user={user} onSessionChange={onSessionChange}
+                onClose={() => setSelected(null)}
                 onSaved={() => {
                   setSelected(null)
                   setSaved(true)
