@@ -269,7 +269,7 @@ function Header({ children, showBrandName = true }) {
 
 // El perfil asignado por el servidor determina la vista. La API verifica los permisos de cada orden.
 function LiveApp({ session, onSessionChange }) {
-  const { snapshot, connected, calendarVersion, applySetlist, chatVersion, chatReadId, chatHistoryFloor, applyChatHistoryFloor,
+  const { snapshot, connected, calendarVersion, applySetlist, chatVersion, chatChangeVersion, chatReadId, chatHistoryFloor, applyChatHistoryFloor,
     unreadCount, markChatRead } = useLiveService(session.user.id, onSessionChange)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
@@ -390,7 +390,7 @@ function LiveApp({ session, onSessionChange }) {
         ) : !canNavigate ? (
           <><PageHeading title="Sin convocatoria" /><p className="panel waiting">Tu cuenta no está convocada para este servicio.</p></>
         ) : view === 'chat' ? (
-          <GroupChat key={chatHistoryFloor} user={session.user} connected={connected} chatVersion={chatVersion}
+          <GroupChat key={chatHistoryFloor} user={session.user} connected={connected} chatVersion={chatVersion} chatChangeVersion={chatChangeVersion}
             readId={chatReadId} onHistoryCleared={applyChatHistoryFloor}
             onSessionChange={onSessionChange} onRead={markChatRead} />
         ) : view === 'chords' ? (

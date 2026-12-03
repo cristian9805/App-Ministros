@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { clearChatHistory, getChatMessages, sendChatMessage } from './api.js'
 import { playChatSound, unlockChatAudio } from './chat-audio.js'
+import ChatMessageActions from './ChatMessageActions.jsx'
 import IconButton from './IconButton.jsx'
-import { dialogExit, dismissWithMotion } from './motion.js'
+import { dialogExit, dismissWithMotion, isDialogBackdropClick } from './motion.js'
 import PageHeading from './PageHeading.jsx'
 import { getChatSendingSubscription } from './useChatNotifications.js'
 import './GroupChat.css'
@@ -33,7 +34,56 @@ function ChatAvatar({ authorId, authorName, hasAvatar }) {
   )
 }
 
-export default function GroupChat({ user, connected, chatVersion, readId, onSessionChange, onRead, onHistoryCleared }) {
+function ChatBubble({ message, own, onActions }) {
+  const press = useRef(null)
+
+  function finishPress(event) {
+    const active = press.current
+    press.current = null
+    if (active?.id === event.pointerId && event.timeStamp - active.startedAt >= 500) openActions(event)
+  }
+
+  function openActions(event) {
+    event.preventDefault()
+    press.current = null
+    event.currentTarget.focus({ preventScroll: true })
+    onActions(message.id)
+  }
+
+  return (
+    <div className={message.animate ? 'chat-bubble chat-bubble-enter' : 'chat-bubble'}
+      role="button" tabIndex={0} aria-haspopup="dialog"
+      onPointerDown={(event) => {
+        if (event.isPrimary && event.button === 0) {
+          press.current = { id: event.pointerId, x: event.clientX, y: event.clientY, startedAt: event.timeStamp }
+        }
+      }}
+      onPointerMove={(event) => {
+        const active = press.current
+        if (active?.id === event.pointerId && Math.hypot(event.clientX - active.x, event.clientY - active.y) > 10) {
+          press.current = null
+        }
+      }}
+      onPointerUp={finishPress} onPointerCancel={() => { press.current = null }} onPointerLeave={() => { press.current = null }}
+      onContextMenu={(event) => {
+        event.preventDefault()
+        if (press.current || event.button === 2) openActions(event)
+      }}
+      onClick={(event) => { if (event.detail === 0) openActions(event) }}
+      onKeyDown={(event) => {
+        if (['Enter', ' ', 'ContextMenu'].includes(event.key) || (event.shiftKey && event.key === 'F10')) openActions(event)
+      }}>
+      <span className="chat-author">{own ? 'Tú' : message.authorName.trim().split(/\s+/u, 1)[0]}</span>
+      <p>{message.body}</p>
+      <span className="chat-message-time">
+        {message.editedAt && <span>Editado</span>}
+        <time dateTime={new Date(message.sentAt).toISOString()}>{time.format(message.sentAt)}</time>
+      </span>
+    </div>
+  )
+}
+
+export default function GroupChat({ user, connected, chatVersion, chatChangeVersion, readId, onSessionChange, onRead, onHistoryCleared }) {
   const [messages, setMessages] = useState([])
   const [ready, setReady] = useState(false)
   const [hasOlder, setHasOlder] = useState(false)
@@ -46,10 +96,15 @@ export default function GroupChat({ user, connected, chatVersion, readId, onSess
   const [sending, setSending] = useState(false)
   const [unreadStart, setUnreadStart] = useState(null)
   const [clearing, setClearing] = useState(false)
+  const [confirmClear, setConfirmClear] = useState(false)
   const [clearError, setClearError] = useState('')
+  const [messageActions, setMessageActions] = useState(null)
   const clearDialog = useRef(null)
   const audio = useRef(null)
   const latest = useRef(null)
+  const firstLoaded = useRef(null)
+  const lastLoaded = useRef(0)
+  const reconciled = useRef(null)
   const seenInView = useRef(readId)
   const pendingAnchor = useRef(false)
   const unreadDivider = useRef(null)
@@ -86,6 +141,10 @@ export default function GroupChat({ user, connected, chatVersion, readId, onSess
           notified = true
         }
         latest.current = result.messages.at(-1)?.id ?? after ?? 0
+        if (result.messages.length) {
+          firstLoaded.current = Math.min(firstLoaded.current ?? Infinity, result.messages[0].id)
+          lastLoaded.current = Math.max(lastLoaded.current, latest.current)
+        }
         setMessages((current) => mergeMessages(current, result.messages, isNew))
         setReady(true)
         setLoadError('')
@@ -99,7 +158,45 @@ export default function GroupChat({ user, connected, chatVersion, readId, onSess
       else setLoadError(error.message)
     })
     return () => controller.abort()
-  }, [attempt, chatVersion, connected, onSessionChange, user.id])
+  }, [attempt, chatVersion, chatChangeVersion, connected, onSessionChange, user.id])
+
+  useEffect(() => {
+    const version = `${chatChangeVersion}:${attempt}`
+    if (!connected || loadingOlder || sending || reconciled.current === version || firstLoaded.current === null) return
+    const controller = new AbortController()
+    const from = firstLoaded.current
+    const through = lastLoaded.current
+
+    async function refreshLoadedMessages() {
+      // Reconcilia las páginas que ya están en pantalla sin perder el cursor ni recargar el historial completo.
+      const visible = new Map()
+      let after = from - 1
+      while (after < through) {
+        const page = await getChatMessages({ after }, controller.signal)
+        if (controller.signal.aborted) return
+        for (const message of page.messages) {
+          if (message.id <= through) visible.set(message.id, message)
+        }
+        if (!page.hasMore) break
+        after = page.messages.at(-1).id
+      }
+      setMessages((current) => current.flatMap((message) => {
+        if (message.id < from || message.id > through) return [message]
+        const next = visible.get(message.id)
+        if (!next) return []
+        return [next.body === message.body && next.editedAt === message.editedAt && next.hasAvatar === message.hasAvatar ? message : next]
+      }))
+      reconciled.current = version
+      setLoadError('')
+    }
+
+    refreshLoadedMessages().catch((error) => {
+      if (controller.signal.aborted) return
+      if (error.status === 401) onSessionChange(null)
+      else setLoadError(error.message)
+    })
+    return () => controller.abort()
+  }, [attempt, chatChangeVersion, connected, loadingOlder, onSessionChange, sending])
 
   const markVisibleMessages = useCallback(() => {
     if (document.visibilityState !== 'visible') return
@@ -181,17 +278,27 @@ export default function GroupChat({ user, connected, chatVersion, readId, onSess
     if (!clearing) dismissWithMotion(clearDialog.current, dialogExit, () => clearDialog.current?.close())
   }
 
+  function messageChanged(id, action, body) {
+    const editedAt = Date.now()
+    setMessages((current) => action === 'edit'
+      ? current.map((message) => message.id === id ? { ...message, body, editedAt } : message)
+      : current.filter((message) => message.id !== id))
+    setMessageActions(null)
+    setAttempt((value) => value + 1)
+  }
+
   async function loadOlder() {
-    if (!connected || loadingOlder || !messages.length) return
+    if (!connected || loadingOlder || firstLoaded.current === null) return
     const controller = new AbortController()
     request.current = controller
     setLoadingOlder(true)
     setOlderError('')
     try {
-      const result = await getChatMessages({ before: messages[0].id }, controller.signal)
+      const result = await getChatMessages({ before: firstLoaded.current }, controller.signal)
       if (controller.signal.aborted) return
       const box = scrollbox.current
       prepend.current = { top: box.scrollTop, height: box.scrollHeight }
+      firstLoaded.current = result.messages[0]?.id ?? firstLoaded.current
       setMessages((current) => mergeMessages(current, result.messages))
       setHasOlder(result.hasMore)
     } catch (error) {
@@ -218,6 +325,8 @@ export default function GroupChat({ user, connected, chatVersion, readId, onSess
     try {
       const subscription = await getChatSendingSubscription()
       const message = await sendChatMessage(body, draft.current.id, subscription)
+      firstLoaded.current ??= message.id
+      lastLoaded.current = Math.max(lastLoaded.current, message.id)
       setMessages((current) => mergeMessages(current, [message], true))
       setText('')
       draft.current = null
@@ -229,30 +338,46 @@ export default function GroupChat({ user, connected, chatVersion, readId, onSess
     }
   }
 
+  const selectedMessage = messageActions === null ? null : messages.find(({ id }) => id === messageActions)
+
   return (
     <section className="group-chat" aria-labelledby="chat-title" onClickCapture={unlockSound} onKeyDownCapture={unlockSound}>
       <PageHeading id="chat-title" title="Chat">
-        <button type="button" className="button button-quiet" disabled={!connected || !ready || sending || clearing ||
-          (!messages.length && !hasOlder)} onClick={() => {
+        <IconButton icon="grip" label="Opciones del chat" aria-haspopup="dialog" onClick={() => {
+          setConfirmClear(false)
           setClearError('')
           clearDialog.current.showModal()
-        }}>Vaciar chat</button>
+        }} />
       </PageHeading>
-      <dialog ref={clearDialog} className="remove-dialog" aria-labelledby="clear-chat-title" onCancel={(event) => {
+      <dialog ref={clearDialog} className="remove-dialog chat-actions-dialog" aria-labelledby="clear-chat-title" onCancel={(event) => {
         event.preventDefault()
         cancelClear()
+      }} onClick={(event) => {
+        if (isDialogBackdropClick(event)) cancelClear()
       }}>
-        <h2 id="clear-chat-title">¿Vaciar chat?</h2>
-        <p>Los mensajes actuales se ocultarán en tu cuenta. Los nuevos seguirán llegando.</p>
-        {clearError && <p className="error" role="alert">{clearError}</p>}
-        <div className="editor-actions">
-          <button type="button" className="button button-quiet" disabled={clearing}
-            onClick={cancelClear} autoFocus>Cancelar</button>
-          <button type="button" className="button button-danger" disabled={clearing} onClick={clear}>
-            {clearing ? 'Vaciando…' : 'Vaciar chat'}
-          </button>
-        </div>
+        <h2 id="clear-chat-title">{confirmClear ? '¿Vaciar chat?' : 'Opciones del chat'}</h2>
+        {confirmClear ? (
+          <>
+            <p>Los mensajes actuales se ocultarán en tu cuenta. Los nuevos seguirán llegando.</p>
+            {clearError && <p className="error" role="alert">{clearError}</p>}
+            <div className="editor-actions">
+              <button type="button" className="button button-quiet" disabled={clearing} onClick={cancelClear}>Cancelar</button>
+              <button type="button" className="button button-danger" disabled={!connected || clearing} onClick={clear}>
+                {clearing ? 'Vaciando…' : 'Vaciar chat'}
+              </button>
+            </div>
+          </>
+        ) : (
+          <div className="chat-action-options">
+            <button type="button" className="button button-danger"
+              disabled={!connected || !ready || sending || (!messages.length && !hasOlder)}
+              onClick={() => setConfirmClear(true)}>Vaciar chat</button>
+            <button type="button" className="button button-quiet" onClick={cancelClear}>Cerrar</button>
+          </div>
+        )}
       </dialog>
+      {selectedMessage && <ChatMessageActions message={selectedMessage} own={selectedMessage.authorId === user.id}
+        connected={connected} onChanged={messageChanged} onClose={() => setMessageActions(null)} onSessionChange={onSessionChange} />}
       <div className="chat-conversation">
         <div className="chat-history" ref={scrollbox} onScroll={(event) => {
           const box = event.currentTarget
@@ -290,11 +415,7 @@ export default function GroupChat({ user, connected, chatVersion, readId, onSess
                   )}
                   <div className="chat-message-content">
                     <ChatAvatar authorId={message.authorId} authorName={message.authorName} hasAvatar={message.hasAvatar} />
-                    <div className={message.animate ? 'chat-bubble chat-bubble-enter' : 'chat-bubble'}>
-                      <span className="chat-author">{own ? 'Tú' : message.authorName.trim().split(/\s+/u, 1)[0]}</span>
-                      <p>{message.body}</p>
-                      <time dateTime={new Date(message.sentAt).toISOString()}>{time.format(message.sentAt)}</time>
-                    </div>
+                    <ChatBubble message={message} own={own} onActions={setMessageActions} />
                   </div>
                 </li>
               )

@@ -21,6 +21,7 @@ export function useLiveService(userId, onSessionChange) {
   const [connected, setConnected] = useState(false)
   const [calendarVersion, setCalendarVersion] = useState(0)
   const [chatVersion, setChatVersion] = useState(0)
+  const [chatChangeVersion, setChatChangeVersion] = useState(0)
   const [latestIncomingId, setLatestIncomingId] = useState(0)
   const [chatHistoryFloor, setChatHistoryFloor] = useState(0)
   const readKey = 'ministros.chat.read.' + userId
@@ -53,7 +54,7 @@ export function useLiveService(userId, onSessionChange) {
       controller.abort()
       clearTimeout(retry)
     }
-  }, [connected, hasUnread, latestIncomingId, onSessionChange, readId])
+  }, [chatChangeVersion, connected, hasUnread, latestIncomingId, onSessionChange, readId])
 
   const markChatRead = useCallback((id) => {
     setReadId((previous) => Math.max(previous, id))
@@ -134,6 +135,7 @@ export function useLiveService(userId, onSessionChange) {
       listeners: {
         'account-access': receiveAccess,
         'chat-history': (event) => applyChatHistoryFloor(parseMessageId(event.data)),
+        'chat-change': () => setChatChangeVersion((version) => version + 1),
         chat: receiveChat,
         calendar: () => setCalendarVersion((version) => version + 1),
       },
@@ -144,6 +146,6 @@ export function useLiveService(userId, onSessionChange) {
     }
   }, [applyChatHistoryFloor, userId, onSessionChange])
 
-  return { snapshot, connected, calendarVersion, applySetlist, chatVersion, chatHistoryFloor, applyChatHistoryFloor,
+  return { snapshot, connected, calendarVersion, applySetlist, chatVersion, chatChangeVersion, chatHistoryFloor, applyChatHistoryFloor,
     chatReadId: readId, unreadCount: hasUnread ? unreadCount : 0, markChatRead }
 }

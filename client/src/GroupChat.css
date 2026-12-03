@@ -95,6 +95,10 @@ body:has(.group-chat) .quick-nav { position: static; }
   border-radius: .45rem 1rem 1rem 1rem;
   background: linear-gradient(135deg, var(--surface-raised), color-mix(in srgb, var(--surface-raised) 64%, transparent));
   overflow-wrap: anywhere;
+  cursor: context-menu;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 .chat-message-own .chat-bubble {
   border-radius: 1rem .45rem 1rem 1rem;
@@ -103,13 +107,17 @@ body:has(.group-chat) .quick-nav { position: static; }
 .chat-author { color: var(--gold); font-size: .78rem; font-weight: 700; }
 .chat-message-own .chat-author, :root[data-theme="light"] .chat-author { color: var(--accent); }
 .chat-bubble p { white-space: pre-wrap; }
-.chat-bubble time { justify-self: end; color: var(--muted); font-size: .72rem; }
+.chat-message-time { display: flex; gap: .4rem; justify-self: end; color: var(--muted); font-size: .72rem; }
+.chat-bubble:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.remove-dialog.chat-actions-dialog { width: min(23rem, calc(100% - 2rem)); }
+.chat-action-options, .chat-edit-message { display: grid; gap: .55rem; margin-top: .9rem; }
+.chat-action-options .button { text-align: start; }
 .chat-compose {
   padding: .65rem;
 }
 .chat-input-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .5rem; }
 .chat-compose .error { margin-bottom: .5rem; }
-.chat-compose textarea {
+.chat-compose textarea, .chat-edit-message textarea {
   min-width: 0;
   min-height: 44px;
   max-height: clamp(44px, 22dvh, 8rem);

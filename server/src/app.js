@@ -204,6 +204,17 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     }
   }
 
+  const chatChangeNotice = 'event: chat-change\ndata: changed\n\n';
+
+  function notifyChatChange(accountId) {
+    for (const [response, token] of connections) {
+      const user = auth.getSession(token);
+      if (isTeamMember(user) && (accountId === undefined || user.id === accountId)) {
+        sendToConnection(response, chatChangeNotice);
+      }
+    }
+  }
+
   const calendarNotice = 'event: calendar\ndata: changed\n\n';
 
   function notifyCalendar() {
@@ -291,7 +302,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     const state = snapshot();
     const catalog = isTeamMember(user) ? sharedCatalog()[user.role] : undefined;
     const chatStatus = catalog
-      ? `event: chat-history\ndata: ${chat.hiddenThrough(user.id)}\n\nevent: chat\ndata: ${chat.latestIncomingId(user.id)}\n\n` : '';
+      ? `event: chat-history\ndata: ${chat.hiddenThrough(user.id)}\n\nevent: chat\ndata: ${chat.latestIncomingId(user.id)}\n\n${chatChangeNotice}` : '';
     sendToConnection(response, `retry: 1000\n\n${heartbeatEvent}${stateEvent(state, user, catalog)}${accessEvent(user)}${chatStatus}${catalog ? calendarNotice : ''}`);
   }
 
@@ -687,6 +698,25 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
           }
         }
         return sendJson(response, 200, { hiddenThrough });
+      }
+
+      const chatAction = method === 'POST' && /^\/api\/chat\/messages\/(\d+)\/(edit|hide|delete)$/u.exec(path);
+      if (chatAction) {
+        const [, rawId, action] = chatAction;
+        const id = Number(rawId);
+        if (!Number.isSafeInteger(id) || id < 1) throw new RequestError(422, 'Selecciona un mensaje válido.');
+        const { text } = await readJson(request, 16 * 1024);
+        const user = auth.getSession(token);
+        if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
+        if (!isTeamMember(user)) throw new RequestError(403, 'El chat es para el equipo convocado.');
+        if (action === 'edit' && (typeof text !== 'string' || !text.trim() || text.length > 2000)) {
+          throw new RequestError(422, 'Escribe un mensaje de hasta 2 000 caracteres.');
+        }
+        const result = chat.change(user.id, id, action, action === 'edit' ? text.trim() : undefined);
+        if (result === 'forbidden') throw new RequestError(403, 'Solo puedes editar o eliminar para todos tus propios mensajes.');
+        if (result === 'missing') throw new RequestError(404, 'Este mensaje ya no está disponible.');
+        notifyChatChange(action === 'hide' ? user.id : undefined);
+        return response.writeHead(204, { 'Cache-Control': 'no-store' }).end();
       }
 
       const chatAvatar = method === 'GET' && /^\/api\/chat\/avatars\/([a-z0-9-]{1,80})$/iu.exec(path);

@@ -4,12 +4,16 @@ const contextSize = 8;
 const welcomeClientId = 'registration-welcome';
 const isWelcome = `client_id = '${welcomeClientId}'`;
 const fields = `id, CASE WHEN ${isWelcome} THEN NULL ELSE author_id END AS authorId,
-  author_name AS authorName, body, sent_at AS sentAt,
+  author_name AS authorName, body, sent_at AS sentAt, edited_at AS editedAt,
   CASE WHEN ${isWelcome} THEN 0 ELSE EXISTS (
     SELECT 1 FROM accounts WHERE accounts.id = group_chat_messages.author_id
       AND deleted_at IS NULL AND profile_photo IS NOT NULL
   ) END AS hasAvatar`;
 const incoming = `(author_id <> ? OR ${isWelcome})`;
+const visible = `deleted_at IS NULL AND NOT EXISTS (
+  SELECT 1 FROM group_chat_hidden_messages
+  WHERE account_id = ? AND message_id = group_chat_messages.id
+)`;
 
 export function createChatStore(db) {
   db.exec(`
@@ -20,7 +24,14 @@ export function createChatStore(db) {
       client_id TEXT NOT NULL,
       body TEXT NOT NULL,
       sent_at INTEGER NOT NULL,
+      edited_at INTEGER,
+      deleted_at INTEGER,
       UNIQUE (author_id, client_id)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS group_chat_hidden_messages (
+      account_id TEXT NOT NULL REFERENCES accounts(id),
+      message_id INTEGER NOT NULL REFERENCES group_chat_messages(id),
+      PRIMARY KEY (account_id, message_id)
     ) STRICT;
     CREATE TABLE IF NOT EXISTS group_chat_history (
       account_id TEXT PRIMARY KEY REFERENCES accounts(id),
@@ -47,8 +58,12 @@ export function createChatStore(db) {
       FROM accounts WHERE id = NEW.account_id;
     END;
   `);
-  const latest = db.prepare(`SELECT ${fields} FROM group_chat_messages WHERE id > ? ORDER BY id DESC LIMIT ?`);
-  const latestIncoming = db.prepare(`SELECT id FROM group_chat_messages WHERE id > ? AND ${incoming} ORDER BY id DESC LIMIT 1`);
+  const columns = new Set(db.prepare('PRAGMA table_info(group_chat_messages)').all().map(({ name }) => name));
+  for (const column of ['edited_at', 'deleted_at']) {
+    if (!columns.has(column)) db.exec(`ALTER TABLE group_chat_messages ADD COLUMN ${column} INTEGER`);
+  }
+  const latest = db.prepare(`SELECT ${fields} FROM group_chat_messages WHERE id > ? AND ${visible} ORDER BY id DESC LIMIT ?`);
+  const latestIncoming = db.prepare(`SELECT id FROM group_chat_messages WHERE id > ? AND ${visible} AND ${incoming} ORDER BY id DESC LIMIT 1`);
   const findHistory = db.prepare('SELECT hidden_through FROM group_chat_history WHERE account_id = ?');
   const updateHistory = db.prepare(`
     INSERT INTO group_chat_history (account_id, hidden_through)
@@ -57,11 +72,19 @@ export function createChatStore(db) {
     RETURNING hidden_through
   `);
   const unread = db.prepare(`
-    SELECT count(*) AS count, min(id) AS firstId FROM group_chat_messages WHERE id > ? AND ${incoming}
+    SELECT count(*) AS count, min(id) AS firstId FROM group_chat_messages WHERE id > ? AND ${visible} AND ${incoming}
   `);
-  const older = db.prepare(`SELECT ${fields} FROM group_chat_messages WHERE id > ? AND id < ? ORDER BY id DESC LIMIT ?`);
-  const newer = db.prepare(`SELECT ${fields} FROM group_chat_messages WHERE id > ? ORDER BY id LIMIT ?`);
-  const find = db.prepare(`SELECT ${fields} FROM group_chat_messages WHERE author_id = ? AND client_id = ?`);
+  const older = db.prepare(`SELECT ${fields} FROM group_chat_messages WHERE id > ? AND id < ? AND ${visible} ORDER BY id DESC LIMIT ?`);
+  const newer = db.prepare(`SELECT ${fields} FROM group_chat_messages WHERE id > ? AND ${visible} ORDER BY id LIMIT ?`);
+  const find = db.prepare(`SELECT ${fields} FROM group_chat_messages WHERE author_id = ? AND client_id = ? AND ${visible}`);
+  const findVisible = db.prepare(`SELECT CASE WHEN ${isWelcome} THEN NULL ELSE author_id END AS authorId
+    FROM group_chat_messages WHERE id = ? AND id > ? AND ${visible}`);
+  const hide = db.prepare(`INSERT OR IGNORE INTO group_chat_hidden_messages (account_id, message_id)
+    SELECT ?, id FROM group_chat_messages WHERE id = ? AND deleted_at IS NULL`);
+  const edit = db.prepare(`UPDATE group_chat_messages SET body = ?, edited_at = ?
+    WHERE id = ? AND author_id = ? AND NOT (${isWelcome}) AND deleted_at IS NULL`);
+  const remove = db.prepare(`UPDATE group_chat_messages SET body = '', deleted_at = ?
+    WHERE id = ? AND author_id = ? AND NOT (${isWelcome}) AND deleted_at IS NULL`);
   const findAvatar = db.prepare(`
     SELECT profile_photo AS photo FROM accounts WHERE id = ? AND deleted_at IS NULL
       AND EXISTS (SELECT 1 FROM group_chat_messages WHERE author_id = accounts.id AND NOT (${isWelcome}))
@@ -73,9 +96,9 @@ export function createChatStore(db) {
 
   const hiddenThrough = (userId) => findHistory.get(userId)?.hidden_through ?? 0;
 
-  function list(floor, { before, after }) {
-    const rows = after !== undefined ? newer.all(Math.max(floor, after), pageSize + 1)
-      : before !== undefined ? older.all(floor, before, pageSize + 1) : latest.all(floor, pageSize + 1);
+  function list(userId, floor, { before, after }) {
+    const rows = after !== undefined ? newer.all(Math.max(floor, after), userId, pageSize + 1)
+      : before !== undefined ? older.all(floor, before, userId, pageSize + 1) : latest.all(floor, userId, pageSize + 1);
     const messages = rows.slice(0, pageSize);
     if (after === undefined) messages.reverse();
     return { messages, hasMore: rows.length > pageSize };
@@ -84,28 +107,36 @@ export function createChatStore(db) {
   return {
     avatar: (authorId) => findAvatar.get(authorId)?.photo,
     hiddenThrough,
-    welcomeMessage: (userId) => find.get(userId, welcomeClientId),
+    welcomeMessage: (userId) => find.get(userId, welcomeClientId, userId),
     clear: (userId) => updateHistory.get(userId).hidden_through,
-    latestIncomingId: (userId) => latestIncoming.get(hiddenThrough(userId), userId)?.id ?? 0,
-    unreadCount: (userId, readId) => unread.get(Math.max(hiddenThrough(userId), readId), userId).count,
-    list: (userId, cursor) => list(hiddenThrough(userId), cursor),
+    latestIncomingId: (userId) => latestIncoming.get(hiddenThrough(userId), userId, userId)?.id ?? 0,
+    unreadCount: (userId, readId) => unread.get(Math.max(hiddenThrough(userId), readId), userId, userId).count,
+    list: (userId, cursor) => list(userId, hiddenThrough(userId), cursor),
     open(userId, readId) {
       const floor = hiddenThrough(userId);
-      const { firstId, count } = unread.get(Math.max(floor, readId), userId);
+      const { firstId, count } = unread.get(Math.max(floor, readId), userId, userId);
       if (firstId !== null) {
-        const page = list(floor, { after: firstId - 1 });
-        const context = older.all(floor, firstId, contextSize + 1);
+        const page = list(userId, floor, { after: firstId - 1 });
+        const context = older.all(floor, firstId, userId, contextSize + 1);
         const messages = [...context.slice(0, contextSize).reverse(), ...page.messages];
         return { ...page, messages, firstUnreadId: firstId, unreadCount: count, hasOlder: context.length > contextSize };
       }
-      const { messages, hasMore } = list(floor, {});
+      const { messages, hasMore } = list(userId, floor, {});
       return { messages, hasMore: false, firstUnreadId: null, unreadCount: 0, hasOlder: hasMore };
     },
     send(user, clientId, body) {
       const message = insert.get(user.id, user.name, clientId, body, Date.now());
       if (message) return { message, created: true };
-      const previous = find.get(user.id, clientId);
-      return { message: previous.id > hiddenThrough(user.id) ? previous : null, created: false };
+      const previous = find.get(user.id, clientId, user.id);
+      return { message: previous && previous.id > hiddenThrough(user.id) ? previous : null, created: false };
+    },
+    change(userId, id, action, body) {
+      const current = findVisible.get(id, hiddenThrough(userId), userId);
+      if (!current) return 'missing';
+      if (action === 'hide') return hide.run(userId, id).changes ? 'saved' : 'missing';
+      if (current.authorId !== userId) return 'forbidden';
+      const result = action === 'edit' ? edit.run(body, Date.now(), id, userId) : remove.run(Date.now(), id, userId);
+      return result.changes ? 'saved' : 'missing';
     },
   };
 }

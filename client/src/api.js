@@ -41,6 +41,10 @@ export function sendChatMessage(text, clientId, subscription) {
   return post('/api/chat', { text, clientId, subscription })
 }
 
+export function changeChatMessage(id, action, text) {
+  return post(`/api/chat/messages/${id}/${action}`, { text })
+}
+
 export function getChatNotificationKey(signal) {
   return requestJson('/api/chat/notifications', { signal })
 }

@@ -1055,6 +1055,78 @@ test('sends private chat notifications only to enabled devices and persists thei
   }
 });
 
+test('edits, hides and removes chat messages with the correct ownership and visibility', async (t) => {
+  const database = await fixture(t, [['cristian', 'coordinator'], ['ana', 'musician'], ['daniel', 'musician']]);
+  const previous = openDatabase(database);
+  try {
+    previous.exec(`
+      CREATE TABLE group_chat_messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        author_id TEXT NOT NULL REFERENCES accounts(id),
+        author_name TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        body TEXT NOT NULL,
+        sent_at INTEGER NOT NULL,
+        UNIQUE (author_id, client_id)
+      ) STRICT;
+    `);
+    previous.prepare('INSERT INTO group_chat_messages VALUES (1, ?, ?, ?, ?, ?)').run(
+      'cristian', 'Cristian', 'a'.repeat(32), 'Mensaje anterior', 100,
+    );
+  } finally {
+    previous.close();
+  }
+
+  let app = await openApp(database);
+  try {
+    const { cookie: author } = await app.login('cristian');
+    const { cookie: ana } = await app.login('ana');
+    const { cookie: daniel } = await app.login('daniel');
+    const update = (viewer, id, action, text) => app.request(`/api/chat/messages/${id}/${action}`, { text }, viewer);
+    const history = async (viewer, query = '') => (await app.request('/api/chat' + query, undefined, viewer)).json();
+    const notice = 'event: chat-change\ndata: changed\n\n';
+    const stream = await app.request('/api/events', undefined, daniel);
+    const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
+    try {
+      await readLiveNotice(reader, notice);
+      assert.equal((await history(daniel)).messages[0].editedAt, null);
+      assert.equal((await update(undefined, 1, 'hide')).status, 401);
+      assert.equal((await update(ana, 1, 'edit', 'Ajeno')).status, 403);
+      assert.equal((await update(ana, 1, 'delete')).status, 403);
+      assert.equal((await update(author, 1, 'edit', '  ')).status, 422);
+      assert.equal((await update(author, 1, 'edit', '  Editado  ')).status, 204);
+      await readLiveNotice(reader, notice);
+      const [edited] = (await history(daniel, '?after=0')).messages;
+      assert.equal(edited.body, 'Editado');
+      assert.equal(edited.sentAt, 100);
+      assert.ok(edited.editedAt > edited.sentAt);
+      assert.equal((await history(ana, '?countAfter=0')).count, 1);
+      assert.equal((await update(ana, 1, 'hide')).status, 204);
+      assert.deepEqual((await history(ana, '?unreadAfter=0')).messages, []);
+      assert.equal((await history(ana, '?countAfter=0')).count, 0);
+      assert.equal((await history(author)).messages[0].body, 'Editado');
+      assert.equal((await history(daniel)).messages.length, 1);
+      assert.equal((await update(author, 1, 'edit', 'Otra edición')).status, 204);
+      await readLiveNotice(reader, notice);
+      assert.deepEqual((await history(ana, '?before=2')).messages, []);
+    } finally {
+      await reader.cancel();
+    }
+
+    await app.close();
+    app = await openApp(database);
+    assert.deepEqual((await history(ana)).messages, []);
+    assert.equal((await history(daniel)).messages[0].body, 'Otra edición');
+    assert.equal((await update(author, 1, 'delete')).status, 204);
+    assert.deepEqual((await history(daniel)).messages, []);
+    assert.deepEqual((await history(author)).messages, []);
+    const retry = await app.request('/api/chat', { text: 'Mensaje anterior', clientId: 'a'.repeat(32) }, author);
+    assert.equal(retry.status, 409);
+  } finally {
+    await app.close();
+  }
+});
+
 test('shares a private group chat through live notices and preserves ordered history across restarts', async (t) => {
   const database = await fixture(t, [['cristian', 'coordinator'], ['ana', 'musician'], ['invitado', 'musician']]);
   let app = await openApp(database);
