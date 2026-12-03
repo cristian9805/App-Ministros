@@ -151,11 +151,21 @@ body:has(.group-chat) .quick-nav { position: static; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .chat-menu-panel:not([hidden]) {
+    transform-origin: right top;
+    animation: chat-menu-enter 220ms cubic-bezier(.2, .7, .3, 1) both;
+  }
   .chat-bubble-enter {
     --chat-entry-x: -.6rem;
     animation: chat-message-enter 200ms cubic-bezier(.16, 1, .3, 1);
   }
   .chat-message-own .chat-bubble-enter { --chat-entry-x: .6rem; }
+
+  @keyframes chat-menu-enter {
+    from { opacity: 0; transform: translateY(-5px) scale(.95); }
+    66% { opacity: 1; transform: translateY(1px) scale(1.02); }
+    to { opacity: 1; transform: none; }
+  }
 
   @keyframes chat-message-enter {
     from { opacity: 0; transform: translate(var(--chat-entry-x), .2rem); }
