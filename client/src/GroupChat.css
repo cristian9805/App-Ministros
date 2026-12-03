@@ -27,6 +27,20 @@ body:has(.group-chat) .quick-nav { position: static; }
   gap: clamp(.3rem, 1.8dvh, 1rem);
   min-height: 0;
 }
+.chat-menu { position: relative; }
+.chat-menu-panel {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: calc(100% + .35rem);
+  inset-inline-end: 0;
+  width: max-content;
+  padding: .25rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 5px 16px var(--scrim);
+}
+.chat-menu-panel .button { font-size: .875rem; }
 .chat-conversation {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;

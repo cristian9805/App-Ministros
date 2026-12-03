@@ -597,7 +597,7 @@ body:has(.member-editor-dialog[open]) { overflow: hidden; }
   color: var(--gold);
 }
 .choice-grid-original small { font-size: .65rem; line-height: 1.05; }
-:root[data-theme="light"] :is(.choice-grid-content .choice-grid-original.button, .badge.setlist-tone, .member-edit-button) {
+:root[data-theme="light"] :is(.choice-grid-content .choice-grid-original.button, .badge.setlist-tone, .button-gold) {
   background: var(--light-tone-surface);
 }
 .setlist-panel { display: grid; gap: 1rem; }
@@ -682,12 +682,12 @@ body:has(.member-editor-dialog[open]) { overflow: hidden; }
   font-weight: 750;
   white-space: nowrap;
 }
-:is(.setlist-tone, .member-edit-button) {
+:is(.setlist-tone, .button-gold) {
   color: var(--gold);
   background: color-mix(in srgb, var(--gold) 15%, var(--surface));
   box-shadow: 0 2px 4px color-mix(in srgb, var(--gold) 18%, transparent);
 }
-.member-edit-button:hover:enabled { filter: brightness(1.1); }
+.button-gold:hover:enabled { filter: brightness(1.1); }
 .setlist-actions { display: grid; justify-items: center; gap: .3rem; margin-inline-start: auto; }
 .setlist-song-manage + .setlist-actions { justify-items: end; }
 .setlist-controls { position: relative; z-index: 1; display: flex; gap: .15rem; }

@@ -96,9 +96,11 @@ export default function GroupChat({ user, connected, chatVersion, chatChangeVers
   const [sending, setSending] = useState(false)
   const [unreadStart, setUnreadStart] = useState(null)
   const [clearing, setClearing] = useState(false)
-  const [confirmClear, setConfirmClear] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
   const [clearError, setClearError] = useState('')
   const [messageActions, setMessageActions] = useState(null)
+  const menu = useRef(null)
+  const menuButton = useRef(null)
   const clearDialog = useRef(null)
   const audio = useRef(null)
   const latest = useRef(null)
@@ -234,6 +236,19 @@ export default function GroupChat({ user, connected, chatVersion, chatChangeVers
   }, [markVisibleMessages])
 
   useEffect(() => () => request.current?.abort(), [])
+  useEffect(() => {
+    if (!menuOpen) return
+    function closeOutside(event) {
+      if (!menu.current?.contains(event.target)) setMenuOpen(false)
+    }
+    document.addEventListener('pointerdown', closeOutside)
+    document.addEventListener('focusin', closeOutside)
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside)
+      document.removeEventListener('focusin', closeOutside)
+    }
+  }, [menuOpen])
+
   useEffect(() => () => {
     audio.current?.close().catch(() => {})
     audio.current = null
@@ -343,11 +358,25 @@ export default function GroupChat({ user, connected, chatVersion, chatChangeVers
   return (
     <section className="group-chat" aria-labelledby="chat-title" onClickCapture={unlockSound} onKeyDownCapture={unlockSound}>
       <PageHeading id="chat-title" title="Chat">
-        <IconButton icon="grip" label="Opciones del chat" aria-haspopup="dialog" onClick={() => {
-          setConfirmClear(false)
-          setClearError('')
-          clearDialog.current.showModal()
-        }} />
+        <div className="chat-menu" ref={menu} onKeyDown={(event) => {
+          if (!menuOpen || event.key !== 'Escape') return
+          event.preventDefault()
+          setMenuOpen(false)
+          menuButton.current.focus()
+        }}>
+          <IconButton ref={menuButton} icon="grip" label="Opciones del chat" className="button-gold"
+            aria-expanded={menuOpen} aria-controls="chat-menu-panel" onClick={() => setMenuOpen((open) => !open)} />
+          <div className="chat-menu-panel" id="chat-menu-panel" hidden={!menuOpen}>
+            <button type="button" className="button button-quiet"
+              disabled={!connected || !ready || sending || (!messages.length && !hasOlder)}
+              onClick={() => {
+                setMenuOpen(false)
+                setClearError('')
+                menuButton.current.focus({ preventScroll: true })
+                clearDialog.current.showModal()
+              }}>Vaciar chat</button>
+          </div>
+        </div>
       </PageHeading>
       <dialog ref={clearDialog} className="remove-dialog chat-actions-dialog" aria-labelledby="clear-chat-title" onCancel={(event) => {
         event.preventDefault()
@@ -355,26 +384,15 @@ export default function GroupChat({ user, connected, chatVersion, chatChangeVers
       }} onClick={(event) => {
         if (isDialogBackdropClick(event)) cancelClear()
       }}>
-        <h2 id="clear-chat-title">{confirmClear ? '¿Vaciar chat?' : 'Opciones del chat'}</h2>
-        {confirmClear ? (
-          <>
-            <p>Los mensajes actuales se ocultarán en tu cuenta. Los nuevos seguirán llegando.</p>
-            {clearError && <p className="error" role="alert">{clearError}</p>}
-            <div className="editor-actions">
-              <button type="button" className="button button-quiet" disabled={clearing} onClick={cancelClear}>Cancelar</button>
-              <button type="button" className="button button-danger" disabled={!connected || clearing} onClick={clear}>
-                {clearing ? 'Vaciando…' : 'Vaciar chat'}
-              </button>
-            </div>
-          </>
-        ) : (
-          <div className="chat-action-options">
-            <button type="button" className="button button-danger"
-              disabled={!connected || !ready || sending || (!messages.length && !hasOlder)}
-              onClick={() => setConfirmClear(true)}>Vaciar chat</button>
-            <button type="button" className="button button-quiet" onClick={cancelClear}>Cerrar</button>
-          </div>
-        )}
+        <h2 id="clear-chat-title">¿Vaciar chat?</h2>
+        <p>Los mensajes actuales se ocultarán en tu cuenta. Los nuevos seguirán llegando.</p>
+        {clearError && <p className="error" role="alert">{clearError}</p>}
+        <div className="editor-actions">
+          <button type="button" className="button button-quiet" disabled={clearing} onClick={cancelClear} autoFocus>Cancelar</button>
+          <button type="button" className="button button-danger" disabled={!connected || clearing} onClick={clear}>
+            {clearing ? 'Vaciando…' : 'Vaciar chat'}
+          </button>
+        </div>
       </dialog>
       {selectedMessage && <ChatMessageActions message={selectedMessage} own={selectedMessage.authorId === user.id}
         connected={connected} onChanged={messageChanged} onClose={() => setMessageActions(null)} onSessionChange={onSessionChange} />}

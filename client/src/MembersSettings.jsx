@@ -191,7 +191,7 @@ export default function MembersSettings({ defaultOpen, user, onSessionChange }) 
                   <small>{roleLabels[member.role]}{member.isAdmin && ' · Administrador'}</small>
                 </div>
                 {(user.isAdmin || member.canChangeAccess || member.canResetPassword || member.canDelete) && (
-                  <IconButton icon="edit" className="member-edit-button" label={`Editar a ${member.name}`}
+                  <IconButton icon="edit" className="button-gold" label={`Editar a ${member.name}`}
                     aria-haspopup="dialog" onClick={(event) => {
                       event.currentTarget.focus({ preventScroll: true })
                       setSaved(false)
