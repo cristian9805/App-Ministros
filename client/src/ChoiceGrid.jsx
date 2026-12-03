@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from 'react'
+import { dismissDialog, isDialogBackdropClick } from './motion.js'
 
 export default function ChoiceGrid({ label, title, value, valueLabel, options, groups, disabled, allowReselect = false, onChange }) {
   const dialog = useRef(null)
@@ -16,9 +17,10 @@ export default function ChoiceGrid({ label, title, value, valueLabel, options, g
   }
 
   function choose(choice) {
-    dialog.current.close()
-    // En vivo, confirmar el tono que ya aparece también lo fija para los cambios de capo.
-    if (allowReselect || choice !== value) onChange(choice)
+    dismissDialog(dialog.current, () => {
+      // En vivo, confirmar el tono que ya aparece también lo fija para los cambios de capo.
+      if (allowReselect || choice !== value) onChange(choice)
+    })
   }
 
   return (
@@ -32,14 +34,14 @@ export default function ChoiceGrid({ label, title, value, valueLabel, options, g
         onCancel={(event) => {
           event.preventDefault()
           event.stopPropagation()
-          dialog.current.close()
+          dismissDialog(dialog.current)
         }}
         onClose={(event) => {
           event.stopPropagation()
           setGroupId(null)
         }}
         onClick={(event) => {
-          if (event.target === event.currentTarget) dialog.current.close()
+          if (isDialogBackdropClick(event)) dismissDialog(dialog.current)
         }}>
         <div className="choice-grid-content">
           <h2 id={id + '-title'}>{title}</h2>

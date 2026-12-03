@@ -16,7 +16,7 @@ export function dismissWithMotion(element, keyframes, close) {
     return
   }
   // Mantiene la ventana en la capa modal hasta que termina la salida.
-  const animation = element.animate(keyframes, { duration: 160, easing: 'ease-in', fill: 'forwards' })
+  const animation = element.animate(keyframes, { duration: 170, easing: 'ease-in', fill: 'forwards' })
   element.setAttribute('data-dismissing', '')
   animation.onfinish = () => {
     if (element.isConnected) close()
@@ -25,4 +25,11 @@ export function dismissWithMotion(element, keyframes, close) {
   }
 }
 
-export const dialogExit = [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(12px)' }]
+export function dismissDialog(element, onClosed, destination = 'translateY(6px) scale(.99)') {
+  if (!element?.open || element.hasAttribute('data-dismissing')) return
+  const { opacity, transform } = getComputedStyle(element)
+  dismissWithMotion(element, [{ opacity, transform }, { opacity: 0, transform: destination }], () => {
+    element.close()
+    onClosed?.()
+  })
+}

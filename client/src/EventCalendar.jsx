@@ -3,7 +3,7 @@ import { createCalendarEvent, deleteCalendarEvent, getCalendar, updateCalendarEv
 import { detectCalendarPlatform, googleCalendarUrl, openCalendarFile } from './calendar-export.js'
 import { photoFileAccept, prepareEventCover } from './image-thumbnail.js'
 import IconButton from './IconButton.jsx'
-import { dialogExit, dismissWithMotion } from './motion.js'
+import { dismissDialog } from './motion.js'
 import PageHeading from './PageHeading.jsx'
 import './EventCalendar.css'
 
@@ -43,7 +43,7 @@ function EventForm({ original, onClose, onSave, onDelete }) {
   }
 
   function dismiss() {
-    if (!pending) dismissWithMotion(dialog.current, dialogExit, onClose)
+    if (!pending) dismissDialog(dialog.current, onClose)
   }
 
   async function remove() {
@@ -252,14 +252,13 @@ export default function EventCalendar({ canManage = false, version, onSessionCha
 
   const upcoming = shown?.filter((event) => event.startsAt >= now)
   const past = shown?.filter((event) => event.startsAt < now).reverse()
-  // El botón + va en el encabezado cuando hay eventos próximos y en el estado vacío en caso contrario.
   const hasUpcoming = events?.some((event) => event.startsAt >= now)
 
   return (
     <section className="event-calendar" aria-labelledby="calendar-title">
       <PageHeading id="calendar-title" title="Eventos">
-        {canManage && hasUpcoming && (
-          <IconButton icon="plus" label="Crear evento" className="button-main" onClick={() => setEditor({})} />
+        {canManage && (
+          <IconButton icon="plus" label="Añadir evento" className="button-main" disabled={!events} onClick={() => setEditor({})} />
         )}
       </PageHeading>
       <div className="setlist-search">
@@ -284,7 +283,6 @@ export default function EventCalendar({ canManage = false, version, onSessionCha
             <section className="event-empty" aria-labelledby="no-upcoming-title">
               <p className="event-feature-label">Próximo evento</p>
               <h2 id="no-upcoming-title">Aún no hay un próximo evento</h2>
-              {canManage && <IconButton icon="plus" label="Crear evento" className="button-main" onClick={() => setEditor({})} />}
             </section>
           )}
           {term && !shown.length && <p role="status" className="meta">No se encontraron eventos para esta búsqueda.</p>}

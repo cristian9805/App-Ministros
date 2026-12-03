@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import IconButton from './IconButton.jsx'
-import { dialogExit, dismissWithMotion, isDialogBackdropClick, motionAllowed } from './motion.js'
+import { dismissDialog, isDialogBackdropClick, motionAllowed } from './motion.js'
 import PageHeading from './PageHeading.jsx'
 import { formatSongKey } from './song-key.js'
 import { filterSongIds, songSearchTerms } from './song-search.js'
@@ -142,11 +142,7 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
   }
 
   function cancelRemoval() {
-    const dialog = confirmation.current
-    dismissWithMotion(dialog, dialogExit, () => {
-      dialog.close()
-      setRemoval(null)
-    })
+    dismissDialog(confirmation.current, () => setRemoval(null))
   }
 
   return (

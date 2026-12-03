@@ -32,7 +32,7 @@ export default function ChordAlignment({ text, rows, file, disabled, onMove }) {
   function startDrag(event, row, start) {
     if (disabled || drag.current || !event.isPrimary || event.button !== 0) return
     suppressClick.current = false
-    drag.current = { id: event.pointerId, start, x: event.clientX, y: event.clientY, moved: false }
+    drag.current = { id: event.pointerId, start, x: event.clientX, moved: false }
     event.currentTarget.setPointerCapture(event.pointerId)
     setSelected({ index: row.index, start })
     setError('')
@@ -42,10 +42,9 @@ export default function ChordAlignment({ text, rows, file, disabled, onMove }) {
     const active = drag.current
     if (active?.id !== event.pointerId) return
     const x = event.clientX - active.x
-    const y = event.clientY - active.y
-    if (!active.moved && Math.hypot(x, y) < 5) return
+    if (!active.moved && Math.abs(x) < 5) return
     active.moved = true
-    event.currentTarget.style.transform = `translate(${x}px, ${y}px)`
+    event.currentTarget.style.transform = `translateX(${x}px)`
   }
 
   function finishDrag(event, row) {
@@ -58,11 +57,10 @@ export default function ChordAlignment({ text, rows, file, disabled, onMove }) {
     suppressClick.current = true
     if (event.type !== 'pointerup') return
 
-    // Pointer capture keeps the gesture on the chord. Find the destination in its lyric line.
+    // La columna se toma de la línea original del acorde, usando solo la posición horizontal.
     const line = button.closest('.chord-alignment-row')
     const lyric = line.querySelector('.chord-alignment-lyric')
-    if (!lyric || event.clientY < line.getBoundingClientRect().top - 12 ||
-        event.clientY > lyric.getBoundingClientRect().bottom + 12) return
+    if (!lyric) return
     const letter = Array.from(lyric.querySelectorAll('[data-column]')).find((candidate) => {
       const { left, right } = candidate.getBoundingClientRect()
       return event.clientX >= left && event.clientX < right
@@ -85,7 +83,7 @@ export default function ChordAlignment({ text, rows, file, disabled, onMove }) {
   return (
     <details className="chord-alignment">
       <summary>Alinear acordes</summary>
-      <p className="meta">Mantén pulsado el acorde, arrástralo y suéltalo sobre la letra. También puedes tocar primero el acorde y luego la letra.</p>
+      <p className="meta">Mantén pulsado el acorde, arrástralo a la izquierda o a la derecha y suéltalo encima de la letra. También puedes tocar primero el acorde y luego la letra.</p>
       <div className="chord-alignment-content">
         {file && <img ref={image} alt="Imagen original de la canción" className="chord-alignment-original" />}
         <div className="chord-alignment-rows">

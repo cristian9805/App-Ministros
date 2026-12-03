@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { changeChatMessage } from './api.js'
-import { dialogExit, dismissWithMotion, isDialogBackdropClick } from './motion.js'
+import { dismissDialog, isDialogBackdropClick } from './motion.js'
 
 export default function ChatMessageActions({ message, own, connected, onChanged, onClose, onSessionChange }) {
   const dialog = useRef(null)
@@ -16,10 +16,7 @@ export default function ChatMessageActions({ message, own, connected, onChanged,
   }, [])
 
   function dismiss() {
-    if (!pending) dismissWithMotion(dialog.current, dialogExit, () => {
-      dialog.current?.close()
-      onClose()
-    })
+    if (!pending) dismissDialog(dialog.current, onClose)
   }
 
   async function save(choice) {

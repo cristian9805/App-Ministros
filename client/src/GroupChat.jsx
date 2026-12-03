@@ -3,7 +3,7 @@ import { clearChatHistory, getChatMessages, sendChatMessage } from './api.js'
 import { playChatSound, unlockChatAudio } from './chat-audio.js'
 import ChatMessageActions from './ChatMessageActions.jsx'
 import IconButton from './IconButton.jsx'
-import { dialogExit, dismissWithMotion, isDialogBackdropClick } from './motion.js'
+import { dismissDialog, isDialogBackdropClick } from './motion.js'
 import PageHeading from './PageHeading.jsx'
 import { getChatSendingSubscription } from './useChatNotifications.js'
 import './GroupChat.css'
@@ -290,7 +290,7 @@ export default function GroupChat({ user, connected, chatVersion, chatChangeVers
   }
 
   function cancelClear() {
-    if (!clearing) dismissWithMotion(clearDialog.current, dialogExit, () => clearDialog.current?.close())
+    if (!clearing) dismissDialog(clearDialog.current)
   }
 
   function messageChanged(id, action, body) {

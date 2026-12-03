@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import IconButton from './IconButton.jsx'
-import { dialogExit, dismissWithMotion, isDialogBackdropClick } from './motion.js'
+import { dismissDialog, isDialogBackdropClick } from './motion.js'
 import PianoChord from './PianoChord.jsx'
 import './ChordLibrary.css'
 
@@ -96,13 +96,7 @@ export default function ChordDialog({ chord, symbol = chord?.symbol, piano, onIn
   }, [])
 
   function dismiss() {
-    const element = dialog.current
-    if (!element.open || element.hasAttribute('data-dismissing')) return
-    const { opacity, transform } = getComputedStyle(element)
-    dismissWithMotion(element, [{ opacity, transform }, dialogExit[1]], () => {
-      element.close()
-      onClose()
-    })
+    dismissDialog(dialog.current, onClose)
   }
 
   return (

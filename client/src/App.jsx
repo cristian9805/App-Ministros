@@ -124,12 +124,14 @@ function CoordinatorView({ session, snapshot, view, navigate, connected, calenda
     <>
       {view === 'home' && (
         <div className="home-view">
-          <div className="view-switch" role="group" aria-label="Vista de la proyección" data-secondary={guitarSelected}>
-            <button type="button" className="view-switch-option" aria-pressed={!guitarSelected}
-              onClick={() => setGuitarSelected(false)}>Banda</button>
-            <button type="button" className="view-switch-option" aria-pressed={guitarSelected}
-              onClick={() => setGuitarSelected(true)}>Guitarra</button>
-          </div>
+          {service && (
+            <div className="view-switch" role="group" aria-label="Vista de la proyección" data-secondary={guitarSelected}>
+              <button type="button" className="view-switch-option" aria-pressed={!guitarSelected}
+                onClick={() => setGuitarSelected(false)}>Banda</button>
+              <button type="button" className="view-switch-option" aria-pressed={guitarSelected}
+                onClick={() => setGuitarSelected(true)}>Guitarra</button>
+            </div>
+          )}
           {activeSong ? (
             <section className="active-chart" aria-label={guitarSelected ? 'Partitura personal de guitarra' : 'Canción en pantalla'}>
               {guitarSelected ? (

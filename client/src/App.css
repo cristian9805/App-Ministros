@@ -710,7 +710,7 @@ body:has(.member-editor-dialog[open]) { overflow: hidden; }
   box-shadow: 0 14px 42px var(--scrim);
 }
 .song-editor::backdrop, .remove-dialog::backdrop { background: var(--scrim); }
-:is(.detail-dialog, .remove-dialog, .expandable-sheet)[data-dismissing] { pointer-events: none; }
+:is(dialog, .expandable-sheet, .event-delete-confirmation)[data-dismissing] { pointer-events: none; }
 .remove-dialog {
   width: min(25rem, calc(100% - 2rem));
   padding: 1.25rem;
@@ -895,8 +895,7 @@ button.aligned-chord:is(:hover, :focus-visible) { text-decoration: underline; }
   .detail-dialog[open] { animation: detail-enter 210ms cubic-bezier(.16, 1, .3, 1); }
   .remove-dialog[open], .event-delete-confirmation { animation: confirmation-enter 240ms ease-out; }
   :is(.detail-dialog, .remove-dialog)[open]::backdrop { animation: dialog-scrim-enter 200ms ease-out; }
-  :is(.detail-dialog, .remove-dialog)[data-dismissing]::backdrop { animation: dialog-scrim-enter 160ms ease-in reverse both; }
-  .detail-dialog[open][data-dismissing]::backdrop { animation: detail-scrim-exit 160ms ease-in both; }
+  dialog[open][data-dismissing]::backdrop { animation: detail-scrim-exit 170ms ease-in both; }
   .expandable-sheet:is(:fullscreen, .song-sheet-expanded) {
     animation: sheet-expand 280ms cubic-bezier(.16, 1, .3, 1);
   }

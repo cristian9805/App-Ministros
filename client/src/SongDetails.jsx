@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { getSongDetails } from './api.js'
-import { dialogExit, dismissWithMotion, isDialogBackdropClick } from './motion.js'
+import { dismissDialog, isDialogBackdropClick } from './motion.js'
 import SongSheet from './SongSheet.jsx'
 
 export default function SongDetails({ id, title, onClose, onSessionChange }) {
@@ -27,14 +27,7 @@ export default function SongDetails({ id, title, onClose, onSessionChange }) {
   }, [id, onSessionChange])
 
   function dismiss() {
-    const element = dialog.current
-    if (!element?.open || element.hasAttribute('data-dismissing')) return
-    const { opacity, transform } = getComputedStyle(element)
-    dismissWithMotion(element, [{ opacity, transform }, dialogExit[1]], () => {
-      // Cierra el diálogo antes de soltar el último fotograma de la animación para evitar el parpadeo.
-      element.close()
-      onClose()
-    })
+    dismissDialog(dialog.current, onClose)
   }
 
   return (

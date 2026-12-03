@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { getMembers, updateMember } from './api.js'
 import IconButton from './IconButton.jsx'
-import { dialogExit, dismissWithMotion, isDialogBackdropClick } from './motion.js'
+import { dismissDialog, isDialogBackdropClick } from './motion.js'
 import MusicalPositionSelect from './MusicalPositionSelect.jsx'
 
 const roleLabels = { coordinator: 'Coordinador', musician: 'Músico' }
@@ -33,13 +33,7 @@ function MemberEditor({ member, user, onClose, onSaved, onSessionChange }) {
   }, [])
 
   function closeEditor(onDismissed) {
-    const element = editor.current
-    if (!element?.open || element.hasAttribute('data-dismissing')) return
-    const { opacity, transform } = getComputedStyle(element)
-    dismissWithMotion(element, [{ opacity, transform }, dialogExit[1]], () => {
-      element.close()
-      onDismissed()
-    })
+    dismissDialog(editor.current, onDismissed)
   }
 
   function dismiss() {
@@ -56,13 +50,8 @@ function MemberEditor({ member, user, onClose, onSaved, onSessionChange }) {
     try {
       await updateMember(action, member.id, details)
       if (details?.password && member.id === user.id) onSessionChange(null)
-      else if (deleting) {
-        const dialog = deleteDialog.current
-        dismissWithMotion(dialog, dialogExit, () => {
-          dialog?.close()
-          closeEditor(onSaved)
-        })
-      } else closeEditor(onSaved)
+      else if (deleting) dismissDialog(deleteDialog.current, () => closeEditor(onSaved))
+      else closeEditor(onSaved)
     } catch (failure) {
       if (failure.status === 401) onSessionChange(null)
       else reportError(failure.message)
@@ -73,8 +62,7 @@ function MemberEditor({ member, user, onClose, onSaved, onSessionChange }) {
 
   function cancelDelete() {
     if (busy) return
-    const dialog = deleteDialog.current
-    dismissWithMotion(dialog, dialogExit, () => dialog.close())
+    dismissDialog(deleteDialog.current)
   }
 
   return (
