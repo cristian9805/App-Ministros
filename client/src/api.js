@@ -77,6 +77,10 @@ export function updateMember(action, id, details) {
   return post(`/api/members/${action}`, { id, ...details })
 }
 
+export function saveCountdownSeconds(seconds) {
+  return post('/api/settings/countdown', { seconds })
+}
+
 export function sendAction(action, body, signal) {
   return post(`/api/service/${action}`, body, signal)
 }
@@ -109,8 +113,8 @@ export function saveImportedSong(importId, song) {
   return post(`/api/repertoire/imports/${importId}`, song)
 }
 
-export function previewSong(song) {
-  return post('/api/repertoire/preview', song)
+export function previewSong(song, rescan = false) {
+  return post('/api/repertoire/preview', rescan ? { ...song, rescan } : song)
 }
 
 export function saveSetlist(setlist) {

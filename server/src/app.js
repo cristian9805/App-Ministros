@@ -5,13 +5,14 @@ import { createAuthStore, firstName, primaryAdministratorId } from './auth-store
 import { calendarCoverLimit, createCalendarStore } from './calendar-store.js';
 import { createChatStore } from './chat-store.js';
 import { createChatPush, validPushSubscription } from './chat-push.js';
-import { alignedHeader, arrangeSong, editableChordRows, isTone, parseAlignedChart, parseChart, tones, transposeTone } from './chords.js';
+import { alignedHeader, arrangeSong, editableChordRows, isTone, parseAlignedChart, parseChart, rescanSongSource, tones, transposeTone } from './chords.js';
 import { openDatabase } from './database.js';
 import { leader, musicians } from './demo.js';
 import { createRepertoireStore, setlistLimit } from './repertoire-store.js';
 import { createServiceStore } from './service-store.js';
 import { isSameOrigin, readSessionToken, sessionCookie } from './session-http.js';
 import { importLimit, readSongDocument, sourceLimit, sourceLimitLabel, supportsSongDocument } from './song-import.js';
+import { maxCountdownSeconds, minCountdownSeconds } from '../../shared/projection-countdown.js';
 
 // Allow for JSON escaping of each UTF-16 unit plus the song metadata.
 const songRequestLimit = sourceLimit * 6 + 4096;
@@ -134,27 +135,32 @@ function validateCalendarEvent({ name, location, date, time, reminderMinutes, co
   return { ...event, cover, coverType };
 }
 
-function validateSong(data) {
-  const { title, artist, tone, mode, capo, source } = data;
+function validateSong(data, { rescan = false, preserveInline = false } = {}) {
+  const { title, artist, tone, mode, capo, source: draft } = data ?? {};
   if (capo !== undefined) validateCapo(capo);
   if (artist !== undefined && (typeof artist !== 'string' || artist.length > 120 || /[\r\n]/u.test(artist))) {
     throw new RequestError(422, 'El artista o agrupación admite hasta 120 caracteres en una línea.');
   }
-  const aligned = typeof source === 'string' && source.startsWith(alignedHeader);
+  const aligned = typeof draft === 'string' && draft.startsWith(alignedHeader);
   if (typeof title !== 'string' || !title.trim() || title.length > 120 || /[\r\n]/u.test(title) ||
-      !isTone(tone) || !['major', 'minor'].includes(mode) || typeof source !== 'string' ||
-      source.length > sourceLimit + (aligned ? alignedHeader.length : 0)) {
+      !isTone(tone) || !['major', 'minor'].includes(mode) || typeof draft !== 'string' ||
+      draft.length > sourceLimit + (aligned ? alignedHeader.length : 0)) {
     throw new RequestError(422, `Revisa el título, el tono original y la letra (hasta ${sourceLimitLabel} caracteres).`);
   }
   try {
-    const hasContent = aligned
+    const source = rescan ? rescanSongSource(draft, { preserveInline }) : draft;
+    const normalizedAligned = source.startsWith(alignedHeader);
+    if (source.length > sourceLimit + (normalizedAligned ? alignedHeader.length : 0)) {
+      throw new Error(`La letra y los acordes admiten hasta ${sourceLimitLabel} caracteres.`);
+    }
+    const hasContent = normalizedAligned
       ? parseAlignedChart(source).some(({ text, notes }) => text.trim() || notes.length)
       : parseChart(source).length;
     if (!hasContent) throw new Error('Escribe la letra o agrega al menos un acorde.');
+    return { title: title.trim(), artist: artist?.trim(), tone, mode, capo, source, revision: data.revision };
   } catch (error) {
     throw new RequestError(422, error.message);
   }
-  return { title: title.trim(), artist: artist?.trim(), tone, mode, capo, source, revision: data.revision };
 }
 
 // Recibe una ruta de SQLite para poder ejecutar las pruebas con una base aislada.
@@ -175,6 +181,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   let pendingLogins = 0;
   let pendingRegistrations = 0;
   let projectedChart;
+  let countdownTimer;
 
   function isInvited(id) {
     return pilotMusicianIds.has(id) || auth.isMember(id);
@@ -226,10 +233,11 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   // El coordinador recibe la asistencia general. El músico ve su ingreso y, al unirse, la canción activa.
   function snapshot() {
     const service = store.getActive();
+    const countdownSeconds = store.getCountdownSeconds();
     const song = service?.songId ? repertoire.get(service.songId) : null;
     if (!song) {
       projectedChart = undefined;
-      return { service, song: null };
+      return { service, song: null, countdownSeconds };
     }
     const savedCapo = song.capo ?? 0;
     const capo = store.getCapo(service.id) ?? savedCapo;
@@ -244,10 +252,10 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         projectedChart.tone !== tone || projectedChart.capo !== capo || projectedChart.shapeTone !== shapeTone) {
       projectedChart = { revision: song.revision, ...arrangeSong(song, tone, capo, shapeTone) };
     }
-    return { service, song: projectedChart };
+    return { service, song: projectedChart, countdownSeconds };
   }
 
-  function stateEvent({ service: active, song }, user, catalog) {
+  function stateEvent({ service: active, song, countdownSeconds }, user, catalog) {
     let service = null;
     if (active && user.role === 'coordinator') {
       service = { ...active, joinedIds: active.joinedIds.filter((id) => isInvited(id) && auth.hasMusician(id)), song };
@@ -255,7 +263,12 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       const joined = active.joinedIds.includes(user.id);
       service = { id: active.id, joined, songId: joined ? active.songId : null, song: joined ? song : null };
     }
-    const state = catalog ? { service, ...catalog } : { service };
+    if (service && active.countdown) {
+      const next = repertoire.get(active.countdown.songId);
+      service.countdown = next ? { ...active.countdown, title: next.title, tone: next.tone, mode: next.mode,
+        remainingMs: Math.min(maxCountdownSeconds * 1000, Math.max(0, active.countdown.endsAt - Date.now())) } : undefined;
+    }
+    const state = { service, ...(catalog || user.isAdmin ? { countdownSeconds } : {}), ...catalog };
     return `data: ${JSON.stringify(state)}\n\n`;
   }
 
@@ -288,6 +301,21 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         sendToConnection(response, stateEvent(state, user, visible));
       }
     }
+  }
+
+  function runCountdown() {
+    clearTimeout(countdownTimer);
+    const active = store.getActive();
+    if (!active?.countdown) return;
+    const { songId, endsAt } = active.countdown;
+    const remaining = endsAt - Date.now();
+    if (remaining > 0) {
+      countdownTimer = setTimeout(runCountdown, remaining).unref();
+      return;
+    }
+    if (repertoire.getSetlist().songIds.includes(songId)) store.selectSong(active.id, songId);
+    else store.cancelCountdown(active.id);
+    publish();
   }
 
   function subscribe(response, user, token) {
@@ -496,8 +524,12 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     const body = await readJson(request, songRequestLimit);
     requireCoordinator(token);
     if (route === 'preview') {
-      const song = validateSong(body);
-      return { ...arrangeSong(song), editableRows: editableChordRows(song.source) };
+      const rescan = body?.rescan === true;
+      const song = validateSong(body, { rescan });
+      const preview = arrangeSong(song);
+      const chordCount = rescan ? preview.layout?.reduce((total, { parts }) => total + parts.filter(({ chord }) => chord).length, 0) ?? 0 : 0;
+      return { ...preview, editableRows: editableChordRows(song.source),
+        ...(rescan && { rescannedSource: song.source, chordCount }) };
     }
     if (route === 'setlist') {
       const { songIds, revision } = body;
@@ -506,11 +538,14 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       if (active?.songId && !songIds.includes(active.songId) && repertoire.getSetlist().songIds.includes(active.songId)) {
         throw new RequestError(409, 'Cambia de canción o finaliza el servicio antes de quitar la que está en pantalla.');
       }
+      if (active?.countdown && !songIds.includes(active.countdown.songId)) {
+        throw new RequestError(409, 'Cancela la cuenta regresiva antes de quitar la canción programada.');
+      }
       if (body.serviceId !== undefined || !Number.isSafeInteger(revision) || !repertoire.updateSetlist(songIds, revision)) {
         throw new RequestError(409, 'La lista cambió en otro dispositivo. Revisa el orden y vuelve a intentarlo.');
       }
     } else {
-      const song = validateSong(body);
+      const song = validateSong(body, { rescan: true, preserveInline: true });
       if (!Number.isSafeInteger(song.revision) || !repertoire.update(id, song)) {
         throw new RequestError(409, 'La canción cambió. Vuelve a abrirla antes de guardar.');
       }
@@ -552,8 +587,8 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   }
 
   async function saveImport(request, token, id) {
-    const song = validateSong(await readJson(request, songRequestLimit));
     requireCoordinator(token);
+    const song = validateSong(await readJson(request, songRequestLimit), { rescan: true, preserveInline: true });
     const draft = imports.get(id);
     if (!draft || draft.token !== token || draft.expiresAt <= Date.now()) {
       throw new RequestError(409, 'La importación venció. Selecciona el archivo otra vez.');
@@ -593,19 +628,27 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       return;
     }
 
-    if (action === 'song') {
+    if (action === 'song' || action === 'countdown') {
       if (!repertoire.getSetlist().songIds.includes(body.songId)) {
         throw new RequestError(422, 'Agrega la canción a la lista del servicio antes de proyectarla.');
       }
-      if (active.songId === body.songId) return;
-      store.selectSong(active.id, body.songId);
+      if (action === 'countdown') {
+        if (active.songId === body.songId || active.countdown?.songId === body.songId) return;
+        store.scheduleSong(active.id, body.songId, Date.now() + store.getCountdownSeconds() * 1000);
+      } else if (active.songId !== body.songId) store.selectSong(active.id, body.songId);
+      else if (!store.cancelCountdown(active.id)) return;
+      runCountdown();
+    } else if (action === 'cancel-countdown') {
+      if (!active.countdown || active.countdown.endsAt !== body.endsAt || active.countdown.songId !== body.songId) return;
+      store.cancelCountdown(active.id);
+      runCountdown();
     } else if (action === 'tone' || action === 'capo' || action === 'reset-song') {
       if (!active.songId || active.songId !== body.songId) {
         throw new RequestError(409, 'La canción en pantalla cambió.');
       }
       if (action === 'reset-song') {
         // La misma transacción que inicia una proyección limpia los dos ajustes en vivo.
-        store.selectSong(active.id, active.songId);
+        store.selectSong(active.id, active.songId, { keepCountdown: true });
         publish();
         return;
       }
@@ -620,6 +663,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       if (!store.setTone(active.id, body.tone)) return;
     } else {
       store.end(active.id);
+      runCountdown();
     }
 
     publish();
@@ -648,6 +692,20 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       const memberAction = method === 'POST' && /^\/api\/members\/(access|position|password|update|delete)$/u.exec(path)?.[1];
       if (memberAction || (method === 'GET' && path === '/api/members')) {
         return await manageMembers(request, response, token, memberAction);
+      }
+
+      if (method === 'POST' && path === '/api/settings/countdown') {
+        const body = await readJson(request);
+        const user = auth.getSession(token);
+        if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
+        if (!user.isAdmin) throw new RequestError(403, 'Solo un administrador puede cambiar la cuenta regresiva.');
+        const seconds = body?.seconds;
+        if (!Number.isInteger(seconds) || seconds < minCountdownSeconds || seconds > maxCountdownSeconds) {
+          throw new RequestError(422, `Indica entre ${minCountdownSeconds} y ${maxCountdownSeconds} segundos enteros.`);
+        }
+        store.setCountdownSeconds(seconds);
+        publish();
+        return response.writeHead(204, { 'Cache-Control': 'no-store' }).end();
       }
 
       if (path === '/api/profile' && (method === 'GET' || method === 'POST')) {
@@ -854,7 +912,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         // Calcula las formas solicitadas para Guitarra sin escribir en la proyección.
         return sendJson(response, 200, arrangeSong(song, tone, capo));
       }
-      const action = /^\/api\/service\/(start|join|song|tone|capo|reset-song|end)$/.exec(path)?.[1];
+      const action = /^\/api\/service\/(start|join|song|countdown|cancel-countdown|tone|capo|reset-song|end)$/.exec(path)?.[1];
       if (isBootstrap || isEvents || (method === 'POST' && action)) {
         const user = auth.getSession(token);
         if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
@@ -880,8 +938,10 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
 
   // Los comentarios SSE mantienen el canal activo durante las pausas sin actualizar la pantalla.
   const heartbeat = setInterval(() => publish(true), 15_000).unref();
+  runCountdown();
   server.on('close', () => {
     clearInterval(heartbeat);
+    clearTimeout(countdownTimer);
     chatPush.close();
     db.close();
   });

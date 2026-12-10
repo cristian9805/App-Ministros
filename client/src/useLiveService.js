@@ -94,6 +94,10 @@ export function useLiveService(userId, onSessionChange) {
     function receiveSnapshot(event) {
       // Cada mensaje contiene el estado vigente para el rol y puede reemplazar el anterior.
       const next = JSON.parse(event.data)
+      if (next.service?.countdown) {
+        // Evita depender de la hora que tenga configurada cada teléfono.
+        next.service.countdown.until = performance.now() + next.service.countdown.remainingMs
+      }
       sessionCheck?.abort()
       setSnapshot((previous) => mergeLiveSnapshot(previous, next))
       setConnected(true)

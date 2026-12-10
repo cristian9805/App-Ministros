@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { getSong, importSongDocument, previewSong, saveImportedSong, saveSong } from './api.js'
 import CapoSelect from './CapoSelect.jsx'
 import ChordAlignment from './ChordAlignment.jsx'
@@ -19,8 +19,10 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
   const [reading, setReading] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
+  const [sourceExpanded, setSourceExpanded] = useState(false)
   const dialog = useRef(null)
   const originalFile = useRef(null)
+  const editorScroll = useRef(null)
   const aligned = song?.source.startsWith(alignedHeader)
 
   useEffect(() => {
@@ -28,6 +30,17 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
     element.showModal()
     return () => element.close()
   }, [])
+
+  useLayoutEffect(() => {
+    if (sourceExpanded || editorScroll.current === null) return
+    dialog.current.scrollTop = editorScroll.current
+    editorScroll.current = null
+  }, [sourceExpanded])
+
+  function toggleSourceView() {
+    if (!sourceExpanded) editorScroll.current = dialog.current.scrollTop
+    setSourceExpanded(!sourceExpanded)
+  }
 
   useEffect(() => {
     if (!id) return
@@ -96,8 +109,11 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
     if (name === 'source') setEditableRows([])
   }
 
-  async function loadPreview(value) {
-    const result = await previewSong(value)
+  async function loadPreview(value, rescan = false) {
+    const result = await previewSong(value, rescan)
+    if (rescan) {
+      setSong((current) => ({ ...current, source: result.rescannedSource ?? current.source }))
+    }
     setPreview(result)
     setEditableRows(result.editableRows ?? [])
   }
@@ -126,8 +142,9 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
     setPending(true)
     setError('')
     try {
-      if (event.nativeEvent.submitter?.value === 'preview') {
-        await loadPreview(song)
+      const action = event.nativeEvent.submitter?.value
+      if (action === 'preview') {
+        await loadPreview(song, true)
       } else {
         if (id) await saveSong(id, song)
         else {
@@ -152,10 +169,12 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
     <dialog
       className="song-editor"
       ref={dialog}
-      aria-labelledby="editor-title"
+      data-source-expanded={sourceExpanded || undefined}
+      aria-labelledby={sourceExpanded ? 'editor-source-label' : 'editor-title'}
       onCancel={(event) => {
         event.preventDefault()
-        if (!pending) onClose()
+        if (sourceExpanded) setSourceExpanded(false)
+        else if (!pending) onClose()
       }}
     >
       <div className="panel-header">
@@ -193,7 +212,7 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
         </div>
       )}
       {song ? (
-        <form className="editor-form" onSubmit={submit}>
+        <form className="editor-form editor-song-form" onSubmit={submit}>
           <fieldset disabled={pending}>
             <label>Título
               <input name="title" value={song.title} onChange={change} maxLength={120} required />
@@ -213,12 +232,17 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
                 }} />
               <CapoSelect value={song.capo} onChange={(capo) => updateSong({ capo })} />
             </div>
-            <label>Letra y acordes
-              <span className="meta" id="editor-hint">{aligned
-                ? 'Abre Vista previa para mover acordes tocando la letra.'
-                : <>Pon el acorde justo antes de la sílaba, como <code>[G]Canta al [D/F#]Señor</code>. Usa <code>{'{Coro}'}</code> en su propia línea para marcar una sección.</>}</span>
-              <textarea name="source" className={aligned ? 'aligned-source' : undefined} wrap={aligned ? 'off' : 'soft'} value={aligned ? song.source.slice(alignedHeader.length) : song.source} onChange={change} maxLength={sourceLimit} rows={8} required aria-describedby="editor-hint" />
-            </label>
+            <div className="editor-source">
+              <div className="editor-source-header">
+                <label id="editor-source-label" htmlFor="editor-source">Letra y acordes</label>
+                <IconButton icon={sourceExpanded ? 'collapse' : 'expand'}
+                  label={sourceExpanded ? 'Volver al editor de la canción' : 'Ampliar letra y acordes'}
+                  onClick={toggleSourceView} />
+              </div>
+              <span className="meta" id="editor-hint">Escribe los acordes en una fila sobre la letra o entre corchetes,
+                como <code>[G]Canta al [D/F#]Señor</code>.</span>
+              <textarea id="editor-source" name="source" className={aligned ? 'aligned-source' : undefined} wrap={aligned ? 'off' : 'soft'} value={aligned ? song.source.slice(alignedHeader.length) : song.source} onChange={change} maxLength={sourceLimit} rows={8} required aria-describedby="editor-hint" />
+            </div>
             {error && <p className="error" role="alert">{error}</p>}
             <div className="editor-actions">
               <button className="button button-main" value="save">{id ? 'Guardar canción' : 'Agregar a proyección'}</button>

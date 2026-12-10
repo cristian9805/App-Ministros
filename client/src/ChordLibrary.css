@@ -52,8 +52,10 @@
 .guitar-diagram { display: block; width: min(100%, 12.5rem); height: auto; }
 .guitar-diagram-grid { fill: none; stroke: var(--field-border); stroke-width: 2; stroke-linecap: round;
   mask-image: linear-gradient(var(--text) 77%, transparent); }
-.guitar-diagram-note, .guitar-diagram-finger { dominant-baseline: middle; text-anchor: middle; font-weight: 700; }
+.guitar-diagram-note, .guitar-diagram-finger, .guitar-diagram-capo-label { dominant-baseline: middle; text-anchor: middle; font-weight: 700; }
 .guitar-diagram-note { fill: var(--muted); font-size: 13px; }
+.guitar-diagram-capo { fill: var(--text); }
+.guitar-diagram-capo-label { fill: var(--surface); font-size: 13px; letter-spacing: .3em; }
 .guitar-diagram-open { fill: none; stroke: var(--accent); stroke-width: 2; }
 .guitar-diagram-barre { stroke: var(--accent); stroke-width: 15; stroke-linecap: round; }
 .guitar-diagram-dot { fill: var(--accent); }

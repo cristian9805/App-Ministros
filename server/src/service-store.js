@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { defaultCountdownSeconds, maxCountdownSeconds, minCountdownSeconds } from '../../shared/projection-countdown.js';
 
 export function createServiceStore(db) {
   // El índice único parcial permite un servicio abierto. La clave compuesta evita duplicar ingresos.
@@ -7,6 +8,8 @@ export function createServiceStore(db) {
       id TEXT PRIMARY KEY,
       song_id TEXT,
       capo_override INTEGER CHECK (capo_override BETWEEN 0 AND 12),
+      next_song_id TEXT,
+      next_song_at INTEGER,
       ended_at TEXT
     ) STRICT;
     CREATE UNIQUE INDEX IF NOT EXISTS one_active_service
@@ -20,12 +23,20 @@ export function createServiceStore(db) {
       service_id TEXT PRIMARY KEY REFERENCES services(id),
       tone TEXT NOT NULL
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS projection_settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      countdown_seconds INTEGER NOT NULL CHECK (countdown_seconds BETWEEN ${minCountdownSeconds} AND ${maxCountdownSeconds})
+    ) STRICT;
   `);
-  if (!db.prepare('PRAGMA table_info(services)').all().some(({ name }) => name === 'capo_override')) {
+  const serviceColumns = new Set(db.prepare('PRAGMA table_info(services)').all().map(({ name }) => name));
+  if (!serviceColumns.has('capo_override')) {
     db.exec('ALTER TABLE services ADD COLUMN capo_override INTEGER CHECK (capo_override BETWEEN 0 AND 12)');
   }
+  if (!serviceColumns.has('next_song_id')) db.exec('ALTER TABLE services ADD COLUMN next_song_id TEXT');
+  if (!serviceColumns.has('next_song_at')) db.exec('ALTER TABLE services ADD COLUMN next_song_at INTEGER');
 
-  const findActive = db.prepare('SELECT id, song_id AS songId FROM services WHERE ended_at IS NULL');
+  const findActive = db.prepare(`SELECT id, song_id AS songId, next_song_id AS nextSongId, next_song_at AS nextSongAt
+    FROM services WHERE ended_at IS NULL`);
   const findJoined = db.prepare('SELECT musician_id AS musicianId FROM service_attendance WHERE service_id = ? ORDER BY musician_id');
   const insertService = db.prepare('INSERT INTO services (id) VALUES (?) ON CONFLICT DO NOTHING');
   // Conserva la convocatoria de un servicio de evento que ya estaba activo al actualizar.
@@ -33,7 +44,15 @@ export function createServiceStore(db) {
   const findEvent = hasLegacyEvents &&
     db.prepare('SELECT event_name, participant_ids FROM service_events WHERE service_id = ?');
   const insertAttendance = db.prepare('INSERT INTO service_attendance VALUES (?, ?) ON CONFLICT DO NOTHING');
-  const updateSong = db.prepare('UPDATE services SET song_id = ?, capo_override = NULL WHERE id = ? AND ended_at IS NULL');
+  const updateSong = db.prepare(`UPDATE services SET song_id = ?, capo_override = NULL, next_song_id = NULL, next_song_at = NULL
+    WHERE id = ? AND ended_at IS NULL`);
+  const resetSong = db.prepare('UPDATE services SET capo_override = NULL WHERE id = ? AND ended_at IS NULL');
+  const scheduleSong = db.prepare(`UPDATE services SET next_song_id = ?, next_song_at = ? WHERE id = ? AND ended_at IS NULL`);
+  const cancelCountdown = db.prepare(`UPDATE services SET next_song_id = NULL, next_song_at = NULL
+    WHERE id = ? AND ended_at IS NULL AND next_song_at IS NOT NULL`);
+  const findCountdownSeconds = db.prepare('SELECT countdown_seconds AS seconds FROM projection_settings WHERE id = 1');
+  const saveCountdownSeconds = db.prepare(`INSERT INTO projection_settings (id, countdown_seconds) VALUES (1, ?)
+    ON CONFLICT(id) DO UPDATE SET countdown_seconds = excluded.countdown_seconds`);
   const findTone = db.prepare('SELECT tone FROM service_tones WHERE service_id = ?');
   const removeTone = db.prepare('DELETE FROM service_tones WHERE service_id = ?');
   const updateTone = db.prepare(`
@@ -43,20 +62,35 @@ export function createServiceStore(db) {
   `);
   const findCapo = db.prepare('SELECT capo_override AS capo FROM services WHERE id = ?');
   const updateCapo = db.prepare('UPDATE services SET capo_override = ? WHERE id = ? AND ended_at IS NULL AND capo_override IS NOT ?');
-  const endService = db.prepare('UPDATE services SET ended_at = ?, capo_override = NULL WHERE id = ? AND ended_at IS NULL');
+  const endService = db.prepare(`UPDATE services SET ended_at = ?, capo_override = NULL, next_song_id = NULL, next_song_at = NULL
+    WHERE id = ? AND ended_at IS NULL`);
 
   return {
+    getCountdownSeconds() {
+      return findCountdownSeconds.get()?.seconds ?? defaultCountdownSeconds;
+    },
+    setCountdownSeconds(seconds) {
+      saveCountdownSeconds.run(seconds);
+    },
     // Reconstruye el estado desde SQLite, incluso después de reiniciar el servidor.
     getActive() {
-      const service = findActive.get();
-      if (!service) return null;
+      const active = findActive.get();
+      if (!active) return null;
+      const { nextSongId, nextSongAt, ...service } = active;
       const event = findEvent?.get(service.id);
 
       return {
         ...service,
+        ...(nextSongId && nextSongAt && { countdown: { songId: nextSongId, endsAt: nextSongAt } }),
         ...(event && { event: { name: event.event_name, participantIds: JSON.parse(event.participant_ids) } }),
         joinedIds: findJoined.all(service.id).map(({ musicianId }) => musicianId),
       };
+    },
+    scheduleSong(serviceId, songId, endsAt) {
+      scheduleSong.run(songId, endsAt, serviceId);
+    },
+    cancelCountdown(serviceId) {
+      return cancelCountdown.run(serviceId).changes > 0;
     },
     start() {
       return insertService.run(randomUUID()).changes > 0;
@@ -64,10 +98,10 @@ export function createServiceStore(db) {
     join(serviceId, musicianId) {
       return insertAttendance.run(serviceId, musicianId).changes > 0;
     },
-    selectSong(serviceId, songId) {
+    selectSong(serviceId, songId, { keepCountdown = false } = {}) {
       db.exec('BEGIN IMMEDIATE');
       try {
-        if (updateSong.run(songId, serviceId).changes) removeTone.run(serviceId);
+        if ((keepCountdown ? resetSong.run(serviceId) : updateSong.run(songId, serviceId)).changes) removeTone.run(serviceId);
         db.exec('COMMIT');
       } catch (error) {
         db.exec('ROLLBACK');

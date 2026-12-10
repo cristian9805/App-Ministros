@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { defaultCountdownSeconds } from '../../shared/projection-countdown.js'
 import { getSession, logout, saveSetlist, sendAction } from './api.js'
 import BrandMark from './BrandMark.jsx'
 import CapoSelect from './CapoSelect.jsx'
@@ -17,6 +18,7 @@ import QuickNav from './QuickNav.jsx'
 import ServiceSetlist from './ServiceSetlist.jsx'
 import Settings from './Settings.jsx'
 import SongSheet from './SongSheet.jsx'
+import SongCountdown from './SongCountdown.jsx'
 import { motionAllowed } from './motion.js'
 import { quickNavIndex } from './navigation.js'
 import { readInstallHandoff, rememberInstallHandoff } from './pwa-install.js'
@@ -112,7 +114,8 @@ function PanelHeader({ title, children }) {
   return <div className="panel-header"><h2>{title}</h2>{children}</div>
 }
 
-function CoordinatorView({ session, snapshot, view, navigate, connected, calendarVersion, disabled, act, changeSetlist, onSessionChange, onImportSaved }) {
+function CoordinatorView({ session, snapshot, view, navigate, connected, calendarVersion, disabled, act, changeSetlist, onSessionChange,
+  onImportSaved, countdownNotice, countdownSeconds }) {
   const [editor, setEditor] = useState(null)
   const [guitarSelected, setGuitarSelected] = useState(false)
   const { service, repertoire, setlist } = snapshot
@@ -136,10 +139,12 @@ function CoordinatorView({ session, snapshot, view, navigate, connected, calenda
             <section className="active-chart" aria-label={guitarSelected ? 'Partitura personal de guitarra' : 'Canción en pantalla'}>
               {guitarSelected ? (
                 <GuitarSongSheet key={`${service.id}:${activeSong.id}:${activeSong.revision}`} projectedSong={activeSong}
-                  userId={session.user.id} tones={session.tones} onSessionChange={onSessionChange} reconnecting={!connected} />
-              ) : <SongSheet song={activeSong} className="projected-sheet" allowFullscreen reconnecting={!connected}
+                  userId={session.user.id} tones={session.tones} onSessionChange={onSessionChange} reconnecting={!connected}
+                  countdownNotice={countdownNotice} />
+              ) : <SongSheet song={activeSong} className="projected-sheet" allowFullscreen reconnecting={!connected} countdownNotice={countdownNotice}
                 fullscreenTools={<ProjectionSetlist songIds={setlist.songIds} repertoire={repertoire} activeSongId={service.songId}
-                  disabled={disabled} reconnecting={!connected} onSelect={(songId) => act('song', { songId })} />} toneControl={
+                  disabled={disabled} reconnecting={!connected} countdownSeconds={countdownSeconds}
+                  onSelect={(songId, timed) => act(timed ? 'countdown' : 'song', { songId })} />} toneControl={
                 <div className="live-tone">
                   <ChoiceGrid label="Tono" title="Elegir el tono que debe sonar" value={toSharpTone(activeSong.tone)} allowReselect
                     valueLabel={formatSongKey(activeSong.tone, activeSong.mode)} disabled={disabled}
@@ -191,7 +196,8 @@ function CoordinatorView({ session, snapshot, view, navigate, connected, calenda
       )}
       {view === 'list' && (
         <ServiceSetlist service={service} setlist={setlist} repertoire={repertoire} userId={session.user.id} onSessionChange={onSessionChange}
-          disabled={disabled} act={act} changeSetlist={changeSetlist} onImport={() => setEditor({})} onEdit={(id) => setEditor({ id })} />
+          disabled={disabled} act={act} changeSetlist={changeSetlist} onImport={() => setEditor({})} onEdit={(id) => setEditor({ id })}
+          countdownSeconds={countdownSeconds} />
       )}
       {view === 'events' && (
         <EventCalendar canManage version={calendarVersion} onSessionChange={onSessionChange} />
@@ -206,7 +212,7 @@ function CoordinatorView({ session, snapshot, view, navigate, connected, calenda
 }
 
 // La confirmación de asistencia llega por el mismo canal que la proyección.
-function MusicianView({ session, service, connected }) {
+function MusicianView({ session, service, connected, countdownNotice }) {
   if (!service) {
     return (
       <section className="service-banner musician-standby">
@@ -236,7 +242,7 @@ function MusicianView({ session, service, connected }) {
   const song = service.song
   return (
     <>
-      {song ? <SongSheet song={song} className="projected-sheet" allowFullscreen reconnecting={!connected} /> : (
+      {song ? <SongSheet song={song} className="projected-sheet" allowFullscreen reconnecting={!connected} countdownNotice={countdownNotice} /> : (
         <section className="panel waiting">
           <h2>Esperando la primera canción</h2>
           <p>La letra y los acordes aparecerán aquí.</p>
@@ -246,7 +252,7 @@ function MusicianView({ session, service, connected }) {
   )
 }
 
-function MusicianPages({ session, snapshot, view, connected, calendarVersion, onSessionChange }) {
+function MusicianPages({ session, snapshot, view, connected, calendarVersion, onSessionChange, countdownNotice }) {
   const { service, repertoire, setlist } = snapshot
 
   if (view === 'events') return <EventCalendar version={calendarVersion} onSessionChange={onSessionChange} />
@@ -255,7 +261,7 @@ function MusicianPages({ session, snapshot, view, connected, calendarVersion, on
       userId={session.user.id} onSessionChange={onSessionChange} />
       : <><PageHeading title="Canciones" /><p className="panel waiting" role="status">Esperando la lista del servicio.</p></>
   }
-  return <MusicianView session={session} service={service} connected={connected} />
+  return <MusicianView session={session} service={service} connected={connected} countdownNotice={countdownNotice} />
 }
 
 function Header({ children, showBrandName = true }) {
@@ -371,6 +377,12 @@ function LiveApp({ session, onSessionChange }) {
 
   const homePage = canUseMusic && view === 'home'
   const settingsOpen = view === 'settings' || (view === 'members' && canNavigate)
+  const countdown = service?.countdown
+  const countdownSeconds = snapshot?.countdownSeconds ?? defaultCountdownSeconds
+  const countdownNotice = canUseMusic && countdown && (
+    <SongCountdown key={countdown.endsAt} countdown={countdown} connected={connected} disabled={!connected || pending}
+      onCancel={isCoordinator ? () => act('cancel-countdown', { endsAt: countdown.endsAt, songId: countdown.songId }) : undefined} />
+  )
 
   return (
     <>
@@ -385,9 +397,11 @@ function LiveApp({ session, onSessionChange }) {
       </Header>
       <main ref={layout} className={`layout${canNavigate ? ' layout-with-nav' : ''}${isCoordinator ? '' : ' musician-layout'}`}>
         {homePage && <PageHeading title="Inicio" />}
+        {countdownNotice && <div className="song-countdown-global">{countdownNotice}</div>}
         {error && <p className="error" role="alert">{error}</p>}
         {settingsOpen ? (
           <Settings user={session.user} invited={session.invited} openMembers={view === 'members'} onSessionChange={onSessionChange}
+            countdownSeconds={countdownSeconds} connected={connected}
             signingOut={pending} onSignOut={signOut} onBack={canNavigate ? undefined : () => navigate('home')} />
         ) : !canNavigate ? (
           <><PageHeading title="Sin convocatoria" /><p className="panel waiting">Tu cuenta no está convocada para este servicio.</p></>
@@ -415,10 +429,12 @@ function LiveApp({ session, onSessionChange }) {
             changeSetlist={(value) => send(() => saveSetlist(value))}
             onSessionChange={onSessionChange}
             onImportSaved={applySetlist}
+            countdownNotice={countdownNotice}
+            countdownSeconds={countdownSeconds}
           />
         ) : (
           <MusicianPages session={session} snapshot={snapshot} view={view} connected={connected}
-            calendarVersion={calendarVersion} onSessionChange={onSessionChange} />
+            calendarVersion={calendarVersion} onSessionChange={onSessionChange} countdownNotice={countdownNotice} />
         )}
       </main>
       {canNavigate && <QuickNav view={view} onNavigate={navigate} unreadCount={unreadCount} />}

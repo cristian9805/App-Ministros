@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import ChordDialog from './ChordDialog.jsx'
 import { findGuitarChord } from './guitar-chords.js'
 import IconButton from './IconButton.jsx'
@@ -10,6 +10,7 @@ const defaultZoom = 100
 const minimumZoom = 60
 const maximumZoom = 200
 const fullSheetClip = 'inset(0% 0% 0% 0% round 0px)'
+const medleyColors = ['#d97706', '#266fe0', '#23865b', '#a949c1', '#d44765', '#008794', '#87663d']
 const mobileScreen = window.matchMedia('(max-width: 767px), (hover: none) and (pointer: coarse)')
 
 function subscribeToScreen(callback) {
@@ -19,6 +20,16 @@ function subscribeToScreen(callback) {
 
 function isMobileScreen() {
   return mobileScreen.matches
+}
+
+function medleyScrollContainer(sheet) {
+  for (let element = sheet; element && element !== document.body; element = element.parentElement) {
+    if (element.scrollHeight > element.clientHeight && /^(auto|scroll)$/.test(getComputedStyle(element).overflowY)) {
+      return element
+    }
+    if (element === document.fullscreenElement || (element.tagName === 'DIALOG' && element.open)) return element
+  }
+  return document.scrollingElement
 }
 
 function sheetOrigin(element) {
@@ -31,9 +42,9 @@ function sheetOrigin(element) {
 function legacyLayout(sections) {
   // Las canciones guardadas con acordes entre corchetes también usan el visor de filas alineadas.
   const rows = []
-  for (const { name, lines } of sections) {
+  for (const { name, lines, songPart } of sections) {
     if (rows.length) rows.push({ parts: [], columns: 0 })
-    if (name) rows.push({ parts: [{ text: name }], columns: name.length })
+    if (name) rows.push({ parts: [{ text: name }], columns: name.length, songPart })
     for (const line of lines) {
       const parts = []
       let lyrics = ''
@@ -54,15 +65,32 @@ function legacyLayout(sections) {
   return rows
 }
 
-function AlignedChart({ layout, zoom, onZoom }) {
+function AlignedChart({ layout, capo, zoom, onZoom }) {
   const viewport = useRef(null)
+  const medleyScroll = useRef(null)
+  const sectionId = useId()
   const [selectedChord, selectChord] = useState(null)
   const defaultPiano = useDefaultChordPiano()
   const currentZoom = useEffectEvent(() => zoom)
   // El gesto de zoom solo modifica la escala. La estructura de la partitura se mantiene.
-  const columns = useMemo(() => layout.reduce((width, row) => Math.max(width, row.columns), 1), [layout])
-  const chart = useMemo(() => layout.map(({ parts }, index) => (
-    <div key={index}>
+  const columns = useMemo(() => layout.reduce((width, row) => row.songPart ? width : Math.max(width, row.columns), 1), [layout])
+  const destinations = useMemo(() => {
+    const sections = new Map()
+    layout.forEach(({ songPart }, row) => {
+      if (!songPart) return
+      const index = sections.size
+      const color = medleyColors[index] ?? `hsl(${Math.round(index * 137.508) % 360} 63% 43%)`
+      sections.set(row, { ...songPart, id: `${sectionId}-${row}`, color })
+    })
+    return sections
+  }, [layout, sectionId])
+  const chart = useMemo(() => layout.map(({ parts }, index) => {
+    const destination = destinations.get(index)
+    if (destination) return (
+      <div key={index} id={destination.id} role="heading" aria-level={3} className="medley-heading"
+        style={{ '--medley-color': destination.color }}>{destination.title}</div>
+    )
+    return <div key={index}>
       {parts.length ? parts.map(({ text, chord }, partIndex) => chord && text !== 'N.C.' ? (
         <button type="button" className="aligned-chord" key={partIndex} aria-haspopup="dialog"
           aria-label={`Ver diagrama de ${text}`} onClick={() => selectChord({ symbol: text })}>{text}</button>
@@ -70,7 +98,57 @@ function AlignedChart({ layout, zoom, onZoom }) {
         <span className={chord ? 'aligned-chord' : undefined} key={partIndex}>{text}</span>
       )) : '\u00a0'}
     </div>
-  )), [layout])
+  }), [destinations, layout, selectChord])
+
+  useEffect(() => () => medleyScroll.current?.(), [])
+
+  function scrollToMedleySong(id) {
+    medleyScroll.current?.()
+    const heading = document.getElementById(id)
+    if (!heading) return
+
+    const sheet = viewport.current
+    const container = medleyScrollContainer(sheet)
+    const containerTop = container === document.scrollingElement ? 0 : container.getBoundingClientRect().top + container.clientTop
+    const start = container.scrollTop
+    const margin = parseFloat(getComputedStyle(heading).scrollMarginBlockStart)
+    const target = start + heading.getBoundingClientRect().top - containerTop - margin
+    const end = Math.max(0, Math.min(target, container.scrollHeight - container.clientHeight))
+    const left = sheet.scrollLeft
+    const distance = Math.max(Math.abs(end - start), Math.abs(left))
+
+    if (!distance || !motionAllowed()) {
+      sheet.scrollLeft = 0
+      container.scrollTop = end
+      return
+    }
+
+    const duration = Math.max(650, Math.min(1600, distance * .85))
+    const started = performance.now()
+    const input = new AbortController()
+    let frame
+
+    function stop() {
+      cancelAnimationFrame(frame)
+      input.abort()
+      medleyScroll.current = null
+    }
+
+    function animate(now) {
+      const progress = Math.min(1, Math.max(0, (now - started) / duration))
+      const eased = progress * progress * (3 - 2 * progress)
+      sheet.scrollLeft = left * (1 - eased)
+      container.scrollTop = start + (end - start) * eased
+      if (progress < 1) frame = requestAnimationFrame(animate)
+      else stop()
+    }
+
+    medleyScroll.current = stop
+    for (const event of ['wheel', 'pointerdown', 'keydown']) {
+      window.addEventListener(event, stop, { capture: true, passive: true, signal: input.signal })
+    }
+    frame = requestAnimationFrame(animate)
+  }
 
   useEffect(() => {
     const sheet = viewport.current
@@ -112,12 +190,21 @@ function AlignedChart({ layout, zoom, onZoom }) {
 
   return (
     <>
+      {destinations.size > 0 && (
+        <nav className="medley-nav" aria-label="Saltar a una canción del popurrí">
+          {[...destinations.values()].map(({ id, number, title, color }) => (
+            <button key={id} type="button" className="medley-jump" aria-label={`Canción ${number}: ${title}`}
+              title={`Canción ${number}: ${title}`} aria-controls={id} style={{ '--medley-color': color }}
+              onClick={() => scrollToMedleySong(id)} />
+          ))}
+        </nav>
+      )}
       <div ref={viewport} className="aligned-sheet" tabIndex={zoom > defaultZoom ? 0 : undefined} role="region" aria-label="Letra y acordes">
         <div className="aligned-chart" style={{ '--chart-columns': columns, '--chart-zoom': zoom / defaultZoom }}>
           {chart}
         </div>
       </div>
-      {selectedChord && <ChordDialog chord={findGuitarChord(selectedChord.symbol)} symbol={selectedChord.symbol}
+      {selectedChord && <ChordDialog chord={findGuitarChord(selectedChord.symbol)} symbol={selectedChord.symbol} capo={capo}
         piano={selectedChord.piano ?? defaultPiano} onInstrumentChange={(piano) => selectChord({ ...selectedChord, piano })}
         closeLabel="Volver a la canción" onClose={() => selectChord(null)} />}
     </>
@@ -125,7 +212,7 @@ function AlignedChart({ layout, zoom, onZoom }) {
 }
 
 export default function SongSheet({ song, className = '', showFit = false, toneControl, allowFullscreen = false,
-  reconnecting = false, fullscreenTools }) {
+  reconnecting = false, fullscreenTools, countdownNotice }) {
   const [zoom, setZoom] = useState(defaultZoom)
   const [nativeFullscreen, setNativeFullscreen] = useState(false)
   const [expanded, setExpanded] = useState(false)
@@ -219,7 +306,8 @@ export default function SongSheet({ song, className = '', showFit = false, toneC
         )}
         {fullscreen && <p className="sheet-reconnecting" role="status">{reconnecting ? 'Sin conexión. Reconectando…' : ''}</p>}
       </div>
-      <AlignedChart key={`${song.id}:${song.revision}:${song.tone}:${song.capo}`} layout={layout} zoom={zoom} onZoom={setZoom} />
+      {fullscreen && countdownNotice}
+      <AlignedChart key={`${song.id}:${song.revision}:${song.tone}:${song.capo}`} layout={layout} capo={song.capo} zoom={zoom} onZoom={setZoom} />
       {fullscreen && fullscreenTools}
     </article>
   )

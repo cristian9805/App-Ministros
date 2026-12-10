@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { moveChord } from '../../client/src/chord-alignment.js';
-import { alignedHeader, alignImportedChords, arrangeSong, editableChordRows, tones } from '../src/chords.js';
+import { alignedHeader, alignImportedChords, arrangeSong, editableChordRows, rescanSongSource, tones } from '../src/chords.js';
 import { openDatabase } from '../src/database.js';
 import { recognizeGeminiImage } from '../src/gemini-song-image.js';
 import { createRepertoireStore } from '../src/repertoire-store.js';
@@ -129,6 +129,47 @@ test('uses the same columns for tabs in edited chords and lyrics', () => {
   assert.equal(textOf(arrangeSong(song, 'D').layout[0]), 'D       A');
 });
 
+test('reads pasted chords and lyrics with zero-width spaces at their visible columns', () => {
+  const lines = [
+    'Em      A4   A   D    Bm6',
+    '   Necesita mas de Ti',
+    'Em      A7      D     G/D  D  A  D',
+    '   Necesita mas   de Ti',
+  ];
+  const source = alignedHeader + lines.map((line) => '\u200b' + line).join('\n');
+  const { layout } = arrangeSong({ tone: 'D', mode: 'major', source });
+  assert.deepEqual(layout.map(textOf), lines);
+  assert.deepEqual(layout.map(({ parts }) => parts.filter(({ chord }) => chord).map(({ text }) => text)), [
+    ['Em', 'A4', 'A', 'D', 'Bm6'], [],
+    ['Em', 'A7', 'D', 'G/D', 'D', 'A', 'D'], [],
+  ]);
+});
+
+test('recognizes eight medley headings in the written order and keeps their chords', () => {
+  const headings = Array.from({ length: 8 }, (_, index) =>
+    `[Canción ${index + 1}]: Tema ${index + 1}: en vivo`);
+  headings[0] = '[Cancion 1]: Resplandece';
+  const source = headings.map((heading, index) =>
+    [heading, index % 2 ? 'Em   B7' : 'D   A', 'Una estrofa'].join('\n')).join('\n\n');
+  const song = { tone: 'D', mode: 'major', source: rescanSongSource(source, { preserveInline: true }) };
+  const { layout } = arrangeSong(song);
+  assert.deepEqual(layout.filter(({ songPart }) => songPart).map(({ songPart }) => songPart), headings.map((heading, index) => ({
+    number: String(index + 1), title: heading.slice(heading.indexOf(':') + 2),
+  })));
+  assert.equal(textOf(layout[0]), 'Resplandece');
+  assert.equal(textOf(arrangeSong(song, 'E').layout[1]), 'E   B');
+  assert.ok(layout.some(({ parts }) => parts.some(({ text, chord }) => chord && text === 'B7')));
+});
+
+test('keeps a medley heading before an ordinary section in a bracketed chart', () => {
+  const source = '[Cancion 1]: Resplandece\n{Coro}\n[D]Una estrofa\n[Canción 9]: Otra canción\n[Em]Segunda parte';
+  const { sections } = arrangeSong({ tone: 'D', mode: 'major', source });
+  assert.deepEqual(sections.map(({ name, songPart }) => [name, songPart?.number]), [
+    ['Resplandece', '1'], ['Coro', undefined], ['Otra canción', '9'],
+  ]);
+  assert.equal(sections[2].lines[0][0].chord, 'Em');
+});
+
 test('highlights and transposes chord rows with trailing punctuation without changing their columns', () => {
   const rows = ['A                 B.    C#m', 'Texto de la primera línea', 'A.               B.          C#m',
     'Texto de la segunda línea', '( B/D#   E,  F# )', 'A nadie le faltará una B.'];
@@ -192,11 +233,28 @@ test('recognizes every chord in decorated progressions without transposing lyric
   const changed = arrangeSong(draft, 'D').layout;
   const names = (row) => row.parts.filter(({ chord }) => chord).map(({ text }) => text);
   assert.deepEqual(changed.map(names), [
-    ['D', 'G', 'B-', 'D', 'G'], ['D/F#', 'G', 'A', 'Bm'],
+    ['D', 'G', 'B', 'D', 'G'], ['D/F#', 'G', 'A', 'Bm'],
     ['D/F#', 'G', 'A', 'Bm', 'A'], ['D7(b9)', 'G#m7-5'], [], ['A', 'D'],
   ]);
+  assert.equal(textOf(changed[0]), '[Intro] D  G        B- D -G');
   assert.equal(textOf(changed[4]), rows[4]);
   assert.equal(textOf(changed[5]), 'A [?] D');
+});
+
+test('recognizes inverted chords around hyphens and preserves the instrumental repeat mark', () => {
+  const line = 'Instrumental: A  G/B-C  G/D- A  G  F //1x';
+  const draft = makeImportDraft('Tono: A\n' + line);
+  assert.equal(draft.chordCount, 7);
+  assert.equal(draft.source, alignedHeader + line);
+  const names = (row) => row.parts.filter(({ chord }) => chord).map(({ text }) => text);
+  for (const song of [draft, { source: alignedHeader + line, tone: 'A', mode: 'major' }]) {
+    const [original] = arrangeSong(song).layout;
+    assert.equal(textOf(original), line);
+    assert.deepEqual(names(original), ['A', 'G/B', 'C', 'G/D', 'A', 'G', 'F']);
+    const [changed] = arrangeSong(song, 'B').layout;
+    assert.deepEqual(names(changed), ['B', 'A/C#', 'D', 'A/E', 'B', 'A', 'G']);
+    assert.ok(textOf(changed).endsWith('G //1x'));
+  }
 });
 
 test('recognizes progressions after section labels anywhere in a saved or imported song', () => {
@@ -215,6 +273,37 @@ test('recognizes progressions after section labels anywhere in a saved or import
     assert.deepEqual(changed.at(-1).parts.filter(({ chord }) => chord).map(({ text }) => text),
       ['D', 'G6', 'Bm7', 'A7', 'G', 'G', 'G']);
   }
+});
+
+test('detects a repeated intro without a colon in the middle of an existing song', () => {
+  const lines = ['G       Am7 F', 'Contigo quiero estar', '', '/1x Intro C  G  Am7  F', 'Intro A nadie le faltará'];
+  const draft = makeImportDraft(['Tono: C', ...lines].join('\n'));
+  assert.equal(draft.chordCount, 7);
+  for (const song of [draft, { source: alignedHeader + lines.join('\n'), tone: 'C', mode: 'major' }]) {
+    const { layout } = arrangeSong(song, 'D');
+    assert.equal(textOf(layout[3]), '/1x Intro D  A  Bm7  G');
+    assert.deepEqual(layout[3].parts.filter(({ chord }) => chord).map(({ text }) => text), ['D', 'A', 'Bm7', 'G']);
+    assert.equal(textOf(layout[4]), lines[4]);
+  }
+  const source = rescanSongSource('(Intro) C\nG  D\nUna letra nueva');
+  const [intro] = arrangeSong({ source, tone: 'C', mode: 'major' }).layout;
+  assert.equal(textOf(intro), '(Intro) C');
+  assert.deepEqual(intro.parts.filter(({ chord }) => chord).map(({ text }) => text), ['C']);
+});
+
+test('rescans manual additions, normalizes tabs and enables alignment of inline chords', () => {
+  const original = alignedHeader + 'G       C\nPrimera letra';
+  const source = original + '\n\n{Estrofa nueva}\nD\tG/B\nCanta\tnuevamente\n[Am]Otra letra [F]para cantar';
+  const scanned = rescanSongSource(source);
+  assert.ok(scanned.startsWith(original + '\n\n{Estrofa nueva}\n'));
+  assert.equal(scanned, original + '\n\n{Estrofa nueva}\nD       G/B\nCanta   nuevamente\nAm         F\nOtra letra para cantar');
+  assert.equal(rescanSongSource(scanned), scanned);
+  const rows = editableChordRows(scanned);
+  assert.deepEqual(rows.map(({ index, lyricIndex, notes }) => [index, lyricIndex, notes.map(({ start }) => start)]),
+    [[0, 1, [0, 8]], [4, 5, [0, 8]], [6, 7, [0, 11]]]);
+  const legacy = rescanSongSource('{Coro}\n[Am]Cantamos [F]juntos\n[C][G]Aleluya');
+  assert.equal(legacy, alignedHeader + '{Coro}\nAm       F\nCantamos juntos\n[C][G]Aleluya');
+  assert.equal(rescanSongSource('Una línea sin acordes'), 'Una línea sin acordes');
 });
 
 test('keeps both columns readable when a right-hand row starts two spaces early', () => {

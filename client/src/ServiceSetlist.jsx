@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import IconButton from './IconButton.jsx'
 import { dismissDialog, isDialogBackdropClick, motionAllowed } from './motion.js'
 import PageHeading from './PageHeading.jsx'
@@ -8,12 +8,15 @@ import SongDetails from './SongDetails.jsx'
 import { useSetlistDrag } from './useSetlistDrag.js'
 
 export default function ServiceSetlist({ service, setlist, repertoire, userId, onSessionChange, disabled, act,
-  changeSetlist, onImport, onEdit }) {
+  changeSetlist, onImport, onEdit, countdownSeconds }) {
   const [queuedOrder, setQueuedOrder] = useState(null)
   const [removal, setRemoval] = useState(null)
   const [details, setDetails] = useState(null)
   const [songActions, setSongActions] = useState(null)
   const [query, setQuery] = useState('')
+  const [showKeyFilter, setShowKeyFilter] = useState(false)
+  const [keyFilter, setKeyFilter] = useState('')
+  const keyFilterId = useId()
   const [favoritesOnly, setFavoritesOnly] = useState(false)
   const favoritesKey = `ministros.songs.favorites.${userId}`
   const [favorites, setFavorites] = useState(() => {
@@ -35,12 +38,18 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
   const optimisticOrder = queuedOrder?.revision === setlist.revision ? queuedOrder : null
   const orderedIds = optimisticOrder?.ids ?? setlist.songIds
   const songIds = orderedIds.filter((id) => songsById.has(id))
-  // Los contadores reflejan las dos listas completas. La búsqueda solo filtra las tarjetas visibles.
+  const availableKeys = new Set(songIds.map((id) => {
+    const { tone, mode } = songsById.get(id)
+    return formatSongKey(tone, mode)
+  }))
+  if (keyFilter) availableKeys.add(keyFilter)
+  const songKeys = [...availableKeys].sort((first, second) => first.localeCompare(second, 'es'))
+  // Los contadores reflejan las listas completas. Los filtros solo cambian las tarjetas visibles.
   const favoriteSongIds = songIds.filter((id) => favorites.has(id))
   const sectionIds = favoritesOnly ? favoriteSongIds : songIds
   const terms = songSearchTerms(query)
-  const filtering = terms.length > 0
-  const visibleIds = filterSongIds(sectionIds, songsById, terms)
+  const filtering = terms.length > 0 || Boolean(keyFilter)
+  const visibleIds = filterSongIds(sectionIds, songsById, terms, keyFilter)
 
   function update(ids) {
     // El servidor valida esta revisión antes de escribir para proteger el orden compartido.
@@ -65,7 +74,7 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
   })
   const busy = disabled || Boolean(drag || optimisticOrder)
   const canUseActions = songActions && !busy && songIds.includes(songActions.id)
-  const canRemove = removal && !busy && service?.songId !== removal.id && songIds.includes(removal.id)
+  const canRemove = removal && !busy && service?.songId !== removal.id && service?.countdown?.songId !== removal.id && songIds.includes(removal.id)
 
   useEffect(() => {
     if (!removal) return
@@ -160,9 +169,22 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
           Favoritas <span className="setlist-filter-count">{favoriteSongIds.length}</span>
         </button>
       </div>
-      <div className="setlist-search">
-        <input type="search" aria-label="Canción, cantante o agrupación" placeholder="Canción, cantante o agrupación"
-          value={query} onChange={(event) => setQuery(event.target.value)} disabled={Boolean(drag)} />
+      <div className="setlist-search setlist-song-search" role="search" aria-label="Buscar canciones">
+        <div className="setlist-search-row">
+          <input type="search" aria-label="Canción, cantante o agrupación" placeholder="Canción, cantante o agrupación"
+            value={query} onChange={(event) => setQuery(event.target.value)} disabled={Boolean(drag)} />
+          {keyFilter && !showKeyFilter && <span className="badge setlist-tone" aria-hidden="true">{keyFilter}</span>}
+          <IconButton icon="filter" label={keyFilter ? `Filtrar por tonalidad, activa: ${keyFilter}` : 'Filtrar por tonalidad'}
+            className={keyFilter ? 'button-main' : 'button-quiet'} aria-expanded={showKeyFilter} aria-controls={keyFilterId}
+            disabled={Boolean(drag)} onClick={() => setShowKeyFilter((open) => !open)} />
+        </div>
+        <label className="setlist-key-filter" id={keyFilterId} hidden={!showKeyFilter}>
+          Tonalidad
+          <select value={keyFilter} onChange={(event) => setKeyFilter(event.target.value)} disabled={Boolean(drag)}>
+            <option value="">Todos los tonos</option>
+            {songKeys.map((key) => <option key={key} value={key}>{key}</option>)}
+          </select>
+        </label>
       </div>
       {visibleIds.length ? (
         <ol ref={list} className={drag ? 'setlist-list setlist-reordering' : 'setlist-list'}
@@ -241,11 +263,18 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
           }}>
           <h2 id="song-actions-title">{songActions.title}</h2>
           <div className="setlist-song-actions">
+            {service && service.songId !== songActions.id && (
+              <button type="button" className="button button-gold setlist-timed-action"
+                disabled={!canUseActions || service.countdown?.songId === songActions.id} onClick={async () => {
+                  if (await act('countdown', { songId: songActions.id })) closeSongActions()
+                }}>Enviar en {countdownSeconds} s</button>
+            )}
             <button type="button" className="button button-quiet" disabled={!canUseActions} onClick={() => {
               closeSongActions()
               onEdit(songActions.id)
             }}>Editar</button>
-            <button type="button" className="button button-danger" disabled={!canUseActions || service?.songId === songActions.id}
+            <button type="button" className="button button-danger"
+              disabled={!canUseActions || service?.songId === songActions.id || service?.countdown?.songId === songActions.id}
               onClick={() => {
                 closeSongActions()
                 setRemoval({ id: songActions.id, title: songActions.title })

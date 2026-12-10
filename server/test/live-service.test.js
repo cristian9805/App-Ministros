@@ -63,7 +63,7 @@ async function openApp(database, secureCookies = false, publicOrigin, deliverCha
       if (secureCookies) assert.match(setCookie, /; Secure$/);
       return { cookie: setCookie.split(';')[0], session: await response.json() };
     },
-    request(path, body, cookie, origin) {
+    request(path, body, cookie, origin, timeout = 8000) {
       const headers = {};
       if (cookie) headers.cookie = cookie;
       if (origin) headers.origin = origin;
@@ -73,7 +73,7 @@ async function openApp(database, secureCookies = false, publicOrigin, deliverCha
         method: body === undefined ? 'GET' : 'POST',
         headers,
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(timeout),
       });
     },
     action(name, cookie, body = {}) {
@@ -89,8 +89,8 @@ async function openApp(database, secureCookies = false, publicOrigin, deliverCha
   };
 }
 
-async function* states(app, cookie, includeCatalog = false) {
-  const response = await app.request('/api/events', undefined, cookie);
+async function* states(app, cookie, includeCatalog = false, timeout) {
+  const response = await app.request('/api/events', undefined, cookie, undefined, timeout);
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-type'), /^text\/event-stream/);
 
@@ -268,6 +268,28 @@ test('restores a signed-in service and attendance across server restarts', async
   }
 });
 
+test('rescans all chord rows when saving a song without requesting a preview first', async (t) => {
+  const database = await fixture(t, [['cristian', 'coordinator']]);
+  const app = await openApp(database);
+  try {
+    const { cookie } = await app.login('cristian');
+    const path = '/api/repertoire/songs/nuevo-dia';
+    const song = await (await app.request(path, undefined, cookie)).json();
+    const firstVerse = '{Coro}\n[D]Letra de prueba';
+    const input = '\u200bEm\tA4   A   D    Bm6\n   Una línea nueva\n\u200bEm   A7   D   G/D\n   Otra línea nueva';
+    assert.equal((await app.request(path, { ...song, tone: 'D', capo: 0, source: firstVerse + '\n\n' + input }, cookie)).status, 204);
+    const saved = await (await app.request(path, undefined, cookie)).json();
+    assert.equal(saved.source, '#!columnas\n' + firstVerse +
+      '\n\nEm      A4   A   D    Bm6\n   Una línea nueva\nEm   A7   D   G/D\n   Otra línea nueva');
+    assert.equal(saved.revision, song.revision + 1);
+    const preview = await (await app.request('/api/repertoire/preview', saved, cookie)).json();
+    assert.deepEqual(preview.layout.flatMap(({ parts }) => parts.filter(({ chord }) => chord).map(({ text }) => text)),
+      ['D', 'Em', 'A4', 'A', 'D', 'Bm6', 'Em', 'A7', 'D', 'G/D']);
+  } finally {
+    await app.close();
+  }
+});
+
 test('edits the repertoire, orders the setlist and transposes a live song for signed-in musicians', async (t) => {
   const database = await fixture(t, [['cristian', 'coordinator'], ['ana', 'musician']]);
   let app = await openApp(database);
@@ -294,6 +316,14 @@ test('edits the repertoire, orders the setlist and transposes a live song for si
     assert.equal(minorPreview.shapeToneLabel, 'Bm');
     const octavePreview = await (await send('preview', { ...chart, tone: 'Gb', capo: 12 })).json();
     assert.equal(octavePreview.shapeToneLabel, 'F#');
+    const rescannedResponse = await send('preview', { ...chart, rescan: true,
+      source: '#!columnas\nG       C\nPrimera letra\n\n[D]Verso añadido [G/B]a mano' });
+    assert.equal(rescannedResponse.status, 200);
+    const rescanned = await rescannedResponse.json();
+    assert.equal(rescanned.chordCount, 4);
+    assert.equal(rescanned.rescannedSource, '#!columnas\nG       C\nPrimera letra\n\n' +
+      'D'.padEnd('Verso añadido '.length) + 'G/B\nVerso añadido a mano');
+    assert.deepEqual(rescanned.editableRows.at(-1).notes.map(({ chord }) => chord), ['D', 'G/B']);
 
     const id = 'caminamos-en-tu-luz';
     assert.equal((await send('songs/' + id, undefined, ana.cookie)).status, 403);
@@ -420,6 +450,113 @@ test('edits the repertoire, orders the setlist and transposes a live song for si
     const originalProjection = (await states(app, ana.cookie).next()).value.song;
     assert.deepEqual(originalProjection, joined);
     assert.deepEqual(await (await send('songs/' + id)).json(), original);
+  } finally {
+    await app.close();
+  }
+});
+
+test('only administrators can set the shared countdown duration for future projections', async (t) => {
+  const database = await fixture(t, [['cristian', 'coordinator'], ['elena', 'coordinator']]);
+  let app = await openApp(database);
+  try {
+    const admin = (await app.login('cristian')).cookie;
+    const coordinator = (await app.login('elena')).cookie;
+    const path = '/api/settings/countdown';
+    const initial = (await states(app, coordinator, true).next()).value;
+    assert.equal(initial.countdownSeconds, 10);
+    assert.equal((await app.request(path, { seconds: 25 })).status, 401);
+    assert.equal((await app.request(path, { seconds: 25 }, coordinator)).status, 403);
+    for (const seconds of [0, 61, 1.5, '15', null]) {
+      assert.equal((await app.request(path, { seconds }, admin)).status, 422);
+    }
+    assert.equal((await app.request(path, { seconds: 25 }, admin)).status, 204);
+    await app.close();
+    app = await openApp(database);
+    const restored = (await states(app, coordinator, true).next()).value;
+    assert.equal(restored.countdownSeconds, 25);
+    const songId = 'nuevo-dia';
+    assert.equal((await app.request('/api/repertoire/setlist', { songIds: [songId], revision: restored.setlist.revision }, coordinator)).status, 204);
+    assert.equal((await app.action('start', coordinator)).status, 204);
+    const { id: serviceId } = (await states(app, coordinator).next()).value;
+    const target = { serviceId, songId };
+    const before = Date.now();
+    assert.equal((await app.action('countdown', coordinator, target)).status, 204);
+    const after = Date.now();
+    const { endsAt, remainingMs } = (await states(app, coordinator).next()).value.countdown;
+    assert.ok(endsAt >= before + 25_000 && endsAt <= after + 25_000);
+    assert.ok(remainingMs > 10_000 && remainingMs <= 25_000);
+    const updates = states(app, coordinator, true);
+    await updates.next();
+    assert.equal((await app.request(path, { seconds: 3 }, admin)).status, 204);
+    const updated = (await updates.next()).value;
+    assert.equal(updated.countdownSeconds, 3);
+    assert.equal(updated.service.countdown.endsAt, endsAt);
+    assert.equal((await app.action('cancel-countdown', coordinator, { ...target, endsAt })).status, 204);
+    assert.equal((await app.action('countdown', coordinator, target)).status, 204);
+    const nextCountdown = (await states(app, coordinator).next()).value.countdown;
+    assert.ok(nextCountdown.remainingMs > 0 && nextCountdown.remainingMs <= 3000);
+  } finally {
+    await app.close();
+  }
+});
+
+test('shares the next song and its key for ten seconds, then projects it after a restart', { timeout: 20_000 }, async (t) => {
+  const database = await fixture(t, [['cristian', 'coordinator'], ['ana', 'musician']]);
+  let app = await openApp(database);
+  try {
+    const admin = (await app.login('cristian')).cookie;
+    const ana = (await app.login('ana')).cookie;
+    const initial = (await states(app, admin, true).next()).value;
+    const current = 'nuevo-dia';
+    const next = 'en-tu-presencia';
+    const order = { songIds: [current, next], revision: initial.setlist.revision };
+    assert.equal((await app.request('/api/repertoire/setlist', order, admin)).status, 204);
+    assert.equal((await app.action('start', admin)).status, 204);
+    const { id: serviceId } = (await states(app, admin).next()).value;
+    assert.equal((await app.action('song', admin, { serviceId, songId: current })).status, 204);
+    const target = { serviceId, songId: next };
+    assert.equal((await app.action('countdown', ana, target)).status, 403);
+    const startedAt = Date.now();
+    assert.equal((await app.action('countdown', admin, target)).status, 204);
+    const scheduledAt = Date.now();
+    const scheduled = (await states(app, admin).next()).value;
+    const { endsAt } = scheduled.countdown;
+    assert.ok(endsAt >= startedAt + 10_000 && endsAt <= scheduledAt + 10_000);
+    assert.equal(scheduled.songId, current);
+    assert.equal(scheduled.countdown.title, 'En tu presencia');
+    assert.equal(scheduled.countdown.tone, 'D');
+
+    const invited = (await states(app, ana).next()).value;
+    assert.equal(invited.countdown.endsAt, endsAt);
+    assert.equal(invited.song, null);
+    assert.ok(invited.countdown.remainingMs > 0 && invited.countdown.remainingMs <= 10_000);
+    assert.equal((await app.action('join', ana, { serviceId })).status, 204);
+    assert.equal((await app.action('countdown', admin, target)).status, 204);
+    assert.equal((await states(app, ana).next()).value.countdown.endsAt, endsAt);
+    assert.equal((await app.action('cancel-countdown', admin, { ...target, endsAt })).status, 204);
+    assert.equal((await states(app, ana).next()).value.countdown, undefined);
+    assert.equal((await app.action('countdown', admin, target)).status, 204);
+    const rescheduled = (await states(app, admin).next()).value.countdown;
+
+    await app.close();
+    app = await openApp(database);
+    const coordinator = states(app, admin, false, 14_000);
+    const musician = states(app, ana, false, 14_000);
+    const restored = await Promise.all([coordinator.next(), musician.next()]);
+    for (const { value } of restored) {
+      assert.equal(value.countdown.endsAt, rescheduled.endsAt);
+      assert.equal(value.songId, current);
+    }
+    const projected = await Promise.race([
+      Promise.all([coordinator.next(), musician.next()]),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('La canción no se proyectó al vencer la cuenta.')), 12_000).unref()),
+    ]);
+    assert.ok(Date.now() >= rescheduled.endsAt);
+    for (const { value } of projected) {
+      assert.equal(value.songId, next);
+      assert.equal(value.song.toneLabel, 'D');
+      assert.equal(value.countdown, undefined);
+    }
   } finally {
     await app.close();
   }

@@ -5,14 +5,19 @@ import { formatSongKey } from './song-key.js'
 import { filterSongIds, songSearchTerms } from './song-search.js'
 import './ProjectionSetlist.css'
 
-export default function ProjectionSetlist({ songIds, repertoire, activeSongId, disabled, reconnecting, onSelect }) {
+export default function ProjectionSetlist({ songIds, repertoire, activeSongId, disabled, reconnecting, onSelect, countdownSeconds }) {
   const id = useId()
   const dialog = useRef(null)
   const pointerStart = useRef(null)
   const ignoreClick = useRef(false)
+  const songPress = useRef(null)
+  const suppressSongClick = useRef(false)
+  const actionTrigger = useRef(null)
+  const timedButton = useRef(null)
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [error, setError] = useState(false)
+  const [actionSongId, setActionSongId] = useState(null)
   const songsById = useMemo(() => new Map(repertoire.map((song) => [song.id, song])), [repertoire])
   const availableIds = songIds.filter((songId) => songsById.has(songId))
   const visibleIds = open ? filterSongIds(availableIds, songsById, songSearchTerms(query)) : []
@@ -23,9 +28,18 @@ export default function ProjectionSetlist({ songIds, repertoire, activeSongId, d
     if (!open && panel.open) panel.close()
   }, [open])
 
+  useLayoutEffect(() => () => clearTimeout(songPress.current?.timer), [])
+
+  useLayoutEffect(() => {
+    if (actionSongId) timedButton.current?.focus()
+    else if (open) actionTrigger.current?.focus()
+  }, [actionSongId, open])
+
   function reveal() {
     setQuery('')
     setError(false)
+    setActionSongId(null)
+    actionTrigger.current = null
     setOpen(true)
   }
 
@@ -50,9 +64,39 @@ export default function ProjectionSetlist({ songIds, repertoire, activeSongId, d
     if (pointerStart.current?.id === event.pointerId) pointerStart.current = null
   }
 
-  async function project(songId) {
+  function cancelSongPress() {
+    clearTimeout(songPress.current?.timer)
+    songPress.current = null
+  }
+
+  function showSongActions(songId, trigger) {
+    cancelSongPress()
+    suppressSongClick.current = true
+    actionTrigger.current = trigger
     setError(false)
-    if (await onSelect(songId)) setOpen(false)
+    setActionSongId(songId)
+  }
+
+  function startSongPress(event, songId) {
+    if (!event.isPrimary || event.button !== 0) return
+    cancelSongPress()
+    suppressSongClick.current = false
+    const trigger = event.currentTarget
+    songPress.current = { id: event.pointerId, x: event.clientX, y: event.clientY,
+      timer: setTimeout(() => showSongActions(songId, trigger), 500) }
+  }
+
+  function trackSongPress(event) {
+    const press = songPress.current
+    if (press?.id === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) {
+      suppressSongClick.current = true
+      cancelSongPress()
+    }
+  }
+
+  async function project(songId, timed = false) {
+    setError(false)
+    if (await onSelect(songId, timed)) setOpen(false)
     else setError(true)
   }
 
@@ -68,7 +112,8 @@ export default function ProjectionSetlist({ songIds, repertoire, activeSongId, d
         onCancel={(event) => {
           event.preventDefault()
           event.stopPropagation()
-          setOpen(false)
+          if (actionSongId) setActionSongId(null)
+          else setOpen(false)
         }}
         onClose={(event) => {
           event.stopPropagation()
@@ -88,8 +133,18 @@ export default function ProjectionSetlist({ songIds, repertoire, activeSongId, d
           </div>
           {reconnecting && <p className="meta" role="status">Sin conexión. Reconectando.</p>}
           {error && <p className="error" role="alert">No se pudo proyectar la canción. Inténtalo de nuevo.</p>}
+          {!actionSongId && visibleIds.length > 0 && <p className="meta">Mantén pulsada una canción para enviarla en {countdownSeconds} s.</p>}
+          {actionSongId && (
+            <div className="projection-song-actions">
+              <strong>{songsById.get(actionSongId)?.title}</strong>
+              <button type="button" ref={timedButton} className="button button-gold"
+                disabled={disabled || actionSongId === activeSongId || !availableIds.includes(actionSongId)}
+                onClick={() => project(actionSongId, true)}>Enviar en {countdownSeconds} s</button>
+              <button type="button" className="button button-quiet" onClick={() => setActionSongId(null)}>Volver a la lista</button>
+            </div>
+          )}
           {visibleIds.length ? (
-            <ol className="setlist-list projection-setlist-songs" aria-label="Lista del servicio">
+            <ol className="setlist-list projection-setlist-songs" aria-label="Lista del servicio" hidden={Boolean(actionSongId)}>
               {visibleIds.map((songId) => {
                 const { title, artist, tone, mode } = songsById.get(songId)
                 const selected = songId === activeSongId
@@ -97,7 +152,20 @@ export default function ProjectionSetlist({ songIds, repertoire, activeSongId, d
                   <li key={songId} aria-current={selected ? 'true' : undefined}>
                     <button type="button" className={`button projection-setlist-song${selected ? ' setlist-selected' : ' button-quiet'}`}
                       disabled={disabled || selected} aria-label={selected ? `${title}, en pantalla` : `Proyectar ${title}`}
-                      onClick={() => project(songId)}>
+                      onPointerDown={(event) => startSongPress(event, songId)} onPointerMove={trackSongPress}
+                      onPointerUp={cancelSongPress} onPointerCancel={cancelSongPress} onPointerLeave={cancelSongPress}
+                      onContextMenu={(event) => {
+                        event.preventDefault()
+                        if (songPress.current || event.button === 2) showSongActions(songId, event.currentTarget)
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+                        event.preventDefault()
+                        showSongActions(songId, event.currentTarget)
+                      }}
+                      onClick={(event) => {
+                        if (event.detail === 0 || !suppressSongClick.current) project(songId)
+                      }}>
                       <span className="row-text">
                         <strong>{title}</strong>
                         <span className="setlist-song-meta">
@@ -112,7 +180,7 @@ export default function ProjectionSetlist({ songIds, repertoire, activeSongId, d
                 )
               })}
             </ol>
-          ) : <p className="setlist-empty" role="status">{availableIds.length ? 'No hay canciones que coincidan.' : 'La lista del servicio está vacía.'}</p>}
+          ) : !actionSongId && <p className="setlist-empty" role="status">{availableIds.length ? 'No hay canciones que coincidan.' : 'La lista del servicio está vacía.'}</p>}
         </>}
       </dialog>
     </>

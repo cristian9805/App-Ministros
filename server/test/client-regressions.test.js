@@ -234,6 +234,21 @@ test('selects the sharp equivalent for saved flats and preserves the song mode i
   assert.equal(formatSongKey('D', 'major'), 'D');
 });
 
+test('combines the song search with the saved key and preserves major and minor', () => {
+  const songs = new Map([
+    ['minor-flat', { title: 'Día de Paz', tone: 'Bb', mode: 'minor' }],
+    ['major-flat', { title: 'Día de Gloria', tone: 'Bb', mode: 'major' }],
+    ['minor-sharp', { title: 'Mi canción', artist: 'Música de Fe', tone: 'A#', mode: 'minor' }],
+  ]);
+  const order = ['minor-sharp', 'major-flat', 'minor-flat'];
+  const search = (query, key) => filterSongIds(order, songs, songSearchTerms(query), key);
+  assert.deepEqual(search('', 'A#m'), ['minor-sharp', 'minor-flat']);
+  assert.deepEqual(search('dia', 'A#m'), ['minor-flat']);
+  assert.deepEqual(search('musica', 'A#m'), ['minor-sharp']);
+  assert.deepEqual(search('dia', 'A#'), ['major-flat']);
+  assert.deepEqual(search('musica', 'A#'), []);
+});
+
 test('reuses only an unchanged projection and does not restore a withdrawn catalog', () => {
   const song = { id: 'ensayo', revision: 3, tone: 'G', capo: 0, shapeTone: 'G' };
   const previous = { service: { song }, setlist: { revision: 7 }, repertoire: [] };

@@ -23,7 +23,7 @@ function savePreference(key, value) {
   }
 }
 
-export default function GuitarSongSheet({ projectedSong, userId, tones, onSessionChange, reconnecting }) {
+export default function GuitarSongSheet({ projectedSong, userId, tones, onSessionChange, reconnecting, countdownNotice }) {
   const { id, title, originalTone, originalCapo } = projectedSong
   const capoKey = `ministros.songs.capo.${userId}.${id}`
   const toneKey = `ministros.songs.guitar-tone.${userId}.${id}`
@@ -75,7 +75,7 @@ export default function GuitarSongSheet({ projectedSong, userId, tones, onSessio
   return (
     <div className="active-chart" aria-busy={pending}>
       {error && <p className="error" role="alert">{error}</p>}
-      <SongSheet song={shownSong} className="projected-sheet" allowFullscreen
+      <SongSheet song={shownSong} className="projected-sheet" allowFullscreen countdownNotice={countdownNotice}
         reconnecting={reconnecting} toneControl={<>
           <ChoiceGrid label="Mi tono" title="Elegir el tono de Guitarra" value={toSharpTone(shownSong.tone)}
             valueLabel={shownSong.toneLabel} disabled={pending || reconnecting}

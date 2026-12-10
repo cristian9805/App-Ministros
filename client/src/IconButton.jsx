@@ -10,6 +10,7 @@ const icons = {
   heart: <path d="M12 20.5 4.5 13a4.8 4.8 0 0 1 6.8-6.8l.7.7.7-.7a4.8 4.8 0 0 1 6.8 6.8Z" />,
   plus: <path d="M12 5v14M5 12h14" />,
   refresh: <path d="M20 4v6h-6m6 0a8 8 0 1 0-.9 7" />,
+  filter: <path d="M4 5h16v2l-6 6v5l-4 2v-7L4 7V5Z" />,
   grip: <path d="M5 6h14M5 12h14M5 18h14" />,
   logout: <path d="M10 5H5v14h5m-1-7h11m-4-4 4 4-4 4" />,
   eye: <><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12Z" /><circle cx="12" cy="12" r="2.5" /></>,
