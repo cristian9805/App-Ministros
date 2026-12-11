@@ -34,7 +34,7 @@ npm --prefix server run pilot:accounts
 npm --prefix server run pilot:build
 ```
 
-Conecta Tailscale y ejecuta `Iniciar-Ministros.cmd`. El lanzador abre el servidor y Tailscale Funnel. La página queda accesible desde el enlace HTTPS mientras el piloto está en ejecución. Pulsa Ctrl+C para detener ambos procesos del lanzador. El acceso a la aplicación requiere una cuenta.
+Conecta Tailscale y ejecuta `Iniciar-Ministros.cmd`. Windows solicita permiso de administrador para consultar y controlar Tailscale. El lanzador abre el servidor y Tailscale Funnel. La página queda accesible desde el enlace HTTPS mientras el piloto está en ejecución. Pulsa Ctrl+C para detener ambos procesos del lanzador. El acceso a la aplicación requiere una cuenta.
 
 En **Ajustes → Notificaciones**, cada persona puede activar o desactivar los avisos de su dispositivo. En iPhone o iPad con iOS o iPadOS 16.4 o posterior, abre primero Ministros desde su icono en la pantalla de inicio. El servidor guarda las claves de Web Push junto a la base del piloto. Conserva esa base al actualizar para mantener las suscripciones. Los avisos identifican al remitente y agrupan hasta tres mensajes recientes de esa persona.
 
