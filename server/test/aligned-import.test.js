@@ -46,6 +46,23 @@ test('anchors chords to the photographed word without replacing its lyric', () =
   ]);
 });
 
+test('aligns chords when the local OCR changes a word but keeps the lyric row recognizable', () => {
+  const source = alignedHeader + 'C           G\nAlabamos al Señor por siempre';
+  const measured = alignedHeader + 'C                G\nAlabemos al Senor por siempre';
+  const corrected = alignImportedChords(source, measured);
+  assert.equal(corrected.split('\n')[1].indexOf('G'), 17);
+  assert.equal(corrected.split('\n')[2], 'Alabamos al Señor por siempre');
+});
+
+test('keeps imported positions when a fuzzy lyric match has two equally likely OCR rows', () => {
+  const source = alignedHeader + 'C   G\nAlabamos al Señor por siempre';
+  const measured = alignedHeader + [
+    'C                G', 'Alabemos al Senor por siempre',
+    'C                      G', 'Alabimos al Senor por siempre',
+  ].join('\n');
+  assert.equal(alignImportedChords(source, measured), source);
+});
+
 test('retains the imported positions when OCR loses a repeat or reads a different chord', () => {
   const source = alignedHeader + 'A   D\nAleluya, Aleluya\nA   D\nAleluya, Aleluya\n   D\nReinas tu poderoso Dios';
   const measured = alignedHeader + 'A              D\nAleluya, Aleluya\n                     B\nReinas tu poderoso Dios';

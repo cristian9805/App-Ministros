@@ -303,6 +303,7 @@ export function alignImportedChords(source, reference) {
   }));
   const findPairs = (rows) => {
     const pairs = new Map();
+    const all = [];
     rows.forEach(({ text, notes }, index) => {
       // Solo se desplazan filas de acordes sueltos. Se conservan las etiquetas y separadores musicales.
       if (!isPlainChordLine(text, notes)) return;
@@ -314,17 +315,21 @@ export function alignImportedChords(source, reference) {
       const glyphs = lyricGlyphs(lyric.text);
       const key = glyphs.map((glyph) => glyph.key).join('');
       const matches = pairs.get(key) ?? [];
-      matches.push({ index, notes, glyphs, sequence: notes.map(({ chord }) => chord).join(' ') });
+      const pair = { index, notes, glyphs, key, sequence: notes.map(({ chord }) => chord).join(' ') };
+      matches.push(pair);
       pairs.set(key, matches);
+      all.push(pair);
     });
-    return pairs;
+    return { pairs, all };
   };
 
   const lines = alignedLines(source);
   const wanted = findPairs(lines.map((text) => ({ text, notes: alignedRow(text), heading: sectionName.test(text) })));
   const measured = findPairs(parseAlignedChart(reference));
-  for (const [key, targets] of wanted) {
-    const matches = measured.get(key);
+  const paired = new Map();
+  const used = new Set();
+  for (const [key, targets] of wanted.pairs) {
+    const matches = measured.pairs.get(key);
     if (!matches) continue;
     for (const target of targets) {
       const identical = matches.filter(({ sequence }) => sequence === target.sequence);
@@ -332,7 +337,96 @@ export function alignImportedChords(source, reference) {
       // Las repeticiones se cotejan en orden. La coincidencia parcial exige una letra única.
       const match = identical.length === repeated.length ? identical[repeated.indexOf(target)]
         : targets.length === 1 && matches.length === 1 ? matches[0] : undefined;
-      if (!match || target.glyphs.length !== match.glyphs.length) continue;
+      if (!match || used.has(match) || target.glyphs.length !== match.glyphs.length) continue;
+      paired.set(target, { match, referenceToTarget: match.glyphs.map((_, index) => index) });
+      used.add(match);
+    }
+  }
+
+  // Si OCR y Gemini discrepan en alguna letra, empareja solo líneas claramente similares y sin ambigüedad.
+  const fuzzyCandidates = [];
+  const compareGlyphs = (target, match) => {
+    const left = target.key;
+    const right = match.key;
+    if (Math.min(left.length, right.length) < 8 || Math.max(left.length, right.length) > 500) return null;
+    const rows = Array.from({ length: left.length + 1 }, () => new Uint16Array(right.length + 1));
+    for (let i = 0; i <= left.length; i++) rows[i][0] = i;
+    for (let j = 0; j <= right.length; j++) rows[0][j] = j;
+    for (let i = 1; i <= left.length; i++) {
+      for (let j = 1; j <= right.length; j++) {
+        rows[i][j] = Math.min(rows[i - 1][j] + 1, rows[i][j - 1] + 1,
+          rows[i - 1][j - 1] + Number(left[i - 1] !== right[j - 1]));
+      }
+    }
+    const distance = rows[left.length][right.length];
+    const similarity = 1 - distance / Math.max(left.length, right.length);
+    if (similarity < 0.78) return null;
+
+    const referenceToTarget = Array(right.length);
+    let i = left.length;
+    let j = right.length;
+    while (i && j) {
+      const diagonal = rows[i - 1][j - 1] + Number(left[i - 1] !== right[j - 1]);
+      if (rows[i][j] === diagonal) {
+        referenceToTarget[j - 1] = i - 1;
+        i--;
+        j--;
+      } else if (rows[i][j] === rows[i][j - 1] + 1) {
+        j--;
+      } else {
+        i--;
+      }
+    }
+    for (let index = 0; index < referenceToTarget.length; index++) {
+      if (referenceToTarget[index] !== undefined) continue;
+      const before = referenceToTarget.findLastIndex((value) => value !== undefined && value < index);
+      const after = referenceToTarget.findIndex((value, candidate) => candidate > index && value !== undefined);
+      referenceToTarget[index] = before < 0 ? referenceToTarget[after] ?? 0
+        : after < 0 ? referenceToTarget[before]
+          : referenceToTarget[before] + Math.round((referenceToTarget[after] - referenceToTarget[before]) *
+            (index - before) / (after - before));
+    }
+    return { similarity, referenceToTarget };
+  };
+  const sharesUniqueChord = (target, match) => target.notes.some(({ chord }) =>
+    target.notes.filter((note) => note.chord === chord).length === 1 &&
+    match.notes.filter((note) => note.chord === chord).length === 1);
+  for (const target of wanted.all) {
+    if (paired.has(target)) continue;
+    const nearby = measured.all.filter((match) => !used.has(match) && Math.abs(target.index - match.index) <= 30 &&
+      (target.sequence === match.sequence || sharesUniqueChord(target, match)))
+      .sort((a, b) => Math.abs(target.index - a.index) - Math.abs(target.index - b.index) ||
+        Math.abs(target.key.length - a.key.length) - Math.abs(target.key.length - b.key.length))
+      .slice(0, 8);
+    for (const match of nearby) {
+      const comparison = compareGlyphs(target, match);
+      if (comparison) fuzzyCandidates.push({ target, match, ...comparison });
+    }
+  }
+  const uniqueBest = (edges, key) => {
+    const grouped = new Map();
+    for (const edge of edges) {
+      const group = grouped.get(edge[key]) ?? [];
+      group.push(edge);
+      grouped.set(edge[key], group);
+    }
+    const best = new Map();
+    for (const [item, group] of grouped) {
+      group.sort((a, b) => b.similarity - a.similarity);
+      if (group.length === 1 || group[0].similarity - group[1].similarity > 0.02) best.set(item, group[0]);
+    }
+    return best;
+  };
+  const bestTarget = uniqueBest(fuzzyCandidates, 'target');
+  const bestMatch = uniqueBest(fuzzyCandidates, 'match');
+  for (const [target, edge] of bestTarget) {
+    if (bestMatch.get(edge.match) === edge) {
+      paired.set(target, edge);
+      used.add(edge.match);
+    }
+  }
+
+  for (const [target, { match, referenceToTarget }] of paired) {
       const { notes, glyphs: anchors } = match;
       const projected = target.notes.map((note, index) => {
         let reference = notes[index];
@@ -341,8 +435,9 @@ export function alignImportedChords(source, reference) {
           if (sameChord.length !== 1 || target.notes.filter(({ chord }) => chord === note.chord).length !== 1) return note.start;
           reference = sameChord[0];
         }
-        const anchor = Math.max(0, anchors.findLastIndex(({ column }) => column <= reference.start));
-        return Math.max(0, target.glyphs[anchor].column + reference.start - anchors[anchor].column);
+        const referenceAnchor = Math.max(0, anchors.findLastIndex(({ column }) => column <= reference.start));
+        const anchor = target.glyphs[referenceToTarget[referenceAnchor]];
+        return Math.max(0, anchor.column + reference.start - anchors[referenceAnchor].column);
       });
       const separates = (start, length, nextStart) => start + length < nextStart;
       const fits = projected.every((start, index) => index === 0 ||
@@ -362,7 +457,6 @@ export function alignImportedChords(source, reference) {
         row = row.padEnd(starts[index]) + lines[target.index].slice(start, start + length);
       });
       lines[target.index] = row;
-    }
   }
   return alignedHeader + lines.join('\n');
 }
