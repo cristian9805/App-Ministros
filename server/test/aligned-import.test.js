@@ -119,11 +119,13 @@ test('adds imports directly to the current setlist and does not duplicate or rei
   try {
     const repertoire = createRepertoireStore(db);
     const before = repertoire.getSetlist();
-    const draft = { ...makeImportDraft(example), title: 'Prueba de importación' };
+    const draft = { ...makeImportDraft(example), title: 'Prueba de importación', externalUrl: 'https://youtu.be/example' };
     assert.throws(() => repertoire.importSong('import-test', { ...draft, mode: 'invalid' }));
     assert.equal(repertoire.get('import-test'), undefined);
     assert.deepEqual(repertoire.getSetlist(), before);
     assert.equal(repertoire.importSong('import-test', draft), 'imported');
+    assert.equal(repertoire.get('import-test').externalUrl, draft.externalUrl);
+    assert.equal(repertoire.list().find(({ id }) => id === 'import-test').externalUrl, draft.externalUrl);
     const imported = repertoire.getSetlist();
     assert.deepEqual(imported.songIds, [...before.songIds, 'import-test']);
     assert.equal(imported.revision, before.revision + 1);
@@ -525,14 +527,17 @@ test('migrates existing songs and saves artist edits without losing legacy data'
     const store = createRepertoireStore(db);
     const old = store.get('old');
     assert.equal(old.artist, '');
+    assert.equal(old.externalUrl, '');
     assert.equal(old.capo, 0);
     assert.equal(old.source, '[D]Canta hoy');
-    assert.equal(store.update(old.id, { ...old, artist: 'Coalo Zamorano', capo: 4 }), true);
+    assert.equal(store.update(old.id, { ...old, artist: 'Coalo Zamorano', externalUrl: 'https://youtu.be/test', capo: 4 }), true);
     assert.equal(store.list().find(({ id }) => id === old.id).artist, 'Coalo Zamorano');
+    assert.equal(store.list().find(({ id }) => id === old.id).externalUrl, 'https://youtu.be/test');
     assert.equal(arrangeSong(store.get(old.id)).artist, 'Coalo Zamorano');
-    const { artist, capo, ...legacyEdit } = store.get(old.id);
+    const { artist, externalUrl, capo, ...legacyEdit } = store.get(old.id);
     assert.equal(store.update(old.id, legacyEdit), true);
     assert.equal(createRepertoireStore(db).get(old.id).artist, artist);
+    assert.equal(createRepertoireStore(db).get(old.id).externalUrl, externalUrl);
     assert.equal(store.get(old.id).capo, capo);
   } finally {
     db.close();

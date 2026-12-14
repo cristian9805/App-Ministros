@@ -13,6 +13,37 @@ const fullSheetClip = 'inset(0% 0% 0% 0% round 0px)'
 const medleyColors = ['#d97706', '#266fe0', '#23865b', '#a949c1', '#d44765', '#008794', '#87663d']
 const mobileScreen = window.matchMedia('(max-width: 767px), (hover: none) and (pointer: coarse)')
 
+function SongExternalLink({ href }) {
+  if (!href) return null
+  let platform
+  try {
+    const host = new URL(href).hostname.toLowerCase()
+    if (host === 'open.spotify.com' || host === 'spotify.link') platform = 'Spotify'
+    else if (['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be'].includes(host)) platform = 'YouTube'
+  } catch {
+    return null
+  }
+  if (!platform) return null
+
+  return (
+    <a className={`song-external-link song-external-link-${platform.toLowerCase()}`} href={href}
+      target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
+      aria-label={`Abrir canción en ${platform}`} title={`Abrir canción en ${platform}`}>
+      {platform === 'Spotify' ? (
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="11" />
+          <path d="M5.5 9c4.5-1.3 9.3-.8 13 1.2M6.5 12c3.7-1 7.8-.5 10.8 1.1M7.5 15c2.9-.7 5.8-.3 8.2.9" />
+        </svg>
+      ) : (
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path className="youtube-mark" d="M23 7.2a3 3 0 0 0-2.1-2.1C19.1 4.6 12 4.6 12 4.6s-7.1 0-8.9.5A3 3 0 0 0 1 7.2 31 31 0 0 0 .5 12a31 31 0 0 0 .5 4.8 3 3 0 0 0 2.1 2.1c1.8.5 8.9.5 8.9.5s7.1 0 8.9-.5a3 3 0 0 0 2.1-2.1 31 31 0 0 0 .5-4.8 31 31 0 0 0-.5-4.8Z" />
+          <path className="youtube-play" d="m9.8 15.4 5.8-3.4-5.8-3.4v6.8Z" />
+        </svg>
+      )}
+    </a>
+  )
+}
+
 function subscribeToScreen(callback) {
   mobileScreen.addEventListener('change', callback)
   return () => mobileScreen.removeEventListener('change', callback)
@@ -285,8 +316,11 @@ export default function SongSheet({ song, className = '', showFit = false, toneC
     <article ref={sheet} className={`panel song-sheet ${className}${allowFullscreen ? ' expandable-sheet' : ''}${expanded ? ' song-sheet-expanded' : ''}`}
       style={allowFullscreen ? { '--sheet-origin': expansionOrigin } : undefined} aria-label={song.title}>
       <div className="sheet-header">
-        <div>
-          <h2>{song.title}</h2>
+        <div className="sheet-title">
+          <div className="sheet-title-row">
+            <h2>{song.title}</h2>
+            <SongExternalLink href={song.externalUrl} />
+          </div>
           {song.artist && <span className="meta">{song.artist}</span>}
         </div>
         <div className="sheet-tools">

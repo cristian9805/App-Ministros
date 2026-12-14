@@ -25,6 +25,7 @@ export function createRepertoireStore(db) {
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
       artist TEXT NOT NULL DEFAULT '',
+      external_url TEXT NOT NULL DEFAULT '',
       tone TEXT NOT NULL,
       mode TEXT NOT NULL CHECK (mode IN ('major', 'minor')),
       capo INTEGER NOT NULL DEFAULT 0 CHECK (capo BETWEEN 0 AND 12),
@@ -50,6 +51,9 @@ export function createRepertoireStore(db) {
     if (!columns.includes('capo')) {
       db.exec('ALTER TABLE repertoire ADD COLUMN capo INTEGER NOT NULL DEFAULT 0 CHECK (capo BETWEEN 0 AND 12)');
     }
+    if (!columns.includes('external_url')) {
+      db.exec("ALTER TABLE repertoire ADD COLUMN external_url TEXT NOT NULL DEFAULT ''");
+    }
     for (const song of songs) seedSong.run(song.id, song.title, demoTones[song.key], 'major', demoChart(song.sections));
     seedSetlist.run(JSON.stringify(songs.map(({ id }) => id)));
     db.exec('COMMIT');
@@ -58,11 +62,12 @@ export function createRepertoireStore(db) {
     throw error;
   }
 
-  const list = db.prepare('SELECT id, title, artist, tone, mode FROM repertoire ORDER BY title COLLATE NOCASE, id');
-  const find = db.prepare('SELECT * FROM repertoire WHERE id = ?');
-  const insertSong = db.prepare('INSERT INTO repertoire (id, title, artist, tone, mode, capo, source) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const list = db.prepare('SELECT id, title, artist, external_url AS externalUrl, tone, mode FROM repertoire ORDER BY title COLLATE NOCASE, id');
+  const find = db.prepare(`SELECT id, title, artist, external_url AS externalUrl, tone, mode, capo, source, revision
+    FROM repertoire WHERE id = ?`);
+  const insertSong = db.prepare('INSERT INTO repertoire (id, title, artist, external_url, tone, mode, capo, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
   const update = db.prepare(`
-    UPDATE repertoire SET title = ?, artist = COALESCE(?, artist), tone = ?, mode = ?, capo = COALESCE(?, capo),
+    UPDATE repertoire SET title = ?, artist = COALESCE(?, artist), external_url = COALESCE(?, external_url), tone = ?, mode = ?, capo = COALESCE(?, capo),
       source = ?, revision = revision + 1
     WHERE id = ? AND revision = ?
   `);
@@ -77,7 +82,7 @@ export function createRepertoireStore(db) {
   return {
     list: () => list.all(),
     get: (id) => find.get(id),
-    importSong(id, { title, artist = '', tone, mode, capo = 0, source }) {
+    importSong(id, { title, artist = '', externalUrl = '', tone, mode, capo = 0, source }) {
       // Repertorio y lista se guardan en la misma transacción. El ID evita duplicados si se reintenta.
       db.exec('BEGIN IMMEDIATE');
       try {
@@ -88,7 +93,7 @@ export function createRepertoireStore(db) {
           if (songIds.length >= setlistLimit) {
             result = 'full';
           } else {
-            insertSong.run(id, title, artist, tone, mode, capo, source);
+            insertSong.run(id, title, artist, externalUrl, tone, mode, capo, source);
             if (!writeSetlist([...songIds, id], revision)) throw new Error('La lista cambió durante la importación.');
             result = 'imported';
           }
@@ -100,8 +105,8 @@ export function createRepertoireStore(db) {
         throw error;
       }
     },
-    update(id, { title, artist = null, tone, mode, capo = null, source, revision }) {
-      return update.run(title, artist, tone, mode, capo, source, id, revision).changes > 0;
+    update(id, { title, artist = null, externalUrl = null, tone, mode, capo = null, source, revision }) {
+      return update.run(title, artist, externalUrl, tone, mode, capo, source, id, revision).changes > 0;
     },
     getSetlist() {
       const row = findSetlist.get();

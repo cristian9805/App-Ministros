@@ -220,6 +220,10 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
             <label>Artista o agrupación
               <input name="artist" value={song.artist ?? ''} onChange={change} maxLength={120} />
             </label>
+            <label>Enlace de Spotify o YouTube (opcional)
+              <input name="externalUrl" type="url" value={song.externalUrl ?? ''} onChange={change}
+                maxLength={2048} placeholder="https://youtu.be/... o https://open.spotify.com/..." />
+            </label>
             <div className="live-tone">
               <ChoiceGrid label="Tono original" title="Elegir tonalidad original"
                 value={song.tone ? `${toSharpTone(song.tone)}:${song.mode}` : ''}

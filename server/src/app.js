@@ -22,6 +22,9 @@ const profilePhotoLimit = 32 * 1024;
 const encodedProfilePhotoLimit = Math.ceil(profilePhotoLimit / 3) * 4;
 const reminderOptions = [15, 30, 60, 1440];
 const pngHeader = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+const songLinkHosts = new Set([
+  'open.spotify.com', 'spotify.link', 'youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be',
+]);
 
 class RequestError extends Error {
   constructor(status, message) {
@@ -84,6 +87,25 @@ function validateCapo(capo) {
   }
 }
 
+function validateSongLink(value) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.length > 2048) {
+    throw new RequestError(422, 'El enlace debe ser una URL de Spotify o YouTube de hasta 2048 caracteres.');
+  }
+  const text = value.trim();
+  if (!text) return '';
+  let url;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new RequestError(422, 'Pega un enlace HTTPS válido de Spotify o YouTube.');
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port || !songLinkHosts.has(url.hostname.toLowerCase())) {
+    throw new RequestError(422, 'Solo se admiten enlaces HTTPS de Spotify o YouTube.');
+  }
+  return url.href;
+}
+
 function decodeProfilePhoto(photo) {
   if (photo === null) return null;
   if (typeof photo === 'string' && photo.length <= encodedProfilePhotoLimit) {
@@ -137,6 +159,7 @@ function validateCalendarEvent({ name, location, date, time, reminderMinutes, co
 
 function validateSong(data, { rescan = false, preserveInline = false } = {}) {
   const { title, artist, tone, mode, capo, source: draft } = data ?? {};
+  const externalUrl = validateSongLink(data?.externalUrl);
   if (capo !== undefined) validateCapo(capo);
   if (artist !== undefined && (typeof artist !== 'string' || artist.length > 120 || /[\r\n]/u.test(artist))) {
     throw new RequestError(422, 'El artista o agrupación admite hasta 120 caracteres en una línea.');
@@ -157,7 +180,7 @@ function validateSong(data, { rescan = false, preserveInline = false } = {}) {
       ? parseAlignedChart(source).some(({ text, notes }) => text.trim() || notes.length)
       : parseChart(source).length;
     if (!hasContent) throw new Error('Escribe la letra o agrega al menos un acorde.');
-    return { title: title.trim(), artist: artist?.trim(), tone, mode, capo, source, revision: data.revision };
+    return { title: title.trim(), artist: artist?.trim(), externalUrl, tone, mode, capo, source, revision: data.revision };
   } catch (error) {
     throw new RequestError(422, error.message);
   }

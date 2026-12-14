@@ -297,7 +297,7 @@ test('edits the repertoire, orders the setlist and transposes a live song for si
     const admin = await app.login('cristian');
     const ana = await app.login('ana');
     const chart = {
-      title: 'Canción de prueba', tone: 'G', mode: 'major', capo: 2,
+      title: 'Canción de prueba', externalUrl: 'https://open.spotify.com/track/example', tone: 'G', mode: 'major', capo: 2,
       source: '{Coro}\n[G]Canta al [D/F#]Señor\n[Em]Hosanna, [C]amén.',
     };
     const send = (path, body, cookie = admin.cookie) => app.request('/api/repertoire/' + path, body, cookie);
@@ -306,6 +306,11 @@ test('edits the repertoire, orders the setlist and transposes a live song for si
     assert.equal((await send('preview', { ...chart, capo: 13 })).status, 422);
     assert.equal((await send('preview', { ...chart, capo: 2.5 })).status, 422);
     const preview = await (await send('preview', chart)).json();
+    assert.equal(preview.externalUrl, chart.externalUrl);
+    const youtubePreview = await (await send('preview', { ...chart, externalUrl: 'https://youtu.be/example' })).json();
+    assert.equal(youtubePreview.externalUrl, 'https://youtu.be/example');
+    assert.equal((await send('preview', { ...chart, externalUrl: 'https://youtube.com.example.org/watch?v=bad' })).status, 422);
+    assert.equal((await send('preview', { ...chart, externalUrl: 'http://youtu.be/example' })).status, 422);
     assert.equal(preview.sections[0].lines[0][1].chord, 'C/E');
     assert.equal(preview.capo, 2);
     assert.equal(preview.toneLabel, 'G');
@@ -335,6 +340,7 @@ test('edits the repertoire, orders the setlist and transposes a live song for si
 
     const initial = (await states(app, admin.cookie, true).next()).value;
     assert.ok(initial.repertoire.some((song) => song.id === id && song.title === 'Canta al Señor'));
+    assert.equal(initial.repertoire.find((song) => song.id === id).externalUrl, chart.externalUrl);
     const songIds = [id, 'nuevo-dia'];
     assert.equal((await send('setlist', { songIds, revision: initial.setlist.revision })).status, 204);
     assert.equal((await send('setlist', initial.setlist)).status, 409);
@@ -342,12 +348,14 @@ test('edits the repertoire, orders the setlist and transposes a live song for si
     assert.equal(readOnly.service, null);
     assert.deepEqual(readOnly.setlist.songIds, songIds);
     assert.deepEqual(readOnly.repertoire.map((song) => song.id).sort(), [...songIds].sort());
+    assert.equal(readOnly.repertoire.find((song) => song.id === id).externalUrl, chart.externalUrl);
     assert.ok(readOnly.repertoire.every((song) => !Object.hasOwn(song, 'source')));
     const detailsPath = '/api/service/songs/' + id;
     assert.equal((await app.request(detailsPath)).status, 401);
     assert.equal((await app.request('/api/service/songs/en-tu-presencia', undefined, ana.cookie)).status, 404);
     const details = await (await app.request(detailsPath, undefined, ana.cookie)).json();
     assert.equal(details.title, edited.title);
+    assert.equal(details.externalUrl, chart.externalUrl);
     assert.equal(details.sections[0].lines[0][1].chord, 'C/E');
     const personalPath = detailsPath + '?capo=4';
     const personal = await (await app.request(personalPath, undefined, admin.cookie)).json();
@@ -376,6 +384,7 @@ test('edits the repertoire, orders the setlist and transposes a live song for si
     assert.equal((await app.action('join', ana.cookie, { serviceId })).status, 204);
     const joined = (await musician.next()).value.song;
     assert.equal(joined.tone, 'G');
+    assert.equal(joined.externalUrl, chart.externalUrl);
     assert.equal(joined.capo, 2);
     assert.equal(joined.revision, saved.revision + 1);
     assert.deepEqual(await (await app.request(personalPath, undefined, admin.cookie)).json(), personal);
@@ -425,6 +434,7 @@ test('edits the repertoire, orders the setlist and transposes a live song for si
     assert.equal(original.source, chart.source);
     assert.equal(original.tone, 'G');
     assert.equal(original.capo, 2);
+    assert.equal(original.externalUrl, chart.externalUrl);
     assert.equal(original.revision, saved.revision + 1);
     await app.close();
 

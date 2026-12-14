@@ -452,7 +452,17 @@ body:has(.member-editor-dialog[open]) { overflow: hidden; }
 
 .song-sheet, .waiting { padding: clamp(1.25rem, 4.5vw, 2.6rem); }
 .sheet-header { padding-bottom: .65rem; overflow-wrap: anywhere; }
-.sheet-header > div > h2 { font-size: clamp(1.5rem, 5.7vw, 2.35rem); line-height: 1.15; }
+.sheet-title { min-width: 0; }
+.sheet-title-row { display: flex; align-items: center; gap: .45rem; min-width: 0; }
+.sheet-title-row h2 { min-width: 0; font-size: clamp(1.5rem, 5.7vw, 2.35rem); line-height: 1.15; }
+.song-external-link { flex: 0 0 30px; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; }
+.song-external-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.song-external-link:hover { background: var(--surface-hover); }
+.song-external-link svg { display: block; width: 24px; height: 24px; }
+.song-external-link-spotify circle { fill: #1db954; }
+.song-external-link-spotify path { fill: none; stroke: #fff; stroke-width: 1.6; stroke-linecap: round; }
+.song-external-link-youtube .youtube-mark { fill: #f03; }
+.song-external-link-youtube .youtube-play { fill: #fff; }
 .sheet-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .75rem; }
 .sheet-reconnecting:empty { position: absolute; }
 .sheet-reconnecting {
@@ -916,7 +926,7 @@ body:has(.song-fullscreen-dialog[open]) { overflow: hidden; }
 :root[data-theme="light"] :is(.song-fullscreen-dialog, .expandable-sheet:fullscreen, .song-sheet-expanded),
 :root[data-theme="light"] :is(.song-fullscreen-dialog, .expandable-sheet:fullscreen)::backdrop { background: #fff; }
 .expandable-sheet:is(:fullscreen, .song-sheet-expanded) .sheet-header { flex: 0 0 auto; padding-bottom: .55rem; }
-.expandable-sheet:is(:fullscreen, .song-sheet-expanded) .sheet-header > div > h2 { font-size: clamp(1.2rem, 4vw, 1.75rem); }
+.expandable-sheet:is(:fullscreen, .song-sheet-expanded) .sheet-title-row h2 { font-size: clamp(1.2rem, 4vw, 1.75rem); }
 .expandable-sheet:is(:fullscreen, .song-sheet-expanded) .aligned-sheet {
   --chart-max-font: 2.4rem;
   flex: 1;
