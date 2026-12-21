@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseEnv, promisify } from 'node:util';
-import { alignedHeader, alignImportedChords, anchorImageChords, expandTabs, isTone, normalizeImportedRows, normalizeNoteNotation, parseAlignedChart } from './chords.js';
+import { alignedHeader, alignImportedChords, imageColumnText, expandTabs, isTone, normalizeImportedRows, normalizeNoteNotation, parseAlignedChart } from './chords.js';
 import { recognizeGeminiImage } from './gemini-song-image.js';
 
 export const importLimit = 10 * 1024 * 1024;
@@ -168,7 +168,7 @@ export async function readSongDocument(file, format) {
         '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', reader, '-Path', path, '-Format', format,
         ...(image ? ['-Geometry'] : []),
       ], { windowsHide: true, timeout: 45_000, maxBuffer: image ? 4_000_000 : 512_000 });
-      return image ? anchorImageChords(JSON.parse(stdout.replace(/^\uFEFF/u, '')).rows) : stdout;
+      return image ? imageColumnText(JSON.parse(stdout.replace(/^\uFEFF/u, '')).rows) : stdout;
     };
     try {
       let draft;
@@ -192,7 +192,7 @@ export async function readSongDocument(file, format) {
             draft.artist ||= metadata.artist ?? '';
             const local = makeImportDraft(lines.slice(start).join('\n'), metadata, { repairOcr: true });
             if (local.chordCount) {
-              const aligned = alignImportedChords(draft.source, local.source);
+              const aligned = alignImportedChords(draft.source, local.source, { preserveImageColumns: true });
               if (aligned !== draft.source && aligned.length <= sourceLimit + alignedHeader.length) {
                 draft.source = aligned;
                 importNotice += ' Se ajustaron posiciones de acordes con el OCR de la imagen.';

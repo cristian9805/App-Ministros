@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { moveChord } from '../../client/src/chord-alignment.js';
-import { alignedHeader, alignImportedChords, anchorImageChords, arrangeSong, editableChordRows, rescanSongSource, tones } from '../src/chords.js';
+import { alignedHeader, alignImportedChords, imageColumnText, arrangeSong, editableChordRows, rescanSongSource, tones } from '../src/chords.js';
 import { openDatabase } from '../src/database.js';
 import { recognizeGeminiImage } from '../src/gemini-song-image.js';
 import { createRepertoireStore } from '../src/repertoire-store.js';
@@ -12,53 +12,42 @@ const chords = 'E             Asus2            Bsus2';
 const intro = 'Intro:  E  Asus2  E  Bsus2  x2';
 const example = ['Tono: Mi', intro, '', chords, lyrics, '', 'Coro', '       Mi       Si'].join('\n');
 
-test('anchors image chords to lyric letters using pixel positions and the next word in gaps', () => {
-  const rows = [
-    { text: 'Am   G    F', words: [
-      { text: 'Am', start: 0, x: 10, width: 20 },
-      { text: 'G', start: 5, x: 70, width: 10 },
-      { text: 'F', start: 10, x: 120, width: 10 },
-    ] },
-    { text: '' },
-    { text: '    Levanta   Señor', words: [
-      { text: 'Levanta', start: 4, x: 40, width: 70 },
-      { text: 'Señor', start: 14, x: 140, width: 50 },
-    ] },
-  ];
-  const reference = anchorImageChords(rows);
-  assert.equal(reference.split('\n')[0], ' Am    G      F');
-  const source = makeImportDraft('Am   G    F\nLevanta Señor').source;
-  const local = makeImportDraft(reference).source;
-  const aligned = alignImportedChords(source, local).split('\n')[1];
-  assert.equal(aligned.indexOf('Am'), 0);
-  assert.equal(aligned.indexOf('G'), 3);
-  assert.equal(aligned.indexOf('F'), 8);
-});
-
-test('keeps the original chord row when geometry cannot represent all anchors', () => {
-  const row = { text: 'Am   G', words: [
-    { text: 'Am', start: 0, x: 10, width: 20 },
-    { text: 'G', start: 5, x: 12, width: 10 },
-  ] };
-  const lyric = { text: 'Levanta', words: [{ text: 'Levanta', start: 0, x: 40, width: 70 }] };
-  assert.equal(anchorImageChords([row, lyric]), 'Am   G\nLevanta');
-});
-
-test('preserves the space before an indented lyric when chords start in the margin', () => {
-  const reference = anchorImageChords([
-    { text: 'Am   G   F', words: [
-      { text: 'Am', start: 0, x: 10, width: 20 },
-      { text: 'G', start: 5, x: 50, width: 10 },
-      { text: 'F', start: 9, x: 90, width: 10 },
-    ] },
-    { text: '        Levanta', words: [{ text: 'Levanta', start: 8, x: 90, width: 70 }] },
+test('uses one pixel scale for chord spacing and lyric indentation', () => {
+  const text = imageColumnText([
+    { words: [{ text: 'Am', x: 10, width: 20 }, { text: 'C', x: 150, width: 10 }] },
+    { words: [{ text: 'Levántate', x: 70, width: 90 }, { text: 'Señor', x: 170, width: 50 }] },
   ]);
-  assert.equal(reference.split('\n')[0], 'Am  G   F');
-  const source = makeImportDraft('Am   G   F\n        Levanta').source;
-  const aligned = alignImportedChords(source, makeImportDraft(reference).source).split('\n')[1];
-  assert.equal(aligned.indexOf('Am'), 0);
-  assert.equal(aligned.indexOf('G'), 4);
-  assert.equal(aligned.indexOf('F'), 8);
+  assert.equal(text, 'Am            C\n      Levántate Señor');
+});
+
+test('calibrates column width from word starts when OCR boxes omit side bearings', () => {
+  const lyric = { words: [
+    { text: 'Levántate,', x: 116, width: 119 },
+    { text: 'levántate', x: 255, width: 111 },
+    { text: 'Señor', x: 380, width: 61 },
+  ] };
+  const chords = { words: [
+    { text: 'Am', x: 39, width: 25 }, { text: 'C', x: 216, width: 12 },
+    { text: 'G', x: 317, width: 12 }, { text: 'Am', x: 430, width: 25 },
+  ] };
+  const [chordRow, lyricRow] = imageColumnText([chords, lyric, lyric]).split('\n');
+  assert.equal(chordRow.indexOf('C'), 14);
+  assert.equal(chordRow.indexOf('G'), 22);
+  assert.equal(chordRow.lastIndexOf('Am'), 31);
+  assert.equal(lyricRow.indexOf('Levántate'), 6);
+});
+
+test('restores measured chord intervals and lyric indentation together', () => {
+  const image = makeImportDraft('Am     G        C         Am\n      Levántate, levántate Señor').source;
+  const generated = makeImportDraft('Am  G  C   Am\nLevántate, levántate Señor').source;
+  const aligned = alignImportedChords(generated, image, { preserveImageColumns: true });
+  assert.equal(aligned, image);
+});
+
+test('leaves the generated row intact when OCR words or chords disagree', () => {
+  const generated = makeImportDraft('Am  G\nLevántate Señor').source;
+  const image = makeImportDraft('Am       F\n      Levántate Señor').source;
+  assert.equal(alignImportedChords(generated, image, { preserveImageColumns: true }), generated);
 });
 
 function textOf(row) {

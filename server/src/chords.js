@@ -296,51 +296,45 @@ export function editableChordRows(source) {
   });
 }
 
-// Proyecta los píxeles del OCR sobre letras de la fila siguiente antes de cotejar la canción.
-export function anchorImageChords(rows) {
+// Usa la misma escala horizontal para letra y acordes de toda la imagen.
+export function imageColumnText(rows) {
   if (!Array.isArray(rows)) return '';
-  const lines = rows.map((row) => row.text ?? '');
-  rows.forEach((row, index) => {
-    const notes = alignedRow(row.text ?? '', true);
-    if (!isPlainChordLine(row.text ?? '', notes)) return;
-    let next = index + 1;
-    while (next < rows.length && !lines[next].trim()) next++;
-    const lyric = rows[next];
-    if (!lyric || sectionName.test(lyric.text) || alignedRow(lyric.text, true).length ||
-      !/\p{L}{3}/u.test(lyric.text) || !Array.isArray(lyric.words) || !lyric.words.length) return;
-    const words = lyric.words.filter((word) => /[\p{L}\p{N}]/u.test(word.text));
-    if (!words.length) return;
-    const starts = [];
-    for (const note of notes) {
-      const box = row.words?.find((word) => word.start <= note.start && note.start < word.start + word.text.length);
-      if (!box || !Number.isFinite(box.x) || !Number.isFinite(box.width) || box.width <= 0) return;
-      const x = box.x + box.width * (note.start - box.start) / box.text.length;
-      // En un espacio entre palabras se usa la primera letra de la palabra siguiente.
-      const word = words.find((item) => x < item.x + item.width);
-      if (!word || !Number.isFinite(word.x) || !(word.width > 0)) return;
-      // Una introducción puede tener acordes antes de la primera letra impresa.
-      // Conserva ese margen cuando existe en la fila reconocida.
-      if (word === words[0] && x < word.x) {
-        starts.push(Math.max(0, word.start - Math.round((word.x - x) / (word.width / word.text.length))));
-        continue;
-      }
-      const offset = Math.max(0, Math.min(word.text.length - 1,
-        Math.round((x - word.x) / word.width * word.text.length)));
-      const letters = [...word.text.matchAll(/[\p{L}\p{N}]/gu)];
-      const letter = letters.find((match) => match.index >= offset) ?? letters.at(-1);
-      if (!letter) return;
-      starts.push(word.start + letter.index);
+  const valid = (word) => typeof word.text === 'string' && word.text.length > 0 &&
+    Number.isFinite(word.x) && Number.isFinite(word.width) && word.width > 0;
+  const words = rows.flatMap((row) => (row.words ?? []).filter(valid));
+  if (!words.length) return rows.map((row) => row.text ?? '').join('\n');
+  const long = words.filter((word) => word.text.length >= 4);
+  const widths = (long.length ? long : words).map((word) => word.width / word.text.length).sort((a, b) => a - b);
+  const initial = Math.max(1, widths[Math.floor(widths.length / 2)]);
+  // Los rectángulos OCR excluyen parte del espacio lateral de las letras.
+  // Las distancias entre comienzos de palabras permiten estimar mejor la columna.
+  const steps = [];
+  for (const row of rows) {
+    const ordered = [...(row.words ?? [])].filter(valid).sort((a, b) => a.x - b.x);
+    for (let i = 1; i < ordered.length; i++) {
+      const previous = ordered[i - 1];
+      if (previous.text.length < 3 || ordered[i].text.length < 3) continue;
+      const distance = ordered[i].x - previous.x;
+      const count = Math.round(distance / initial);
+      const gap = count - previous.text.length;
+      const step = distance / count;
+      if (gap >= 1 && gap <= 4 && step >= initial * 0.85 && step <= initial * 1.2) steps.push(step);
     }
-    // No se fuerza una fila si el formato de columnas no permite representar sus acordes.
-    if (starts.some((start, i) => i && start <= starts[i - 1] + notes[i - 1].length)) return;
-    let result = '';
-    notes.forEach(({ start, length }, i) => { result = result.padEnd(starts[i]) + row.text.slice(start, start + length); });
-    lines[index] = result;
-  });
-  return lines.join('\n');
+  }
+  steps.sort((a, b) => a - b);
+  const advance = steps.length >= 3 ? steps[Math.floor(steps.length / 2)] : initial;
+  const origin = words.reduce((minimum, word) => Math.min(minimum, word.x), Infinity);
+  return rows.map((row) => {
+    let line = '';
+    for (const word of [...(row.words ?? [])].filter(valid).sort((a, b) => a.x - b.x)) {
+      const column = Math.min(500, Math.round((word.x - origin) / advance));
+      line = line.padEnd(Math.max(column, line.length + Number(Boolean(line)))) + word.text;
+    }
+    return line || row.text || '';
+  }).join('\n');
 }
 
-export function alignImportedChords(source, reference) {
+export function alignImportedChords(source, reference, { preserveImageColumns = false } = {}) {
   const lyricGlyphs = (text) => Array.from(text.matchAll(/[\p{L}\p{N}]/gu), (match) => ({
     column: match.index,
     key: match[0].toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace('1', 'l'),
@@ -359,7 +353,8 @@ export function alignImportedChords(source, reference) {
       const glyphs = lyricGlyphs(lyric.text);
       const key = glyphs.map((glyph) => glyph.key).join('');
       const matches = pairs.get(key) ?? [];
-      const pair = { index, notes, glyphs, key, sequence: notes.map(({ chord }) => chord).join(' ') };
+      const pair = { index, notes, glyphs, key, lyricIndex, lyricText: lyric.text,
+        sequence: notes.map(({ chord }) => chord).join(' ') };
       matches.push(pair);
       pairs.set(key, matches);
       all.push(pair);
@@ -471,6 +466,32 @@ export function alignImportedChords(source, reference) {
   }
 
   for (const [target, { match, referenceToTarget }] of paired) {
+      if (preserveImageColumns) {
+        // La lectura textual puede perder la sangría. Recupera los espacios de la imagen
+        // junto con las posiciones de acordes cuando las palabras corresponden una a una.
+        const targetWords = [...target.lyricText.matchAll(/\S+/gu)];
+        const imageWords = [...match.lyricText.matchAll(/\S+/gu)];
+        const comparable = (word) => word.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+        if (target.sequence !== match.sequence || targetWords.length !== imageWords.length ||
+          targetWords.some((word, index) => word[0].length !== imageWords[index][0].length ||
+            comparable(word[0]) !== comparable(imageWords[index][0])) ||
+          match.notes.some((note, index) => index > 0 &&
+            match.notes[index - 1].start + target.notes[index - 1].length >= note.start)) continue;
+        let lyric = '';
+        let end = 0;
+        imageWords.forEach((word, index) => {
+          lyric += match.lyricText.slice(end, word.index) + targetWords[index][0];
+          end = word.index + word[0].length;
+        });
+        lyric += match.lyricText.slice(end);
+        let chordRow = '';
+        target.notes.forEach(({ start, length }, index) => {
+          chordRow = chordRow.padEnd(match.notes[index].start) + lines[target.index].slice(start, start + length);
+        });
+        lines[target.index] = chordRow;
+        lines[target.lyricIndex] = lyric;
+        continue;
+      }
       const { notes, glyphs: anchors } = match;
       const projected = target.notes.map((note, index) => {
         let reference = notes[index];
