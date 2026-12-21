@@ -37,6 +37,22 @@ test('calibrates column width from word starts when OCR boxes omit side bearings
   assert.equal(lyricRow.indexOf('Levántate'), 6);
 });
 
+test('calibrates short images with two word distances', () => {
+  const result = imageColumnText([
+    { words: [{ text: 'Am', x: 40, width: 25 }, { text: 'C', x: 343, width: 12 }] },
+    { words: [{ text: 'Caminando', x: 40, width: 110 }, { text: 'juntos', x: 166, width: 73 },
+      { text: 'siempre', x: 254, width: 86 }] },
+  ]);
+  assert.equal(result.split('\n')[0].indexOf('C'), 24);
+});
+
+test('keeps the generated lyric when Windows confuses uppercase I with lowercase l', () => {
+  const generated = makeImportDraft('Am  G\nEl camino florece').source;
+  const image = makeImportDraft('Am       G\nEI camino florece').source;
+  assert.equal(alignImportedChords(generated, image, { preserveImageColumns: true }),
+    makeImportDraft('Am       G\nEl camino florece').source);
+});
+
 test('restores measured chord intervals and lyric indentation together', () => {
   const image = makeImportDraft('Am     G        C         Am\n      Levántate, levántate Señor').source;
   const generated = makeImportDraft('Am  G  C   Am\nLevántate, levántate Señor').source;

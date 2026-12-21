@@ -322,7 +322,9 @@ export function imageColumnText(rows) {
     }
   }
   steps.sort((a, b) => a - b);
-  const advance = steps.length >= 3 ? steps[Math.floor(steps.length / 2)] : initial;
+  const middle = Math.floor(steps.length / 2);
+  const advance = steps.length < 2 ? initial : steps.length % 2
+    ? steps[middle] : (steps[middle - 1] + steps[middle]) / 2;
   const origin = words.reduce((minimum, word) => Math.min(minimum, word.x), Infinity);
   return rows.map((row) => {
     let line = '';
@@ -472,9 +474,11 @@ export function alignImportedChords(source, reference, { preserveImageColumns = 
         const targetWords = [...target.lyricText.matchAll(/\S+/gu)];
         const imageWords = [...match.lyricText.matchAll(/\S+/gu)];
         const comparable = (word) => word.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+        const sameWord = (targetWord, imageWord) => comparable(targetWord) === comparable(imageWord) ||
+          comparable(targetWord) === comparable(imageWord.replace(/[I1]/gu, 'l'));
         if (target.sequence !== match.sequence || targetWords.length !== imageWords.length ||
           targetWords.some((word, index) => word[0].length !== imageWords[index][0].length ||
-            comparable(word[0]) !== comparable(imageWords[index][0])) ||
+            !sameWord(word[0], imageWords[index][0])) ||
           match.notes.some((note, index) => index > 0 &&
             match.notes[index - 1].start + target.notes[index - 1].length >= note.start)) continue;
         let lyric = '';
