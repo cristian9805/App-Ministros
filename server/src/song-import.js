@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseEnv, promisify } from 'node:util';
-import { alignedHeader, alignImportedChords, expandTabs, isTone, normalizeImportedRows, normalizeNoteNotation, parseAlignedChart } from './chords.js';
+import { alignedHeader, alignImportedChords, anchorImageChords, expandTabs, isTone, normalizeImportedRows, normalizeNoteNotation, parseAlignedChart } from './chords.js';
 import { recognizeGeminiImage } from './gemini-song-image.js';
 
 export const importLimit = 10 * 1024 * 1024;
@@ -162,14 +162,18 @@ export async function readSongDocument(file, format) {
   try {
     await writeFile(path, file, { flag: 'wx' });
     const powershell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    const read = async () => (await execute(powershell, [
-      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', reader, '-Path', path, '-Format', format,
-    ], { windowsHide: true, timeout: 45_000, maxBuffer: 512_000 })).stdout;
+    const image = format === 'png' || format === 'jpg';
+    const read = async () => {
+      const { stdout } = await execute(powershell, [
+        '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', reader, '-Path', path, '-Format', format,
+        ...(image ? ['-Geometry'] : []),
+      ], { windowsHide: true, timeout: 45_000, maxBuffer: image ? 4_000_000 : 512_000 });
+      return image ? anchorImageChords(JSON.parse(stdout.replace(/^\uFEFF/u, '')).rows) : stdout;
+    };
     try {
       let draft;
       let importNotice;
       let imageReading;
-      const image = format === 'png' || format === 'jpg';
       // Gemini solo recibe imágenes. Word, PDF y el respaldo de imágenes usan el lector local.
       if (image) {
         const apiKey = await geminiKey();

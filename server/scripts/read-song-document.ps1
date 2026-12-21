@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Path,
-    [Parameter(Mandatory = $true)][string]$Format
+    [Parameter(Mandatory = $true)][string]$Format,
+    [switch]$Geometry
 )
 
 $ErrorActionPreference = 'Stop'
@@ -170,15 +171,23 @@ function Read-ImageStream($stream) {
         }
         $previousCenter = $null
         foreach ($row in $rows) {
-            if ($null -ne $previousCenter -and ($row.Center - $previousCenter) -gt $rowTolerance * 4.8) { '' }
+            if ($null -ne $previousCenter -and ($row.Center - $previousCenter) -gt $rowTolerance * 4.8) {
+                if ($Geometry) { $script:geometryRows.Add(@{ text = ''; words = @() }) }
+                ''
+            }
             $previousCenter = $row.Center
             $text = [System.Text.StringBuilder]::new()
+            $boxes = [System.Collections.Generic.List[object]]::new()
             foreach ($word in ($row.Words | Sort-Object { $_.BoundingRect.X })) {
                 $column = [int][Math]::Min(240, [Math]::Round(($word.BoundingRect.X - $left) / $columnWidth))
                 if ($text.Length -gt 0) { $column = [Math]::Max($text.Length + 1, $column) }
                 [void]$text.Append(' ', [Math]::Max(0, $column - $text.Length))
+                if ($Geometry) {
+                    $boxes.Add(@{ text = $word.Text; start = $text.Length; x = [double]$word.BoundingRect.X; width = [double]$word.BoundingRect.Width })
+                }
                 [void]$text.Append($word.Text)
             }
+            if ($Geometry) { $script:geometryRows.Add(@{ text = $text.ToString(); words = @($boxes.ToArray()) }) }
             $text.ToString()
         }
     } finally {
@@ -259,8 +268,14 @@ function Read-ScannedDocument {
 }
 
 try {
+    $script:geometryRows = [System.Collections.Generic.List[object]]::new()
     $lines = if ($Format -eq 'docx') { Read-WordDocument } else { Read-ScannedDocument }
-    [Console]::Write(($lines -join "`n"))
+    if ($Geometry -and $Format -in @('png', 'jpg')) {
+        $payload = @{ rows = @($script:geometryRows.ToArray()) }
+        [Console]::Write(($payload | ConvertTo-Json -Depth 8 -Compress))
+    } else {
+        [Console]::Write(($lines -join "`n"))
+    }
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)
     exit 1

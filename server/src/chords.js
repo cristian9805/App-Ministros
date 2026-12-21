@@ -296,6 +296,50 @@ export function editableChordRows(source) {
   });
 }
 
+// Proyecta los píxeles del OCR sobre letras de la fila siguiente antes de cotejar la canción.
+export function anchorImageChords(rows) {
+  if (!Array.isArray(rows)) return '';
+  const lines = rows.map((row) => row.text ?? '');
+  rows.forEach((row, index) => {
+    const notes = alignedRow(row.text ?? '', true);
+    if (!isPlainChordLine(row.text ?? '', notes)) return;
+    let next = index + 1;
+    while (next < rows.length && !lines[next].trim()) next++;
+    const lyric = rows[next];
+    if (!lyric || sectionName.test(lyric.text) || alignedRow(lyric.text, true).length ||
+      !/\p{L}{3}/u.test(lyric.text) || !Array.isArray(lyric.words) || !lyric.words.length) return;
+    const words = lyric.words.filter((word) => /[\p{L}\p{N}]/u.test(word.text));
+    if (!words.length) return;
+    const starts = [];
+    for (const note of notes) {
+      const box = row.words?.find((word) => word.start <= note.start && note.start < word.start + word.text.length);
+      if (!box || !Number.isFinite(box.x) || !Number.isFinite(box.width) || box.width <= 0) return;
+      const x = box.x + box.width * (note.start - box.start) / box.text.length;
+      // En un espacio entre palabras se usa la primera letra de la palabra siguiente.
+      const word = words.find((item) => x < item.x + item.width);
+      if (!word || !Number.isFinite(word.x) || !(word.width > 0)) return;
+      // Una introducción puede tener acordes antes de la primera letra impresa.
+      // Conserva ese margen cuando existe en la fila reconocida.
+      if (word === words[0] && x < word.x) {
+        starts.push(Math.max(0, word.start - Math.round((word.x - x) / (word.width / word.text.length))));
+        continue;
+      }
+      const offset = Math.max(0, Math.min(word.text.length - 1,
+        Math.round((x - word.x) / word.width * word.text.length)));
+      const letters = [...word.text.matchAll(/[\p{L}\p{N}]/gu)];
+      const letter = letters.find((match) => match.index >= offset) ?? letters.at(-1);
+      if (!letter) return;
+      starts.push(word.start + letter.index);
+    }
+    // No se fuerza una fila si el formato de columnas no permite representar sus acordes.
+    if (starts.some((start, i) => i && start <= starts[i - 1] + notes[i - 1].length)) return;
+    let result = '';
+    notes.forEach(({ start, length }, i) => { result = result.padEnd(starts[i]) + row.text.slice(start, start + length); });
+    lines[index] = result;
+  });
+  return lines.join('\n');
+}
+
 export function alignImportedChords(source, reference) {
   const lyricGlyphs = (text) => Array.from(text.matchAll(/[\p{L}\p{N}]/gu), (match) => ({
     column: match.index,
