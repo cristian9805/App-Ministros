@@ -63,9 +63,17 @@ export function createRepertoireStore(db) {
   }
 
   const list = db.prepare('SELECT id, title, artist, external_url AS externalUrl, tone, mode FROM repertoire ORDER BY title COLLATE NOCASE, id');
+  const all = db.prepare(`SELECT id, title, artist, external_url AS externalUrl, tone, mode, capo, source, revision
+    FROM repertoire ORDER BY id`);
   const find = db.prepare(`SELECT id, title, artist, external_url AS externalUrl, tone, mode, capo, source, revision
     FROM repertoire WHERE id = ?`);
   const insertSong = db.prepare('INSERT INTO repertoire (id, title, artist, external_url, tone, mode, capo, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+  const replaceSong = db.prepare(`
+    INSERT INTO repertoire (id, title, artist, external_url, tone, mode, capo, source, revision)
+    VALUES (:id, :title, :artist, :externalUrl, :tone, :mode, :capo, :source, 2)
+    ON CONFLICT(id) DO UPDATE SET title = excluded.title, artist = excluded.artist, external_url = excluded.external_url,
+      tone = excluded.tone, mode = excluded.mode, capo = excluded.capo, source = excluded.source, revision = revision + 1
+  `);
   const update = db.prepare(`
     UPDATE repertoire SET title = ?, artist = COALESCE(?, artist), external_url = COALESCE(?, external_url), tone = ?, mode = ?, capo = COALESCE(?, capo),
       source = ?, revision = revision + 1
@@ -81,7 +89,15 @@ export function createRepertoireStore(db) {
 
   return {
     list: () => list.all(),
+    all: () => all.all(),
     get: (id) => find.get(id),
+    // La sincronización guarda la versión de la nube o una copia sin tocar la lista del servicio.
+    replace(id, { title, artist, externalUrl, tone, mode, capo, source }) {
+      replaceSong.run({ id, title, artist, externalUrl, tone, mode, capo, source });
+    },
+    saveCopy(id, { title, artist, externalUrl, tone, mode, capo, source }) {
+      insertSong.run(id, title, artist, externalUrl, tone, mode, capo, source);
+    },
     importSong(id, { title, artist = '', externalUrl = '', tone, mode, capo = 0, source }) {
       // Repertorio y lista se guardan en la misma transacción. El ID evita duplicados si se reintenta.
       db.exec('BEGIN IMMEDIATE');

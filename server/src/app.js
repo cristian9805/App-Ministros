@@ -13,6 +13,7 @@ import { createRepertoireStore, setlistLimit } from './repertoire-store.js';
 import { createServiceStore } from './service-store.js';
 import { clientAddress, isSameOrigin, readSessionToken, sessionCookie } from './session-http.js';
 import { importLimit, readSongDocument, sourceLimit, sourceLimitLabel, supportsSongDocument } from './song-import.js';
+import { createSongSync } from './song-sync.js';
 import { maxCountdownSeconds, minCountdownSeconds } from '../../shared/projection-countdown.js';
 
 // Allow for JSON escaping of each UTF-16 unit plus the song metadata.
@@ -188,7 +189,7 @@ function validateSong(data, { rescan = false, preserveInline = false } = {}) {
 }
 
 // Recibe una ruta de SQLite para poder ejecutar las pruebas con una base aislada.
-export function createApp({ database, secureCookies = false, publicOrigin, serveFrontend, deliverChatPush } = {}) {
+export function createApp({ database, secureCookies = false, publicOrigin, serveFrontend, deliverChatPush, songCloud, reportProblem } = {}) {
   const db = openDatabase(database);
   const store = createServiceStore(db);
   const repertoire = createRepertoireStore(db);
@@ -203,6 +204,18 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   let pendingRegistrations = 0;
   let projectedChart;
   let countdownTimer;
+  // Sin una llave de Firebase, las canciones se guardan solo en SQLite.
+  const songSync = songCloud && createSongSync(db, {
+    cloud: songCloud,
+    repertoire,
+    validateSong,
+    canUseSetlist(songIds) {
+      const active = store.getActive();
+      return [active?.songId, active?.countdown?.songId].every((id) => !id || songIds.includes(id));
+    },
+    onChange: () => publish(),
+    warn: reportProblem,
+  });
 
   function isInvited(id) {
     return pilotMusicianIds.has(id) || auth.isMember(id);
@@ -566,6 +579,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       }
     }
     publish();
+    songSync?.notify();
     return null;
   }
 
@@ -612,6 +626,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       }
     }
     publish();
+    songSync?.notify();
     return { id, ...coordinatorCatalog() };
   }
 
@@ -959,7 +974,9 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   // Los comentarios SSE mantienen el canal activo durante las pausas sin actualizar la pantalla.
   const heartbeat = setInterval(() => publish(true), 15_000).unref();
   runCountdown();
+  songSync?.sync();
   server.on('close', () => {
+    songSync?.close();
     clearInterval(heartbeat);
     clearTimeout(countdownTimer);
     chatPush.close();

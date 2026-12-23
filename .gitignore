@@ -4,6 +4,8 @@
 !.env.example
 *.pem
 *.key
+firebase-key*.json
+*firebase-adminsdk*.json
 
 # SQLite y archivos de trabajo de la app.
 /server/data/

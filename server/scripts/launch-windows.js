@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { privatePilotDatabase } from '../src/database.js';
-import { updateClientBuild } from './client-build.js';
+import { prepareClient } from './client-build.js';
 import { openTailscaleChannel } from './tailscale-channel.js';
 
 const port = 3010;
@@ -71,21 +71,6 @@ async function connectTailscale() {
   if (!stopping) throw new Error('Tailscale no se conectó. Conéctalo desde su icono y vuelve a abrir el lanzador.');
 }
 
-// Si la compilación falla, el equipo sigue usando la última versión que funcionó.
-async function prepareClient() {
-  console.log('Buscando cambios en la app. Si los hay, se compilan antes de abrir.');
-  try {
-    const updated = await updateClientBuild(fileURLToPath(project));
-    console.log(updated ? 'La app se actualizó con los últimos cambios.' : 'La app ya estaba al día.');
-  } catch (error) {
-    if (stopping) return;
-    console.error(`No se pudieron compilar los últimos cambios. Se abrirá la versión anterior.\n${error.stderr?.trim() || error.message}`);
-  }
-  if (!existsSync(new URL('client/dist/index.html', project))) {
-    throw new Error('No hay una versión compilada de la app. Ejecuta npm run pilot:build en server.');
-  }
-}
-
 async function launch() {
   // El lanzador reutiliza la base existente.
   if (!existsSync(privatePilotDatabase)) {
@@ -118,12 +103,12 @@ async function launch() {
   const config = await tailscale.request('serve-status');
   const publishing = (settings) => Boolean(settings?.TCP?.['443'] || settings?.Web?.[`${hostname}:443`]);
   if (publishing(config) || Object.values(config?.Foreground ?? {}).some(publishing)) {
-    throw new Error('Ya hay un Serve o Funnel activo en el puerto HTTPS 443. Detén ese comando antes de abrir el lanzador.');
+    throw new Error('Ya hay un Serve o Funnel activo en el puerto HTTPS 443. Si Ministros ya está abierto sin ventana, ciérralo con Detener-Ministros.cmd.');
   }
   if (await health().catch(() => null)) throw new Error('Ya hay un servidor en el puerto 3010. Detén el arranque anterior.');
 
   // Se compila cuando ya se sabe que no hay otro servidor usando la versión publicada.
-  await prepareClient();
+  await prepareClient(fileURLToPath(project), { cancelled: () => stopping });
   if (stopping) return;
 
   const origin = `https://${hostname}`;

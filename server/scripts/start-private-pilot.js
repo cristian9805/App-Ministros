@@ -2,11 +2,29 @@ import { access } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
 import { privatePilotDatabase } from '../src/database.js';
+import { createFirestore, readFirebaseKey } from '../src/firestore.js';
 import { createPilotFrontend } from '../src/pilot-frontend.js';
 
 // Tailscale termina HTTPS y reenvía las solicitudes a este puerto de la misma PC.
 const localHost = '127.0.0.1';
 const port = 3010;
+
+// El proceso principal muestra el problema en un aviso de Windows. Sin él, queda en la consola.
+function reportProblem(message) {
+  if (process.send) process.send({ problem: message });
+  else console.error(message);
+}
+
+// Una llave dañada no impide abrir la app con las canciones guardadas en esta PC.
+function openSongCloud() {
+  try {
+    const key = readFirebaseKey();
+    if (key) return createFirestore(key);
+    console.log('Sin llave de Firebase. Las canciones se guardan solo en esta PC.');
+  } catch (error) {
+    reportProblem(error.message);
+  }
+}
 
 async function start() {
   const url = new URL(process.argv[2]);
@@ -26,6 +44,8 @@ async function start() {
     secureCookies: true,
     publicOrigin: url.origin,
     serveFrontend: createPilotFrontend(fileURLToPath(dist)),
+    songCloud: openSongCloud(),
+    reportProblem,
   });
   app.on('error', (error) => {
     console.error(error.code === 'EADDRINUSE' ? 'El puerto 3010 ya está en uso.' : error.message);
@@ -34,6 +54,12 @@ async function start() {
   app.listen(port, localHost, () => {
     console.log(`Piloto listo en ${url.origin}`);
   });
+}
+
+// El arranque sin ventana abre este proceso con un canal IPC. Si el proceso principal termina, la app también.
+if (process.channel) {
+  process.once('disconnect', () => process.exit());
+  process.channel.unref();
 }
 
 start().catch((error) => {

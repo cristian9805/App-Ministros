@@ -51,3 +51,17 @@ export async function updateClientBuild(project, build = runVite) {
   }
   return true;
 }
+
+// Si la compilación falla, el equipo sigue usando la última versión que funcionó.
+export async function prepareClient(project, { info = console.log, error: report = console.error } = {}) {
+  info('Buscando cambios en la app. Si los hay, se compilan antes de abrir.');
+  try {
+    const updated = await updateClientBuild(project);
+    info(updated ? 'La app se actualizó con los últimos cambios.' : 'La app ya estaba al día.');
+  } catch (error) {
+    report(`No se pudieron compilar los últimos cambios. Se abrirá la versión anterior.\n${error.stderr?.trim() || error.message}`);
+  }
+  if (!existsSync(join(project, 'client', 'dist', 'index.html'))) {
+    throw new Error('No hay una versión compilada de la app. Ejecuta npm run pilot:build en server.');
+  }
+}

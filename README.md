@@ -34,9 +34,11 @@ npm --prefix server run pilot:accounts
 npm --prefix server run pilot:build
 ```
 
-Conecta Tailscale y ejecuta `Iniciar-Ministros.cmd`. Windows solicita permiso de administrador para un asistente que consulta y controla Tailscale. El servidor corre con los permisos normales de la cuenta, por lo que conviene abrir el lanzador con doble clic, sin **Ejecutar como administrador**. El lanzador abre el servidor y Tailscale Funnel. La página queda accesible desde el enlace HTTPS mientras el piloto está en ejecución. Pulsa Ctrl+C para detener ambos procesos del lanzador. El acceso a la aplicación requiere una cuenta.
+Conecta Tailscale y abre `Iniciar-Ministros.cmd` con doble clic. La app abre sin ventana y sin pedir permisos, y la página queda accesible desde el enlace HTTPS mientras Ministros está abierto. Si ya estaba abierto, se reinicia. Un aviso de Windows aparece solo si hay un problema que impide abrirla. `Detener-Ministros.cmd` cierra la app y el enlace. Si no existe `server/data/piloto-privado.sqlite`, se crea una base nueva con la cuenta administradora `cristian` y se abre `server/data/clave-inicial.txt` con su clave. Para pasar los datos de otra PC, cierra Ministros en ambas y reemplaza la carpeta `server/data`. Las cuentas y canciones creadas mientras tanto en la base nueva no se combinan. El acceso a la aplicación requiere una cuenta.
 
-Al abrir, el lanzador compila la app si cambiaron los archivos de `client` o `shared`. Para ver un cambio, cierra Ministros, vuelve a abrir el lanzador y refresca la página. Si la compilación falla, muestra el error y abre la última versión que funcionó. La versión reemplazada queda en `client/dist-previous.local`, fuera de Git.
+Al abrir, se instalan los paquetes que falten y se compila la app si cambiaron los archivos de `client` o `shared`. Para ver un cambio, también después de `git pull`, abre `Iniciar-Ministros.cmd` otra vez y refresca la página. Si la compilación falla, se abre la última versión que funcionó. La versión reemplazada queda en `client/dist-previous.local`, fuera de Git. Si la app se cae, vuelve a abrir en unos segundos. Los mensajes quedan en `server/data/ministros.log`.
+
+En la PC que queda como servidor, llamada `ministros` en Tailscale, el mismo archivo agrega Ministros a la carpeta **Inicio** de Windows. Desde entonces abre solo cuando esa cuenta inicia sesión. Para desactivarlo, usa **Administrador de tareas > Aplicaciones de arranque**. En las demás PC solo abre con doble clic. La PC servidor debe quedar encendida y sin suspensión.
 
 En **Ajustes → Notificaciones**, cada persona puede activar o desactivar los avisos de su dispositivo. En iPhone o iPad con iOS o iPadOS 16.4 o posterior, abre primero Ministros desde su icono en la pantalla de inicio. El servidor guarda las claves de Web Push junto a la base del piloto. Conserva esa base al actualizar para mantener las suscripciones. Los avisos identifican al remitente y agrupan hasta tres mensajes recientes de esa persona.
 
@@ -48,6 +50,17 @@ En **Ajustes → Miembros**, los coordinadores pueden asignar el rol de músico 
 
 Para habilitar Gemini en la lectura de imágenes, configura `GEMINI_API_KEY` en el entorno del servidor o en el archivo local `server/.env`. Con la clave configurada, las imágenes musicales se envían a Gemini para su lectura. La clave, las cuentas y los archivos de SQLite son locales a cada instalación.
 
+### Guardar las canciones en Firebase
+
+Con una llave de Firebase, las canciones y la lista del servicio se guardan en Firestore y en la base de cada PC. Las cuentas, el chat y los eventos permanecen solo en SQLite. Sin llave, la app funciona igual y las canciones se guardan solo en esa PC.
+
+1. En la [consola de Firebase](https://console.firebase.google.com) crea un proyecto y una base de Firestore con el ID `(default)`, en modo de producción.
+2. En **Configuración del proyecto > Cuentas de servicio**, genera una clave privada.
+3. Guarda el archivo como `firebase-key.json` en la carpeta del proyecto, junto a `Iniciar-Ministros.cmd`. `.gitignore` lo excluye. También se reconoce fuera de esa carpeta, a su lado.
+4. Abre `Iniciar-Ministros.cmd`. En `server/data/ministros.log` aparece **Firebase conectado** con el total de canciones.
+
+La llave da acceso completo al proyecto de Firebase. No la envíes ni la agregues a Git. Para usar las mismas canciones en otra PC, copia allí el archivo en una memoria USB. Si se pierde la base de una PC, las canciones se descargan al abrir la app con la llave.
+
 La configuración de Nginx y systemd está en [deploy/README.md](deploy/README.md).
 
 ## Cómo estudiar el código
@@ -57,9 +70,10 @@ La configuración de Nginx y systemd está en [deploy/README.md](deploy/README.m
 | Inicio de sesión y permisos | [client/src/LoginForm.jsx](client/src/LoginForm.jsx) | [server/src/app.js](server/src/app.js), [auth-store.js](server/src/auth-store.js), [login-limiter.js](server/src/login-limiter.js), [session-http.js](server/src/session-http.js) |
 | Registro, bienvenida e instalación | [client/src/RegisterForm.jsx](client/src/RegisterForm.jsx), [RegistrationWelcome.jsx](client/src/RegistrationWelcome.jsx) | [pwa-install.js](client/src/pwa-install.js), [App.jsx](client/src/App.jsx), [useChatNotifications.js](client/src/useChatNotifications.js) |
 | Administración de miembros | [client/src/Settings.jsx](client/src/Settings.jsx), [MembersSettings.jsx](client/src/MembersSettings.jsx) | [server/src/app.js](server/src/app.js), [auth-store.js](server/src/auth-store.js) |
-| Arranque del piloto y Tailscale | [Iniciar-Ministros.cmd](Iniciar-Ministros.cmd), [launch-windows.js](server/scripts/launch-windows.js), [client-build.js](server/scripts/client-build.js) | [tailscale-channel.js](server/scripts/tailscale-channel.js), [tailscale-helper.js](server/scripts/tailscale-helper.js) |
+| Arranque del piloto y Tailscale | [Iniciar-Ministros.cmd](Iniciar-Ministros.cmd), [start-hidden.vbs](server/scripts/start-hidden.vbs), [run-background.js](server/scripts/run-background.js) | [background-control.js](server/scripts/background-control.js), [client-build.js](server/scripts/client-build.js), [first-database.js](server/scripts/first-database.js), [tailscale-funnel.js](server/scripts/tailscale-funnel.js), [show-notice.vbs](server/scripts/show-notice.vbs) |
 | Servicio, asistencia y proyección | [client/src/App.jsx](client/src/App.jsx), [useLiveService.js](client/src/useLiveService.js) | [server/src/service-store.js](server/src/service-store.js), [SongSheet.jsx](client/src/SongSheet.jsx) |
 | Repertorio, orden y búsqueda | [client/src/ServiceSetlist.jsx](client/src/ServiceSetlist.jsx), [SavedSongs.jsx](client/src/SavedSongs.jsx), [BackToTop.jsx](client/src/BackToTop.jsx), [useSetlistDrag.js](client/src/useSetlistDrag.js) | [server/src/repertoire-store.js](server/src/repertoire-store.js) |
+| Canciones en Firebase | [song-sync.js](server/src/song-sync.js) | [firestore.js](server/src/firestore.js), [start-private-pilot.js](server/scripts/start-private-pilot.js) |
 | Enlaces de canciones | [client/src/SongEditor.jsx](client/src/SongEditor.jsx), [SongSheet.jsx](client/src/SongSheet.jsx) | [server/src/repertoire-store.js](server/src/repertoire-store.js), [app.js](server/src/app.js) |
 | Biblioteca de acordes | [client/src/ChordLibrary.jsx](client/src/ChordLibrary.jsx), [ChordDialog.jsx](client/src/ChordDialog.jsx) | [guitar-chords.js](client/src/guitar-chords.js), [PianoChord.jsx](client/src/PianoChord.jsx), [piano-chords.js](client/src/piano-chords.js) |
 | Vista rápida y pulsación larga | [client/src/ServiceSetlist.jsx](client/src/ServiceSetlist.jsx), [SongDetails.jsx](client/src/SongDetails.jsx) | [motion.js](client/src/motion.js) |
@@ -77,6 +91,7 @@ La configuración de Nginx y systemd está en [deploy/README.md](deploy/README.m
 ### Conceptos del proyecto
 
 - **Sincronización.** El coordinador envía órdenes por HTTP. El servidor guarda los cambios en SQLite y envía el estado autorizado a cada dispositivo mediante Server-Sent Events. Los músicos se incorporan automáticamente al servicio. El servidor envía una señal cada 15 segundos para detectar canales que quedan abiertos sin responder. Si el canal se corta, la app reintenta cada 2,5 segundos hasta recuperar el estado. Si el dispositivo pierde la red, se intenta de inmediato al recuperarla. Durante el corte el visor conserva la última canción y avisa que está reconectando. Al volver la conexión, muestra la canción vigente del coordinador y reutiliza las filas si la canción, su revisión, el tono y el capo coinciden.
+- **Canciones en Firebase.** El servidor trabaja siempre con SQLite, así que la app funciona sin internet. Un cambio se sube al segundo de guardarlo y los de otra PC se consultan cada 30 segundos. Lo editado sin conexión se sube al reconectar. Si la misma canción se edita en dos PC antes de sincronizar, queda la versión que llegó primero a Firebase y la otra se guarda en **Canciones guardadas** con el título terminado en **(otra versión)**. Dos listas del servicio cambiadas a la vez se combinan, y la canción en pantalla no se retira durante el servicio. La sincronización no borra canciones de SQLite: un documento eliminado en la consola se vuelve a subir al reiniciar la app. Las ediciones hechas a mano en la consola también se leen al reiniciar.
 - **Visor.** El coordinador y los músicos pueden ampliar la canción al área visible. El visor intenta usar la pantalla completa del navegador y mantener la pantalla encendida cuando el dispositivo lo permite. Al cerrar el visor se libera esa solicitud. La letra se muestra en negrita. En el tema claro, los acordes se muestran en azul vivo y la hoja en pantalla completa usa fondo blanco. En el tema oscuro, los acordes se muestran en azul claro. El espaciado monoespaciado conserva la alineación.
 - **Ajustes.** El botón de engranaje aparece solo como ícono a la derecha del estado de conexión. Al abrir Ajustes, gira brevemente si el dispositivo permite animaciones. La barra inferior reúne Inicio, Canciones, Eventos, Chat y Acordes.
 - **Enlaces de canciones.** Al agregar o editar una canción, el coordinador puede guardar un enlace HTTPS de Spotify o YouTube. Un ícono compacto de la plataforma aparece junto al título en la vista de la canción y abre el enlace en una pestaña nueva. El enlace se comparte con el equipo y también se conserva al cambiar el tono o el capo.
@@ -110,7 +125,7 @@ npm --prefix client run lint
 npm --prefix client run build
 ```
 
-Las pruebas del servidor usan bases aisladas. Cubren cuentas, permisos, servicio en vivo, repertorio, transposición, importación, calendario y chat. También comprueban la reutilización del visor y simulan la recepción de notificaciones web.
+Las pruebas del servidor usan bases aisladas. Cubren cuentas, permisos, servicio en vivo, repertorio, transposición, importación, calendario, chat y sincronización con Firebase. También comprueban la reutilización del visor y simulan la recepción de notificaciones web.
 
 Antes de publicar, usa una cuenta de prueba para registrar, instalar y abrir Ministros desde su icono en un teléfono. Comprueba la bienvenida, el permiso de notificaciones y el ingreso para ambas respuestas del aviso. Desde una cuenta administradora, confirma que cancelar la eliminación conserva al miembro y que cambiar el rol actualiza sus permisos. Prueba una importación y el ajuste de un acorde antes de guardarla.
 
@@ -122,4 +137,4 @@ Para verificar Eventos, deja la pantalla abierta con una cuenta de músico. Desd
 
 Para verificar la recuperación, deja una canción proyectada en pantalla completa y detén el servidor. Comprueba que el músico conserve la partitura y vea el aviso de reconexión. Levanta el servidor, comprueba que el estado vuelva a **Conectado** y proyecta otra canción desde la cuenta coordinadora.
 
-En Git se incluyen los archivos fuente, los recursos públicos y ambos `package-lock.json`. `.gitignore` excluye `server/.env`, las bases de datos, `node_modules` y `client/dist`. La compilación vuelve a generar `client/dist` en el equipo donde se ejecuta el proyecto.
+En Git se incluyen los archivos fuente, los recursos públicos y ambos `package-lock.json`. `.gitignore` excluye `server/.env`, la llave de Firebase, las bases de datos, `node_modules` y `client/dist`. La compilación vuelve a generar `client/dist` en el equipo donde se ejecuta el proyecto.
