@@ -15,12 +15,12 @@ function reportProblem(message) {
   else console.error(message);
 }
 
-// Una llave dañada no impide abrir la app con las canciones guardadas en esta PC.
-function openSongCloud() {
+// Una llave dañada no impide abrir la app con los datos guardados en esta PC.
+function openCloud() {
   try {
     const key = readFirebaseKey();
     if (key) return createFirestore(key);
-    console.log('Sin llave de Firebase. Las canciones se guardan solo en esta PC.');
+    console.log('Sin llave de Firebase. Los datos se guardan solo en esta PC.');
   } catch (error) {
     reportProblem(error.message);
   }
@@ -44,7 +44,7 @@ async function start() {
     secureCookies: true,
     publicOrigin: url.origin,
     serveFrontend: createPilotFrontend(fileURLToPath(dist)),
-    songCloud: openSongCloud(),
+    cloud: openCloud(),
     reportProblem,
   });
   app.on('error', (error) => {

@@ -35,15 +35,9 @@ export function createChatStore(db) {
     ) STRICT;
     CREATE TABLE IF NOT EXISTS group_chat_history (
       account_id TEXT PRIMARY KEY REFERENCES accounts(id),
-      hidden_through INTEGER NOT NULL
+      hidden_through INTEGER NOT NULL,
+      hidden_until INTEGER NOT NULL DEFAULT 0
     ) STRICT;
-    -- Captura el límite en la misma transacción que crea la cuenta.
-    CREATE TRIGGER IF NOT EXISTS group_chat_start_at_registration
-    AFTER INSERT ON accounts
-    BEGIN
-      INSERT INTO group_chat_history (account_id, hidden_through)
-      VALUES (NEW.id, COALESCE((SELECT MAX(id) FROM group_chat_messages), 0));
-    END;
     -- El registro ya fijó el límite del historial al insertar la cuenta.
     -- La bienvenida queda dentro de la misma transacción que crea el perfil.
     CREATE TRIGGER IF NOT EXISTS group_chat_welcome_member
@@ -62,13 +56,32 @@ export function createChatStore(db) {
   for (const column of ['edited_at', 'deleted_at']) {
     if (!columns.has(column)) db.exec(`ALTER TABLE group_chat_messages ADD COLUMN ${column} INTEGER`);
   }
+  // El número de mensaje es propio de esta base. La fecha permite aplicar el mismo límite en otra PC.
+  if (!db.prepare('PRAGMA table_info(group_chat_history)').all().some(({ name }) => name === 'hidden_until')) {
+    db.exec(`
+      ALTER TABLE group_chat_history ADD COLUMN hidden_until INTEGER NOT NULL DEFAULT 0;
+      UPDATE group_chat_history SET hidden_until =
+        COALESCE((SELECT MAX(sent_at) FROM group_chat_messages WHERE id <= hidden_through), 0);
+    `);
+  }
+  // Captura el límite en la misma transacción que crea la cuenta.
+  db.exec(`
+    DROP TRIGGER IF EXISTS group_chat_start_at_registration;
+    CREATE TRIGGER group_chat_start_at_registration
+    AFTER INSERT ON accounts
+    BEGIN
+      INSERT INTO group_chat_history (account_id, hidden_through, hidden_until)
+      SELECT NEW.id, COALESCE(MAX(id), 0), COALESCE(MAX(sent_at), 0) FROM group_chat_messages;
+    END;
+  `);
   const latest = db.prepare(`SELECT ${fields} FROM group_chat_messages WHERE id > ? AND ${visible} ORDER BY id DESC LIMIT ?`);
   const latestIncoming = db.prepare(`SELECT id FROM group_chat_messages WHERE id > ? AND ${visible} AND ${incoming} ORDER BY id DESC LIMIT 1`);
   const findHistory = db.prepare('SELECT hidden_through FROM group_chat_history WHERE account_id = ?');
   const updateHistory = db.prepare(`
-    INSERT INTO group_chat_history (account_id, hidden_through)
-    VALUES (?, COALESCE((SELECT MAX(id) FROM group_chat_messages), 0))
-    ON CONFLICT(account_id) DO UPDATE SET hidden_through = MAX(hidden_through, excluded.hidden_through)
+    INSERT INTO group_chat_history (account_id, hidden_through, hidden_until)
+    SELECT ?, COALESCE(MAX(id), 0), COALESCE(MAX(sent_at), 0) FROM group_chat_messages WHERE true
+    ON CONFLICT(account_id) DO UPDATE SET hidden_through = MAX(hidden_through, excluded.hidden_through),
+      hidden_until = MAX(hidden_until, excluded.hidden_until)
     RETURNING hidden_through
   `);
   const unread = db.prepare(`

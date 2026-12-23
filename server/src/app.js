@@ -1,9 +1,10 @@
 import { createServer } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { musicalPositions } from '../../shared/musical-positions.js';
-import { createAuthStore, firstName, loginKey, primaryAdministratorId } from './auth-store.js';
+import { createAuthStore, firstName, isProtected, loginKey } from './auth-store.js';
 import { calendarCoverLimit, createCalendarStore } from './calendar-store.js';
 import { createChatStore } from './chat-store.js';
+import { createCloudSync } from './cloud-sync.js';
 import { createChatPush, validPushSubscription } from './chat-push.js';
 import { alignedHeader, arrangeSong, editableChordRows, isTone, parseAlignedChart, parseChart, rescanSongSource, tones, transposeTone } from './chords.js';
 import { openDatabase } from './database.js';
@@ -13,7 +14,8 @@ import { createRepertoireStore, setlistLimit } from './repertoire-store.js';
 import { createServiceStore } from './service-store.js';
 import { clientAddress, isSameOrigin, readSessionToken, sessionCookie } from './session-http.js';
 import { importLimit, readSongDocument, sourceLimit, sourceLimitLabel, supportsSongDocument } from './song-import.js';
-import { createSongSync } from './song-sync.js';
+import { songCollections } from './song-sync.js';
+import { teamCollections } from './team-sync.js';
 import { maxCountdownSeconds, minCountdownSeconds } from '../../shared/projection-countdown.js';
 
 // Allow for JSON escaping of each UTF-16 unit plus the song metadata.
@@ -189,7 +191,7 @@ function validateSong(data, { rescan = false, preserveInline = false } = {}) {
 }
 
 // Recibe una ruta de SQLite para poder ejecutar las pruebas con una base aislada.
-export function createApp({ database, secureCookies = false, publicOrigin, serveFrontend, deliverChatPush, songCloud, reportProblem } = {}) {
+export function createApp({ database, secureCookies = false, publicOrigin, serveFrontend, deliverChatPush, cloud, reportProblem } = {}) {
   const db = openDatabase(database);
   const store = createServiceStore(db);
   const repertoire = createRepertoireStore(db);
@@ -204,16 +206,21 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   let pendingRegistrations = 0;
   let projectedChart;
   let countdownTimer;
-  // Sin una llave de Firebase, las canciones se guardan solo en SQLite.
-  const songSync = songCloud && createSongSync(db, {
-    cloud: songCloud,
-    repertoire,
-    validateSong,
-    canUseSetlist(songIds) {
-      const active = store.getActive();
-      return [active?.songId, active?.countdown?.songId].every((id) => !id || songIds.includes(id));
-    },
-    onChange: () => publish(),
+  // Sin una llave de Firebase, los datos se guardan solo en SQLite.
+  const cloudSync = cloud && createCloudSync(db, {
+    cloud,
+    collections: [
+      ...teamCollections(db),
+      ...songCollections({
+        repertoire,
+        validateSong,
+        canUseSetlist(songIds) {
+          const active = store.getActive();
+          return [active?.songId, active?.countdown?.songId].every((id) => !id || songIds.includes(id));
+        },
+      }),
+    ],
+    onChange: publishCloudChanges,
     warn: reportProblem,
   });
 
@@ -337,6 +344,22 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     }
   }
 
+  function chatStatusEvents({ id }) {
+    return `event: chat-history\ndata: ${chat.hiddenThrough(id)}\n\nevent: chat\ndata: ${chat.latestIncomingId(id)}\n\n${chatChangeNotice}`;
+  }
+
+  // Lo que cambió en otra PC llega a los dispositivos por los mismos avisos que un cambio de esta.
+  function publishCloudChanges(changed) {
+    for (const [response, token] of connections) {
+      const user = auth.getSession(token);
+      if (!user) continue;
+      if (changed.has('usuarios')) sendToConnection(response, accessEvent(user));
+      if (changed.has('mensajes') && isTeamMember(user)) sendToConnection(response, chatStatusEvents(user));
+    }
+    if (changed.has('eventos')) notifyCalendar();
+    publish();
+  }
+
   function runCountdown() {
     clearTimeout(countdownTimer);
     const active = store.getActive();
@@ -363,8 +386,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     // Quien abre la app tarde o se reconecta recibe el estado sin esperar otra orden.
     const state = snapshot();
     const catalog = isTeamMember(user) ? sharedCatalog()[user.role] : undefined;
-    const chatStatus = catalog
-      ? `event: chat-history\ndata: ${chat.hiddenThrough(user.id)}\n\nevent: chat\ndata: ${chat.latestIncomingId(user.id)}\n\n${chatChangeNotice}` : '';
+    const chatStatus = catalog ? chatStatusEvents(user) : '';
     sendToConnection(response, `retry: 1000\n\n${heartbeatEvent}${stateEvent(state, user, catalog)}${accessEvent(user)}${chatStatus}${catalog ? calendarNotice : ''}`);
   }
 
@@ -480,11 +502,12 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       throw new RequestError(403, 'Tu cuenta no tiene permiso para realizar esta acción.');
     }
     if (!action) {
+      cloudSync?.refresh('usuarios');
       const members = auth.manageableMembers().map((member) => ({
         ...member,
-        canChangeAccess: member.id !== user.id && member.id !== primaryAdministratorId && (Boolean(user.isAdmin) || !member.isAdmin),
-        canResetPassword: Boolean(user.isAdmin) && (member.id !== primaryAdministratorId || user.id === member.id),
-        canDelete: Boolean(user.isAdmin) && member.id !== user.id && member.id !== primaryAdministratorId,
+        canChangeAccess: member.id !== user.id && !isProtected(member) && (Boolean(user.isAdmin) || !member.isAdmin),
+        canResetPassword: Boolean(user.isAdmin) && (!isProtected(member) || user.id === member.id),
+        canDelete: Boolean(user.isAdmin) && member.id !== user.id && !isProtected(member),
       }));
       return sendJson(response, 200, members);
     }
@@ -579,7 +602,6 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       }
     }
     publish();
-    songSync?.notify();
     return null;
   }
 
@@ -626,7 +648,6 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       }
     }
     publish();
-    songSync?.notify();
     return { id, ...coordinatorCatalog() };
   }
 
@@ -711,6 +732,8 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         throw new RequestError(403, 'La solicitud debe venir de la aplicación.');
       }
 
+      // Las escrituras llegan por POST. El sincronizador compara y sube solo lo que cambió.
+      if (method === 'POST') response.once('finish', () => cloudSync?.notify());
       const token = readSessionToken(request);
       if (method === 'POST' && path === '/api/login') return await login(request, response, token);
       if (method === 'POST' && path === '/api/register') return await registerMember(request, response, token);
@@ -948,6 +971,8 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         const user = auth.getSession(token);
         if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
         if (isBootstrap) {
+          // Quien abre la app ve los roles que se hayan corregido en la consola de Firebase.
+          cloudSync?.refresh('usuarios');
           // Renueva la cookie al abrir la app para que acompañe a la sesión extendida.
           response.setHeader('Set-Cookie', sessionCookie(token, secureCookies));
           return sendJson(response, 200, bootstrap(user));
@@ -974,9 +999,9 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   // Los comentarios SSE mantienen el canal activo durante las pausas sin actualizar la pantalla.
   const heartbeat = setInterval(() => publish(true), 15_000).unref();
   runCountdown();
-  songSync?.sync();
+  cloudSync?.sync();
   server.on('close', () => {
-    songSync?.close();
+    cloudSync?.close();
     clearInterval(heartbeat);
     clearTimeout(countdownTimer);
     chatPush.close();

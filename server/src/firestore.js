@@ -8,7 +8,7 @@ const keyFiles = ['../../', '../../../'].flatMap((folder) => ['firebase-key.json
   .map((name) => fileURLToPath(new URL(folder + name, import.meta.url))));
 const firestoreOrigin = 'https://firestore.googleapis.com';
 const scope = 'https://www.googleapis.com/auth/datastore';
-const requestTimeout = 20_000;
+const requestTimeout = 60_000;
 
 // kind: 'conflict' si el documento cambió en la nube, 'setup' si hay que corregir la configuración.
 export class FirestoreError extends Error {
@@ -29,7 +29,9 @@ export function readFirebaseKey(files = keyFiles) {
 }
 
 function encode(value) {
+  if (value === null) return { nullValue: null };
   if (Array.isArray(value)) return { arrayValue: { values: value.map(encode) } };
+  if (typeof value === 'boolean') return { booleanValue: value };
   if (typeof value === 'number') return { integerValue: String(value) };
   return { stringValue: value };
 }
@@ -37,7 +39,7 @@ function encode(value) {
 function decode(value) {
   if (value.arrayValue) return (value.arrayValue.values ?? []).map(decode);
   if (value.integerValue !== undefined) return Number(value.integerValue);
-  return value.stringValue ?? value.doubleValue ?? value.timestampValue;
+  return value.stringValue ?? value.booleanValue ?? value.doubleValue ?? value.timestampValue ?? null;
 }
 
 function decodeDocument({ name, fields = {}, updateTime }) {
@@ -93,7 +95,18 @@ export function createFirestore(key, { origin = firestoreOrigin } = {}) {
     throw Object.assign(new FirestoreError(message), { status: status ?? response.status });
   }
 
+  async function commit(write) {
+    try {
+      const { writeResults } = await request(`${documents}:commit`, { writes: [write] });
+      return writeResults[0];
+    } catch (error) {
+      if (['FAILED_PRECONDITION', 'ALREADY_EXISTS', 'NOT_FOUND', 'ABORTED'].includes(error.status)) error.kind = 'conflict';
+      throw error;
+    }
+  }
+
   return {
+    project: key.project_id,
     async get(path) {
       try {
         return decodeDocument(await request(`${documents}/${path}`));
@@ -113,6 +126,8 @@ export function createFirestore(key, { origin = firestoreOrigin } = {}) {
             orderBy: [{ field: updatedAt }],
           }),
         } });
+        // Una lectura interrumpida no puede pasar por una colección con menos documentos.
+        if (rows.some(({ error }) => error)) throw new FirestoreError('Firestore interrumpió la lectura.');
         return rows.filter(({ document }) => document).map(({ document }) => decodeDocument(document));
       } catch (error) {
         if (error.status === 'NOT_FOUND') {
@@ -123,20 +138,18 @@ export function createFirestore(key, { origin = firestoreOrigin } = {}) {
     },
     // Solo escribe si el documento sigue en la versión conocida, o si todavía no existe.
     async save(path, data, version) {
-      try {
-        const { writeResults } = await request(`${documents}:commit`, { writes: [{
-          update: {
-            name: `${documents}/${path}`,
-            fields: Object.fromEntries(Object.entries(data).map(([field, value]) => [field, encode(value)])),
-          },
-          updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
-          currentDocument: version ? { updateTime: version } : { exists: false },
-        }] });
-        return writeResults[0].updateTime;
-      } catch (error) {
-        if (['FAILED_PRECONDITION', 'ALREADY_EXISTS', 'NOT_FOUND', 'ABORTED'].includes(error.status)) error.kind = 'conflict';
-        throw error;
-      }
+      const { updateTime } = await commit({
+        update: {
+          name: `${documents}/${path}`,
+          fields: Object.fromEntries(Object.entries(data).map(([field, value]) => [field, encode(value)])),
+        },
+        updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
+        currentDocument: version ? { updateTime: version } : { exists: false },
+      });
+      return updateTime;
+    },
+    async remove(path, version) {
+      await commit({ delete: `${documents}/${path}`, currentDocument: { updateTime: version } });
     },
     close: () => closing.abort(),
   };

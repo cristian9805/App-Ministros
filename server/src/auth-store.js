@@ -8,7 +8,9 @@ const dummySalt = randomBytes(16).toString('hex');
 // La sesión vence tras ocho horas sin uso. Cada consulta la extiende, como máximo una vez por hora.
 export const sessionSeconds = 8 * 60 * 60;
 const renewalSeconds = 60 * 60;
+// La primera cuenta de una instalación. Mientras sea administradora, los demás no pueden cambiarla ni eliminarla.
 export const primaryAdministratorId = 'cristian';
+export const isProtected = ({ id, isAdmin }) => id === primaryAdministratorId && Boolean(isAdmin);
 export function loginKey(name) {
   return name.normalize('NFKC').trim().toLowerCase();
 }
@@ -19,6 +21,20 @@ function hashToken(token) {
   return createHash('sha256').update(token).digest('hex');
 }
 
+// Conserva la referencia de autor de los mensajes ya publicados y revoca el acceso.
+export function eraseAccount(db, id) {
+  const now = Date.now();
+  db.prepare(`UPDATE accounts SET deleted_at = ?, changed_at = ?, is_admin = 0, name = '', salt = '', password_hash = '',
+    profile_photo = NULL, musical_position = '' WHERE id = ?`).run(now, now, id);
+  db.prepare('DELETE FROM invited_members WHERE account_id = ?').run(id);
+  revokeAccountSessions(db, id);
+}
+
+export function revokeAccountSessions(db, id) {
+  db.prepare('DELETE FROM sessions WHERE account_id = ?').run(id);
+  db.prepare('DELETE FROM chat_push_devices WHERE user_id = ?').run(id);
+}
+
 export function createAuthStore(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS accounts (
@@ -27,7 +43,8 @@ export function createAuthStore(db) {
       role TEXT NOT NULL CHECK (role IN ('coordinator', 'musician')),
       salt TEXT NOT NULL,
       password_hash TEXT NOT NULL,
-      musical_position TEXT NOT NULL DEFAULT ''
+      musical_position TEXT NOT NULL DEFAULT '',
+      changed_at INTEGER NOT NULL DEFAULT 0
     ) STRICT;
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY,
@@ -43,6 +60,7 @@ export function createAuthStore(db) {
   const accountColumns = db.prepare('PRAGMA table_info(accounts)').all().map(({ name }) => name);
   if (!accountColumns.includes('is_admin')) {
     db.exec('ALTER TABLE accounts ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0 CHECK (is_admin IN (0, 1))');
+    db.prepare("UPDATE accounts SET is_admin = 1, role = 'coordinator' WHERE id = ?").run(primaryAdministratorId);
   }
   if (!accountColumns.includes('deleted_at')) {
     db.exec('ALTER TABLE accounts ADD COLUMN deleted_at INTEGER');
@@ -60,7 +78,16 @@ export function createAuthStore(db) {
       `);
     });
   }
-  db.prepare("UPDATE accounts SET is_admin = 1, role = 'coordinator' WHERE id = ?").run(primaryAdministratorId);
+  // La fecha del último cambio decide qué versión queda al sincronizar varias PC.
+  if (!accountColumns.includes('changed_at')) {
+    accountTransaction(() => {
+      // Entre dos bases anteriores a este campo prevalece la que tiene más cuentas. Una recién creada queda en cero.
+      db.exec(`
+        ALTER TABLE accounts ADD COLUMN changed_at INTEGER NOT NULL DEFAULT 0;
+        UPDATE accounts SET changed_at = (SELECT count(*) - 1 FROM accounts);
+      `);
+    });
+  }
   if (!db.prepare('PRAGMA table_info(invited_members)').all().some(({ name }) => name === 'login_name')) {
     db.exec('ALTER TABLE invited_members ADD COLUMN login_name TEXT');
   }
@@ -78,8 +105,8 @@ export function createAuthStore(db) {
     SELECT accounts.* FROM invited_members JOIN accounts ON accounts.id = account_id WHERE login_name = ? AND deleted_at IS NULL
   `);
   const insertAccount = db.prepare(`
-    INSERT INTO accounts (id, name, role, salt, password_hash, is_admin, musical_position)
-    VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
+    INSERT INTO accounts (id, name, role, salt, password_hash, is_admin, musical_position, changed_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
   `);
   const saveSession = db.prepare('INSERT INTO sessions VALUES (?, ?, ?)');
   const findSession = db.prepare(`
@@ -108,19 +135,16 @@ export function createAuthStore(db) {
     FROM accounts LEFT JOIN invited_members ON accounts.id = account_id
     WHERE deleted_at IS NULL ORDER BY accounts.name COLLATE NOCASE, accounts.id
   `);
-  const updateAccess = db.prepare('UPDATE accounts SET role = ?, is_admin = ? WHERE id = ?');
-  const updatePosition = db.prepare('UPDATE accounts SET musical_position = ? WHERE id = ? AND deleted_at IS NULL');
+  const updateAccess = db.prepare('UPDATE accounts SET role = ?, is_admin = ?, changed_at = ? WHERE id = ?');
+  const updatePosition = db.prepare('UPDATE accounts SET musical_position = ?, changed_at = ? WHERE id = ? AND deleted_at IS NULL');
   const ensureMember = db.prepare('INSERT OR IGNORE INTO invited_members (account_id) VALUES (?)');
-  const updatePassword = db.prepare('UPDATE accounts SET salt = ?, password_hash = ? WHERE id = ?');
+  const updatePassword = db.prepare('UPDATE accounts SET salt = ?, password_hash = ?, changed_at = ? WHERE id = ?');
   const readProfile = db.prepare(`
     SELECT name, COALESCE(login_name, accounts.id) AS username, musical_position AS position, profile_photo AS photo
     FROM accounts LEFT JOIN invited_members ON accounts.id = account_id
     WHERE accounts.id = ? AND deleted_at IS NULL
   `);
-  const saveProfilePhoto = db.prepare('UPDATE accounts SET profile_photo = ? WHERE id = ? AND deleted_at IS NULL');
-  const markDeleted = db.prepare("UPDATE accounts SET deleted_at = ?, is_admin = 0, name = '', salt = '', password_hash = '', profile_photo = NULL, musical_position = '' WHERE id = ?");
-  const removeMember = db.prepare('DELETE FROM invited_members WHERE account_id = ?');
-  const removeAccountSessions = db.prepare('DELETE FROM sessions WHERE account_id = ?');
+  const saveProfilePhoto = db.prepare('UPDATE accounts SET profile_photo = ?, changed_at = ? WHERE id = ? AND deleted_at IS NULL');
 
   function getSession(token) {
     if (!token) return undefined;
@@ -146,17 +170,12 @@ export function createAuthStore(db) {
     }
   }
 
-  function revokeAccountSessions(id) {
-    removeAccountSessions.run(id);
-    db.prepare('DELETE FROM chat_push_devices WHERE user_id = ?').run(id);
-  }
-
   return {
     profile(id) {
       const { photo, ...details } = readProfile.get(id);
       return { ...details, photo: photo ? Buffer.from(photo).toString('base64') : null };
     },
-    saveProfilePhoto: (id, photo) => saveProfilePhoto.run(photo, id),
+    saveProfilePhoto: (id, photo) => saveProfilePhoto.run(photo, Date.now(), id),
     isMember: (id) => Boolean(findMember.get(id)),
     positionFor: (id) => memberPosition.get(id)?.position ?? '',
     hasMusician: (id) => Boolean(findMusician.get(id)),
@@ -180,19 +199,19 @@ export function createAuthStore(db) {
             position !== undefined || credentials)) return 'forbidden';
         const target = findAccount.get(id);
         if (!target || target.deleted_at !== null) return 'missing';
-        if (accessChanged && ((target.is_admin && !actor.isAdmin) ||
-            id === primaryAdministratorId || id === actor.id)) return 'forbidden';
-        if (credentials && id === primaryAdministratorId && actor.id !== id) return 'forbidden';
+        const locked = isProtected({ id, isAdmin: target.is_admin });
+        if (accessChanged && ((target.is_admin && !actor.isAdmin) || locked || id === actor.id)) return 'forbidden';
+        if (credentials && locked && actor.id !== id) return 'forbidden';
 
         if (accessChanged) {
-          updateAccess.run(role ?? target.role, isAdmin === undefined ? target.is_admin : Number(isAdmin), id);
+          updateAccess.run(role ?? target.role, isAdmin === undefined ? target.is_admin : Number(isAdmin), Date.now(), id);
           // Una cuenta anterior al registro público también puede pasar a ser músico del equipo.
           ensureMember.run(id);
         }
-        if (position !== undefined) updatePosition.run(position, id);
+        if (position !== undefined) updatePosition.run(position, Date.now(), id);
         if (credentials) {
-          updatePassword.run(...credentials, id);
-          revokeAccountSessions(id);
+          updatePassword.run(...credentials, Date.now(), id);
+          revokeAccountSessions(db, id);
         }
         return 'saved';
       });
@@ -201,13 +220,11 @@ export function createAuthStore(db) {
       return accountTransaction(() => {
         const actor = getSession(token);
         if (!actor) return 'unauthorized';
-        if (!actor.isAdmin || id === primaryAdministratorId || id === actor.id) return 'forbidden';
+        if (!actor.isAdmin || id === actor.id) return 'forbidden';
         const target = findAccount.get(id);
         if (!target || target.deleted_at !== null) return 'missing';
-        // Conserva la referencia de autor de los mensajes ya publicados y revoca el acceso.
-        markDeleted.run(Date.now(), id);
-        removeMember.run(id);
-        revokeAccountSessions(id);
+        if (isProtected({ id, isAdmin: target.is_admin })) return 'forbidden';
+        eraseAccount(db, id);
         return 'saved';
       });
     },
@@ -223,7 +240,7 @@ export function createAuthStore(db) {
           return null;
         }
         const id = randomUUID();
-        insertAccount.run(id, name, 'musician', salt, key.toString('hex'), 0, position);
+        insertAccount.run(id, name, 'musician', salt, key.toString('hex'), 0, position, Date.now());
         insertMember.run(id, username);
         db.exec('COMMIT');
         return { id, name, role: 'musician' };
@@ -238,7 +255,7 @@ export function createAuthStore(db) {
       const salt = randomBytes(16).toString('hex');
       const key = await deriveKey(password, salt, 64, scryptOptions);
       const admin = id === primaryAdministratorId;
-      return insertAccount.run(id, name, admin ? 'coordinator' : role, salt, key.toString('hex'), Number(admin), '').changes > 0;
+      return insertAccount.run(id, name, admin ? 'coordinator' : role, salt, key.toString('hex'), Number(admin), '', 0).changes > 0;
     },
     async authenticate(name, password) {
       const username = loginKey(name);

@@ -8,54 +8,30 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../src/app.js';
 import { createAuthStore } from '../src/auth-store.js';
+import { createCloudSync } from '../src/cloud-sync.js';
 import { openDatabase } from '../src/database.js';
-import { createFirestore, FirestoreError, readFirebaseKey } from '../src/firestore.js';
+import { createFirestore, readFirebaseKey } from '../src/firestore.js';
 import { createRepertoireStore } from '../src/repertoire-store.js';
-import { createSongSync } from '../src/song-sync.js';
+import { songCollections } from '../src/song-sync.js';
+import { createCloud } from './fake-firestore.js';
 
 const song = (title, source = '[G]Letra') => ({ title, artist: '', externalUrl: '', tone: 'G', mode: 'major', capo: 0, source });
-
-// Reproduce las versiones y las condiciones de escritura de Firestore.
-function createCloud() {
-  const documents = new Map();
-  let clock = 0;
-  const time = () => new Date(Date.UTC(2026, 0, 1) + ++clock).toISOString();
-  return {
-    documents,
-    offline: false,
-    put(path, data) {
-      const now = time();
-      documents.set(path, { id: path.split('/')[1], data: structuredClone(data), version: now, updatedAt: now });
-      return now;
-    },
-    check() { if (this.offline) throw new Error('sin red'); },
-    async get(path) { this.check(); return documents.get(path) ?? null; },
-    async list(collection, since) {
-      this.check();
-      return [...documents].filter(([path, { updatedAt }]) => path.startsWith(`${collection}/`) && (!since || updatedAt >= since))
-        .map(([, document]) => document);
-    },
-    async save(path, data, version) {
-      this.check();
-      if (documents.get(path)?.version !== version) throw new FirestoreError('cambió', 'conflict');
-      return this.put(path, data);
-    },
-    close() {},
-  };
-}
 
 function createComputer(t, cloud, { projected = [] } = {}) {
   const db = openDatabase(':memory:');
   const repertoire = createRepertoireStore(db);
   const messages = [];
   const warnings = [];
-  const sync = createSongSync(db, {
-    cloud, repertoire,
-    validateSong(value) {
-      if (value.tone !== 'G' && value.tone !== 'D' && value.tone !== 'C') throw new Error('tono');
-      return value;
-    },
-    canUseSetlist: (ids) => projected.every((id) => ids.includes(id)),
+  const sync = createCloudSync(db, {
+    cloud,
+    collections: songCollections({
+      repertoire,
+      validateSong(value) {
+        if (!['G', 'D', 'C'].includes(value.tone)) throw new Error('tono');
+        return value;
+      },
+      canUseSetlist: (ids) => projected.every((id) => ids.includes(id)),
+    }),
     onChange() {},
     log: (message) => messages.push(message),
     warn: (message) => warnings.push(message),
@@ -162,7 +138,7 @@ test('saving a song in the app uploads it', async (t) => {
   await createAuthStore(db).addAccount({ id: 'cristian', name: 'Cristian', role: 'coordinator', password: 'contraseña-de-prueba' });
   db.close();
   const cloud = createCloud();
-  const server = createApp({ database, songCloud: cloud }).listen(0, '127.0.0.1');
+  const server = createApp({ database, cloud }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => {
     server.closeAllConnections();

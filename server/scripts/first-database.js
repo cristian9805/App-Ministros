@@ -27,7 +27,7 @@ export async function createFirstDatabase(database) {
     `Usuario: ${primaryAdministratorId}`,
     `Clave: ${password}`, '',
     'Entra con estos datos y cambia la clave en Ajustes > Miembros. Después borra este archivo.',
-    'Si más adelante copias la carpeta server\\data de otra PC, vuelven a servir las claves de esa PC.', '',
+    'Si esta PC tiene la llave de Firebase o copias la carpeta server\\data de otra PC, vuelven a servir las claves anteriores.', '',
   ].join('\r\n'), { mode: 0o600 });
   // La base ocupa su lugar cuando la cuenta y la clave ya están guardadas.
   await rename(pending, database);
