@@ -11,6 +11,11 @@ const sectionName = new RegExp('^\\s*' + sectionLabel + '\\s*:?\\s*$', 'iu');
 const namedPrefix = new RegExp('^\\s*' + sectionLabel + '(?:\\s*:\\s*|\\s+)', 'iu');
 const parenthesizedPrefix = new RegExp('^\\s*\\(' + sectionLabel + '\\)\\s*:?\\s*', 'iu');
 const repeatPrefix = /^\s*\/+\s*(?:[x\u00d7]\d+|\d+[x\u00d7])\s+/iu;
+// Una indicación al final de una progresión, como «Em7 C D segunda vuelta», no es letra.
+const trailingCue = /\s\(?(?:(?:primera|segunda|tercera|cuarta|[uú]ltima|\d+(?:ra|da|ta|[aª])?)\s+(?:vuelta|vez)|\d+\s+(?:vueltas|veces)|bis)\)?\s*$/iu;
+// Quien escribe la hoja puede usar cualquier etiqueta, incluso con erratas: «GUITARRA Am-G», «INTRUMENTAL C G Am».
+const freeLabel = /^\s*\(?\p{L}{3,}(?:\s+\p{L}{3,}){0,2}(?:\s+\d+)?\)?(?:\s*:\s*|\s+)(?=[A-G(])/u;
+const instrumentLabel = /^\s*\(?(?:guitarra|piano|teclado|bajo|bater[ií]a|viol[ií]n|saxo|trompeta)\b/iu;
 const medleyHeading = /^\s*\[canci[oó]n[ \t]+([1-9]\d*)\]\s*:\s*(\S.*?)\s*$/iu;
 const bracedSection = /^\s*\{([^{}]+)\}\s*$/u;
 export const alignedHeader = '#!columnas\n';
@@ -51,7 +56,42 @@ export function normalizeNoteNotation(token) {
     .replace(/(^|\/)(do|re|mi|fa|sol|la|si)/giu, (_, separator, note) => separator + spanishNotes[note.toLowerCase()]);
 }
 
-function alignedRow(line, repairOcr = false) {
+// «La la la» o «mi sol» también son letra. Una fila de acordes en español usa columnas separadas,
+// mayúsculas o signos como m, 7 y #. Una letra separa sus palabras con un espacio o una coma.
+function isSungSyllables(words) {
+  if (words.length < 2 || !words.every(({ bare }) => /^(?:do|re|mi|fa|sol|la|si|[A-G])$/iu.test(bare))) return false;
+  if (words.some(({ start }, index) => index > 0 && start - words[index - 1].start - words[index - 1].bare.length > 2)) return false;
+  const names = words.map(({ bare }) => bare.toLowerCase());
+  return words.some(({ bare }) => /^(?:do|re|mi|fa|sol|la|si)$/u.test(bare)) ||
+    (words.length > 2 && names[0].length > 1 && names.every((name) => name === names[0]));
+}
+
+// «1 [A-E-G, C-D]» es una serie de notas. «[Am]» marca un solo acorde y «[Coro]» es una etiqueta.
+function openNoteBrackets(line) {
+  const opened = line.replace(/\[([^[\]]+)\]/gu, (group, inner) =>
+    /^\s*[A-G]/u.test(inner) && !isChord(normalizeNoteNotation(inner.trim())) && alignedRow(inner).length > 1 ? ` ${inner} ` : group);
+  return opened === line ? line : opened.replace(/^\s*\d+[.):]?\s/u, (number) => ' '.repeat(number.length));
+}
+
+function wordCue(text) {
+  // «(PIANO)» al final es una indicación. «(Am G)» y «(Sol)» son acordes.
+  const cue = /\s\(([^()]*\p{L}{3}[^()]*)\)\s*$/u.exec(text);
+  return cue && !cue[1].trim().split(/[\s-]+/u).some((word) => isChord(normalizeNoteNotation(word))) ? cue : null;
+}
+
+function alignedRow(printed, repairOcr = false) {
+  const line = openNoteBrackets(printed);
+  const notes = readProgression(line, repairOcr);
+  if (notes.length) return notes;
+  const label = freeLabel.exec(line)?.[0];
+  if (!label) return [];
+  // Sin una etiqueta conocida hacen falta más acordes, escritos en cifrado, para no confundir una letra.
+  const found = readProgression(line, repairOcr, label.length);
+  const minimum = label.includes(':') || instrumentLabel.test(label) ? 2 : 3;
+  return found.length >= minimum && found.every(({ start }) => /[A-G]/u.test(line[start])) ? found : [];
+}
+
+function readProgression(line, repairOcr, labelLength = 0) {
   const repeatLength = repeatPrefix.exec(line)?.[0].length ?? 0;
   const progression = line.slice(repeatLength);
   const bracketed = /^\s*\[([^[\]]*\p{L}[^[\]]*)\]\s*:?\s*/u.exec(progression);
@@ -59,10 +99,12 @@ function alignedRow(line, repairOcr = false) {
   const prefix = bracketed && !isChord(normalizeNoteNotation(bracketed[1].trim()))
     ? bracketed[0]
     : (namedPrefix.exec(progression) ?? parenthesizedPrefix.exec(progression))?.[0] ?? '';
-  const offset = repeatLength + prefix.length;
+  const offset = labelLength || repeatLength + prefix.length;
   const notes = [];
+  const words = [];
   // Mask separators for recognition only, keeping the printed offsets and text.
-  const tokens = line.slice(offset)
+  const cue = trailingCue.exec(line.slice(offset)) ?? wordCue(line.slice(offset));
+  const tokens = line.slice(offset, cue ? offset + cue.index : undefined)
     .replace(/\/+(?:[xX\u00d7]\d+|\d+[xX\u00d7])(?=\s|[),.;:]|$)|-{2,}|-+(?=[A-G\s)]|$)|[\u2013\u2014]/gu,
       (separator) => ' '.repeat(separator.length))
     .matchAll(/[^\s()]+(?:\([0-9+#b,-]+\)(?:\/[A-G][#b\u266f\u266d]?)?)?/gu);
@@ -78,8 +120,12 @@ function alignedRow(line, repairOcr = false) {
     }
     if (!isChord(chord)) return [];
     notes.push({ start: offset + token.index, length: bare.length, chord });
+    words.push({ start: token.index, bare });
   }
-  return notes;
+  // «A última vez» puede ser letra. Dos acordes o más confirman la progresión.
+  if (cue && notes.length < 2) return [];
+  // Una etiqueta como «Intro:» confirma que lo que sigue es una progresión.
+  return offset === 0 && isSungSyllables(words) ? [] : notes;
 }
 
 function normalizeAlignedLine(line, repairOcr = false) {
@@ -279,6 +325,10 @@ function isPlainChordLine(text, notes) {
   let rest = text;
   for (const { start, length } of [...notes].reverse()) rest = rest.slice(0, start) + rest.slice(start + length);
   return !rest.trim();
+}
+
+export function isChordRow(line) {
+  return alignedRow(line).length > 0;
 }
 
 export function editableChordRows(source) {

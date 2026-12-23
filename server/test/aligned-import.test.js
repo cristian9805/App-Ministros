@@ -597,3 +597,44 @@ test('migrates existing songs and saves artist edits without losing legacy data'
     db.close();
   }
 });
+
+test('keeps sung syllables as lyrics while reading Spanish chord rows', () => {
+  const lyrics = ['La la la la', 'La, la, la', 'Fa la la', 'Mi sol', 'do re mi', 'A la', 'La La La'];
+  for (const lyric of lyrics) {
+    const { source } = makeImportDraft('G      D\n' + lyric);
+    assert.equal(source, alignedHeader + 'G      D\n' + lyric);
+    const { layout } = arrangeSong({ id: 'silabas', title: 'Sílabas', tone: 'G', mode: 'major', source }, 'A');
+    assert.equal(layout[1].parts.map(({ text }) => text).join(''), lyric);
+    assert.equal(layout[1].parts.some(({ chord }) => chord), false);
+  }
+
+  const rows = [['DO SOL LAm FA', 'C  G   Am  F'], ['Do    Sol    Fa', 'C     G      F'], ['do    sol    fa', 'C     G      F'],
+    ['Sol', 'G'], ['la re7', 'A  D7'], ['Intro: do re', 'Intro: C  D'], ['A A A', 'A A A']];
+  for (const [row, expected] of rows) {
+    assert.equal(makeImportDraft(row + '\nCanta hoy').source, alignedHeader + expected + '\nCanta hoy');
+  }
+});
+
+test('recognizes labeled progressions and bracketed note runs joined by hyphens', () => {
+  const rows = ['GUITARRA Am-G-F C G Am- G-Am (x2)', 'INTRUMENTAL Am-Am C-C G Am (PIANO)',
+    '1 [A-A-E-G-A-C-C, G-A, A-E-G-A, C-D E G]', '2 [A-A-E-G-A-C-C, G-A, A-E-G-A, G-G#-A-C D]',
+    '3 [A-A-E-G-A-C-C, G-A, A-E-G-A, C-C B-B]'];
+  const draft = makeImportDraft(['Tono: Am', ...rows].join('\n'));
+  const original = arrangeSong(draft).layout;
+  assert.deepEqual(original.map(textOf), rows);
+  const names = (row) => row.parts.filter(({ chord }) => chord).map(({ text }) => text).join(' ');
+  assert.deepEqual(original.map(names), ['Am G F C G Am G Am', 'Am Am C C G Am',
+    'A A E G A C C G A A E G A C D E G', 'A A E G A C C G A A E G A G G# A C D', 'A A E G A C C G A A E G A C C B B']);
+  const changed = arrangeSong(draft, 'B').layout;
+  assert.equal(names(changed[0]), 'Bm A G D A Bm A Bm');
+  assert.equal(textOf(changed[1]), 'INTRUMENTAL Bm-Bm D-D A Bm (PIANO)');
+  assert.equal(names(changed[3]), 'B B F# A B D D A B B F# A B A A# B D E');
+
+  for (const lyric of ['Gloria a Dios', 'Bajo la', 'Piano', 'Canta la mi sol', 'Vitamina A E', 'Hoy A ti', '[Coro A]',
+    '1 [Coro]', 'A Dios (coro)', '[la la la]', 'Santo Señor A']) {
+    const { layout } = arrangeSong({ tone: 'C', mode: 'major', source: alignedHeader + lyric });
+    assert.equal(names(layout[0]), '', lyric);
+  }
+  const [marker] = arrangeSong({ tone: 'C', mode: 'major', source: alignedHeader + '[Am]Canta [G]hoy' }).layout;
+  assert.equal(names(marker), 'Am G');
+});

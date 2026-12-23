@@ -153,12 +153,12 @@ body:has(.group-chat) .quick-nav { position: static; }
 @media (prefers-reduced-motion: no-preference) {
   .chat-menu-panel:not([hidden]) {
     transform-origin: right top;
-    animation: chat-menu-enter 220ms cubic-bezier(.2, .7, .3, 1) both;
+    animation: chat-menu-enter 300ms ease-out both;
   }
   .chat-bubble-enter {
     --chat-entry-x: -.65rem;
     transform-origin: left bottom;
-    animation: chat-message-enter 260ms cubic-bezier(.2, .65, .3, 1);
+    animation: chat-message-enter 360ms ease-out;
   }
   .chat-message-own .chat-bubble-enter {
     --chat-entry-x: .65rem;
@@ -166,14 +166,16 @@ body:has(.group-chat) .quick-nav { position: static; }
   }
 
   @keyframes chat-menu-enter {
-    from { opacity: 0; transform: translateY(-5px) scale(.95); }
-    66% { opacity: 1; transform: translateY(1px) scale(1.02); }
+    from { opacity: 0; transform: translateY(-5px) scale(.96, .82); }
+    52% { opacity: 1; transform: translateY(1px) scale(.99, 1.04); }
+    78% { transform: scale(1.004, .988); }
     to { opacity: 1; transform: none; }
   }
 
   @keyframes chat-message-enter {
-    from { opacity: 0; transform: translate(var(--chat-entry-x), .4rem) scale(.96); }
-    72% { opacity: 1; transform: translateY(-1px) scale(1.012); }
+    from { opacity: 0; transform: translate(var(--chat-entry-x), .4rem) scale(.88, .97); }
+    50% { opacity: 1; transform: scale(1.03, .97); }
+    77% { transform: scale(.992, 1.012); }
     to { opacity: 1; transform: none; }
   }
 }

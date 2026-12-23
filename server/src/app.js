@@ -1,16 +1,17 @@
 import { createServer } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { musicalPositions } from '../../shared/musical-positions.js';
-import { createAuthStore, firstName, primaryAdministratorId } from './auth-store.js';
+import { createAuthStore, firstName, loginKey, primaryAdministratorId } from './auth-store.js';
 import { calendarCoverLimit, createCalendarStore } from './calendar-store.js';
 import { createChatStore } from './chat-store.js';
 import { createChatPush, validPushSubscription } from './chat-push.js';
 import { alignedHeader, arrangeSong, editableChordRows, isTone, parseAlignedChart, parseChart, rescanSongSource, tones, transposeTone } from './chords.js';
 import { openDatabase } from './database.js';
 import { leader, musicians } from './demo.js';
+import { createLoginLimiter } from './login-limiter.js';
 import { createRepertoireStore, setlistLimit } from './repertoire-store.js';
 import { createServiceStore } from './service-store.js';
-import { isSameOrigin, readSessionToken, sessionCookie } from './session-http.js';
+import { clientAddress, isSameOrigin, readSessionToken, sessionCookie } from './session-http.js';
 import { importLimit, readSongDocument, sourceLimit, sourceLimitLabel, supportsSongDocument } from './song-import.js';
 import { maxCountdownSeconds, minCountdownSeconds } from '../../shared/projection-countdown.js';
 
@@ -196,12 +197,9 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   const chat = createChatStore(db);
   const chatPush = createChatPush(db, deliverChatPush);
   const connections = new Map();
-  const imports = new Map();
   let pendingImports = 0;
   const pilotMusicianIds = new Set(musicians.map(({ id }) => id));
-  let loginWindowStart = 0;
-  let failedLogins = 0;
-  let pendingLogins = 0;
+  const loginLimiter = createLoginLimiter();
   let pendingRegistrations = 0;
   let projectedChart;
   let countdownTimer;
@@ -375,27 +373,24 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       throw new RequestError(400, 'Ingresa un usuario y una contraseña válidos.');
     }
 
-    const now = Date.now();
-    if (now - loginWindowStart >= 60_000) {
-      loginWindowStart = now;
-      failedLogins = 0;
-    }
-    if (failedLogins >= 20 || pendingLogins >= 2) {
-      throw new RequestError(429, 'Hay demasiados intentos. Inténtalo en un momento.');
-    }
-
-    pendingLogins++;
+    // Se usa la misma forma del nombre que al buscar la cuenta.
+    const account = loginKey(username);
+    const address = clientAddress(request);
+    const tooManyAttempts = () => new RequestError(429, 'Hay demasiados intentos. Inténtalo en un momento.');
+    if (loginLimiter.blocked(account, address) || !await loginLimiter.acquire()) throw tooManyAttempts();
     try {
+      // Otros intentos pudieron fallar mientras este esperaba su turno.
+      if (loginLimiter.blocked(account, address)) throw tooManyAttempts();
       const user = await auth.authenticate(username, password);
       if (!user) {
-        failedLogins++;
+        loginLimiter.fail(account, address);
         throw new RequestError(401, 'Usuario o contraseña incorrectos.');
       }
 
       openSession(response, user, previousToken);
       sendJson(response, 200, bootstrap(user));
     } finally {
-      pendingLogins--;
+      loginLimiter.release();
     }
   }
 
@@ -449,9 +444,6 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     if (!token) return;
     chatPush.signOut(token);
     auth.closeSession(token);
-    for (const [id, draft] of imports) {
-      if (draft.token === token) imports.delete(id);
-    }
     for (const [response, sessionToken] of connections) {
       if (sessionToken === token) {
         connections.delete(response);
@@ -596,29 +588,30 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         throw new RequestError(422, error.message);
       }
       requireCoordinator(token);
-      const now = Date.now();
-      for (const [id, previous] of imports) {
-        if (previous.expiresAt <= now) imports.delete(id);
-      }
-      if (imports.size >= 32) imports.delete(imports.keys().next().value);
-      const importId = randomUUID();
-      imports.set(importId, { token, expiresAt: now + 30 * 60_000 });
-      return { ...draft, importId };
+      // Las páginas abiertas de versiones anteriores usan este ID al guardar. El editor actual crea el suyo.
+      return { ...draft, importId: randomUUID() };
     } finally {
       pendingImports--;
     }
   }
 
-  async function saveImport(request, token, id) {
-    requireCoordinator(token);
+  // El editor crea el ID al abrirse. Guardar no depende de una lectura previa ni de un plazo.
+  async function saveNewSong(request, token, id) {
     const song = validateSong(await readJson(request, songRequestLimit), { rescan: true, preserveInline: true });
-    const draft = imports.get(id);
-    if (!draft || draft.token !== token || draft.expiresAt <= Date.now()) {
-      throw new RequestError(409, 'La importación venció. Selecciona el archivo otra vez.');
-    }
+    requireCoordinator(token);
     const result = repertoire.importSong(id, song);
-    if (result === 'full') throw new RequestError(409, 'La lista está llena. Quita una canción antes de guardar la importación.');
-    if (result === 'imported') publish();
+    if (result === 'full') throw new RequestError(409, 'La lista está llena. Quita una canción antes de guardar esta.');
+    if (result === 'exists') {
+      // El primer intento pudo guardarse sin que llegara la respuesta. Aplica las correcciones hechas después.
+      const saved = repertoire.get(id);
+      const changed = ['title', 'artist', 'externalUrl', 'tone', 'mode', 'capo', 'source']
+        .some((field) => song[field] !== undefined && song[field] !== saved[field]);
+      if (!changed) return { id, ...coordinatorCatalog() };
+      if (!repertoire.update(id, { ...song, revision: 1 })) {
+        throw new RequestError(409, 'Esta canción ya se guardó y cambió después. Ábrela desde la lista para editarla.');
+      }
+    }
+    publish();
     return { id, ...coordinatorCatalog() };
   }
 
@@ -911,7 +904,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         }
         if (method === 'POST') {
           if (route === 'import') return sendJson(response, 200, await importDocument(request, token, url.searchParams.get('format')));
-          if (importId) return sendJson(response, 200, await saveImport(request, token, importId));
+          if (importId) return sendJson(response, 200, await saveNewSong(request, token, importId));
           const result = await writeRepertoire(request, token, route, id);
           if (result) return sendJson(response, 200, result);
           response.writeHead(204, { 'Cache-Control': 'no-store' }).end();
@@ -939,7 +932,11 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       if (isBootstrap || isEvents || (method === 'POST' && action)) {
         const user = auth.getSession(token);
         if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
-        if (isBootstrap) return sendJson(response, 200, bootstrap(user));
+        if (isBootstrap) {
+          // Renueva la cookie al abrir la app para que acompañe a la sesión extendida.
+          response.setHeader('Set-Cookie', sessionCookie(token, secureCookies));
+          return sendJson(response, 200, bootstrap(user));
+        }
         if (isEvents) return subscribe(response, user, token);
         await handleAction(request, action, token);
         response.writeHead(204, { 'Cache-Control': 'no-store' }).end();

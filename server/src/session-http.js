@@ -1,7 +1,6 @@
-import { sessionSeconds } from './auth-store.js';
-
 const cookieName = 'ministros_session';
-
+// El servidor decide cuándo vence la sesión. La cookie dura más para no cortarla mientras se usa.
+const cookieSeconds = 30 * 24 * 60 * 60;
 
 function cookieValue(request, name) {
   return (request.headers.cookie ?? '').split(';')
@@ -15,9 +14,15 @@ export function readSessionToken(request) {
   return /^[a-f0-9]{64}$/.test(value ?? '') ? value : undefined;
 }
 
+// Nginx y Tailscale informan la dirección del dispositivo. El último valor es el que agrega el proxy local.
+export function clientAddress(request) {
+  const forwarded = request.headers['x-forwarded-for']?.split(',').at(-1).trim();
+  return forwarded || request.socket.remoteAddress || '';
+}
+
 export function sessionCookie(token, secure) {
   // Max-Age=0 elimina la cookie. En el despliegue HTTPS, Secure la limita a conexiones cifradas.
-  const maxAge = token ? sessionSeconds : 0;
+  const maxAge = token ? cookieSeconds : 0;
   return `${cookieName}=${token ?? ''}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Strict${secure ? '; Secure' : ''}`;
 }
 

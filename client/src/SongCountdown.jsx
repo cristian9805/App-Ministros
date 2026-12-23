@@ -28,7 +28,7 @@ export default function SongCountdown({ countdown, connected, onCancel, disabled
         <strong>{title}</strong>
         <span>Tono {formatSongKey(tone, mode)}</span>
       </div>
-      <span className="song-countdown-number" role="timer" aria-label={`${seconds} segundos`}>{seconds}</span>
+      <span className="song-countdown-number" role="timer" aria-label={`${seconds} segundos`}><span key={seconds}>{seconds}</span></span>
       {onCancel && <IconButton icon="close" label="Cancelar cuenta regresiva" disabled={disabled} onClick={onCancel} />}
     </section>
   )

@@ -21,9 +21,10 @@ export function useSetlistDrag({ revision, disabled, move }) {
     const bounce = Math.max(-5, Math.min(5, distance * -.13))
     settle.current = row.animate?.([
       { transform: `translateY(${distance}px) scale(1.018)` },
-      { transform: `translateY(${bounce}px) scale(.993)`, offset: .73, easing: 'ease-out' },
+      { transform: `translateY(${bounce}px) scale(1.008, .96)`, offset: .6, easing: 'ease-out' },
+      { transform: 'scale(.997, 1.012)', offset: .82, easing: 'ease-out' },
       { transform: 'none' },
-    ], { duration: 230, easing: 'ease-out' })
+    ], { duration: 300, easing: 'ease-out' })
     return () => settle.current?.cancel()
   }, [drag])
 

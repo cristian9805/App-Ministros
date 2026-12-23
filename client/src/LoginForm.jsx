@@ -1,8 +1,11 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { login } from './api.js'
+import { dismissWithMotion } from './motion.js'
 import PasswordField from './PasswordField.jsx'
 
 export default function LoginForm({ onLogin, onCreateAccount }) {
+  const panel = useRef(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
 
@@ -13,7 +16,10 @@ export default function LoginForm({ onLogin, onCreateAccount }) {
     setError('')
 
     try {
-      onLogin(await login(fields.get('username'), fields.get('password')))
+      const session = await login(fields.get('username'), fields.get('password'))
+      // El panel se retira antes de que el logo tome la pantalla.
+      dismissWithMotion(panel.current, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-10px) scale(.98)' }],
+        () => flushSync(() => onLogin(session)))
     } catch (error) {
       setError(error.message)
       setPending(false)
@@ -21,7 +27,7 @@ export default function LoginForm({ onLogin, onCreateAccount }) {
   }
 
   return (
-    <section className="panel login-panel" aria-labelledby="login-title">
+    <section ref={panel} className="panel login-panel" aria-labelledby="login-title">
       <h1 id="login-title">Iniciar sesión</h1>
       <form className="login-form" onSubmit={submit}>
         <label>

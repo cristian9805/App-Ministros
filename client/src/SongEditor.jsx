@@ -1,15 +1,23 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { getSong, importSongDocument, previewSong, saveImportedSong, saveSong } from './api.js'
+import { getSong, importSongDocument, previewSong, saveNewSong, saveSong } from './api.js'
 import CapoSelect from './CapoSelect.jsx'
 import ChordAlignment from './ChordAlignment.jsx'
 import ChoiceGrid from './ChoiceGrid.jsx'
 import IconButton from './IconButton.jsx'
+import { dismissDialog } from './motion.js'
 import SongSheet from './SongSheet.jsx'
 import { formatSongKey, toSharpTone } from './song-key.js'
 
 const alignedHeader = '#!columnas\n'
 const sourceLimit = 48_000
 const modes = [['major', 'Mayor'], ['minor', 'Menor']]
+const blankSong = { title: '', artist: '', externalUrl: '', tone: '', mode: 'major', source: '' }
+
+function createSongId() {
+  // randomUUID exige HTTPS. getRandomValues también funciona al probar desde la red local.
+  const hex = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/u, '$1-$2-$3-$4-$5')
+}
 
 export default function SongEditor({ id, tones, onClose, onSessionChange, onImportSaved }) {
   const [song, setSong] = useState(null)
@@ -20,7 +28,11 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [sourceExpanded, setSourceExpanded] = useState(false)
+  const [dirty, setDirty] = useState(false)
+  // El mismo ID en cada intento evita duplicar la canción si se repite el guardado.
+  const [newSongId] = useState(createSongId)
   const dialog = useRef(null)
+  const discardDialog = useRef(null)
   const originalFile = useRef(null)
   const editorScroll = useRef(null)
   const aligned = song?.source.startsWith(alignedHeader)
@@ -36,6 +48,12 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
     dialog.current.scrollTop = editorScroll.current
     editorScroll.current = null
   }, [sourceExpanded])
+
+  function requestClose() {
+    if (pending) return
+    if (!dirty) onClose()
+    else if (!discardDialog.current.open) discardDialog.current.showModal()
+  }
 
   function toggleSourceView() {
     if (!sourceExpanded) editorScroll.current = dialog.current.scrollTop
@@ -82,8 +100,9 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
       }
       // Conserva el archivo original en memoria durante la edición para poder releer la imagen.
       const image = format === 'png' || format === 'jpg' ? { file, format } : null
-      setDocument({ id: draft.importId, name: file.name, chordCount: draft.chordCount, notice: draft.importNotice, image })
+      setDocument({ name: file.name, chordCount: draft.chordCount, notice: draft.importNotice, image })
       setSong(imported)
+      setDirty(true)
       setPreview(null)
       setEditableRows([])
       if (draft.importNotice && imported.tone) await loadPreview(imported)
@@ -98,6 +117,7 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
 
   function updateSong(fields) {
     setSong((previous) => ({ ...previous, ...fields }))
+    setDirty(true)
     setPreview(null)
     setError('')
   }
@@ -127,6 +147,7 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
       return false
     }
     setSong({ ...song, source: alignedHeader + content })
+    setDirty(true)
     setEditableRows((rows) => rows.map((row) => row.index === index ? { ...row, notes: moved.notes } : row))
     setPreview(null)
     setError('')
@@ -148,7 +169,7 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
       } else {
         if (id) await saveSong(id, song)
         else {
-          const saved = await saveImportedSong(document.id, song)
+          const saved = await saveNewSong(newSongId, song)
           if (!Array.isArray(saved?.setlist?.songIds) || !Array.isArray(saved?.repertoire)) {
             throw new Error('El servidor guardó la canción, pero no confirmó la lista. Reinicia Iniciar-Ministros.cmd y vuelve a abrir la app.')
           }
@@ -174,12 +195,19 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
       onCancel={(event) => {
         event.preventDefault()
         if (sourceExpanded) setSourceExpanded(false)
-        else if (!pending) onClose()
+        else requestClose()
+      }}
+      onClose={(event) => {
+        // El navegador puede cerrar la ventana sin avisar si se repite Esc. Vuelve a mostrarla con los cambios.
+        const element = event.currentTarget
+        if (event.target !== element || !element.isConnected || element.open) return
+        element.showModal()
+        requestClose()
       }}
     >
       <div className="panel-header">
-        <h2 id="editor-title">{id ? 'Editar canción' : 'Importar canción'}</h2>
-        <button className="button button-quiet" onClick={onClose} disabled={pending}>Cerrar</button>
+        <h2 id="editor-title">{id ? 'Editar canción' : 'Añadir canción'}</h2>
+        <button className="button button-quiet" onClick={requestClose} disabled={pending}>Cerrar</button>
       </div>
       {(!id || song) && (
         <div className="editor-form import-file">
@@ -208,6 +236,12 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
             )}
           </div>
           {document?.notice && !reading && <p className="meta">{document.notice}</p>}
+          {!song && (
+            <button type="button" className="button button-quiet" disabled={pending} onClick={() => {
+              setError('')
+              setSong(blankSong)
+            }}>Escribir la canción</button>
+          )}
           {!document && !reading && <p className="meta">Si Gemini está configurado, las imágenes se envían a Google para la lectura.</p>}
         </div>
       )}
@@ -262,6 +296,20 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
       ) : (id || error) && (
         <p className={`editor-loading${error ? ' error' : ''}`} role={error ? 'alert' : 'status'}>{error || 'Cargando canción…'}</p>
       )}
+      <dialog ref={discardDialog} className="remove-dialog" aria-labelledby="discard-song-title" aria-describedby="discard-song-message"
+        onCancel={(event) => {
+          event.preventDefault()
+          event.stopPropagation()
+          dismissDialog(discardDialog.current)
+        }}
+        onClose={(event) => event.stopPropagation()}>
+        <h2 id="discard-song-title">¿Descartar los cambios?</h2>
+        <p id="discard-song-message">Lo que escribiste o importaste en esta canción todavía no se ha guardado.</p>
+        <div className="editor-actions">
+          <button type="button" className="button button-quiet" onClick={() => dismissDialog(discardDialog.current)} autoFocus>Seguir editando</button>
+          <button type="button" className="button button-danger" onClick={onClose}>Descartar</button>
+        </div>
+      </dialog>
     </dialog>
   )
 }

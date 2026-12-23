@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseEnv, promisify } from 'node:util';
-import { alignedHeader, alignImportedChords, imageColumnText, expandTabs, isTone, normalizeImportedRows, normalizeNoteNotation, parseAlignedChart } from './chords.js';
+import { alignedHeader, alignImportedChords, imageColumnText, expandTabs, isChordRow, isTone, normalizeImportedRows, normalizeNoteNotation, parseAlignedChart } from './chords.js';
 import { recognizeGeminiImage } from './gemini-song-image.js';
+import { alignScanToImage } from './image-alignment.js';
 
 export const importLimit = 10 * 1024 * 1024;
 export const sourceLimit = 48_000;
@@ -128,14 +129,26 @@ export function makeGeminiDraft(scan) {
   return bodyRows.length === 1 && bodyRows[0].length > 120 ? null : draft;
 }
 
-export async function readGeminiDraft(file, format, apiKey) {
+function uncertain(draft) {
+  return draft.source.includes('[?]') ? ' [?] indica un fragmento ilegible en la imagen.' : '';
+}
+
+export async function readGeminiDraft(file, format, apiKey, imagePixels) {
   // Ambos intentos comparten el presupuesto. Si el primero sirve, el segundo coteja ese borrador con la imagen.
   const budget = AbortSignal.timeout(50_000);
   const recognize = (preliminary) => recognizeGeminiImage(file, format, apiKey, preliminary,
     AbortSignal.any([budget, AbortSignal.timeout(35_000)])).catch(() => null);
-  const first = await recognize();
+  const measure = async (scan) => {
+    const image = scan && await imagePixels;
+    return image ? alignScanToImage(scan, image, isChordRow) : { scan, verified: false, aligned: 0 };
+  };
+  const { scan: first, ...firstMeasure } = await measure(await recognize());
   const initial = first && makeGeminiDraft(first);
-  const second = await recognize(initial ? first : undefined);
+  // Si cada palabra ocupa en la imagen el ancho esperado, no hace falta gastar tiempo en otra lectura.
+  if (initial && firstMeasure.verified) {
+    return { draft: initial, aligned: true, notice: 'Las posiciones de los acordes se midieron en la imagen.' + uncertain(initial) };
+  }
+  const { scan: second, ...secondMeasure } = await measure(await recognize(initial ? first : undefined));
   const reviewed = second && makeGeminiDraft(second);
   // Una revisión parcial no debe sustituir una lectura que reconoció más acordes.
   const lostColumn = initial && first.rightChart && !second?.rightChart;
@@ -147,8 +160,9 @@ export async function readGeminiDraft(file, format, apiKey) {
   if (accepted && initial) notice = 'Gemini comprobó la transcripción con una segunda lectura.';
   else if (reviewed && lostColumn) notice = 'Se conservó la primera lectura de Gemini para mantener el orden de las columnas.';
   else if (reviewed && initial) notice = 'Se conservó la primera lectura de Gemini porque la revisión detectó menos acordes. Comprueba su posición en la vista previa.';
-  const uncertainty = draft.source.includes('[?]') ? ' [?] indica un fragmento ilegible en la imagen.' : '';
-  return { draft, notice: notice + uncertainty };
+  const aligned = (accepted ? secondMeasure : firstMeasure).aligned > 0;
+  if (aligned) notice += ' Las posiciones de los acordes se midieron en la imagen.';
+  return { draft, aligned, notice: notice + uncertain(draft) };
 }
 
 export async function readSongDocument(file, format) {
@@ -159,15 +173,28 @@ export async function readSongDocument(file, format) {
   const temporary = await mkdtemp(join(tmpdir(), 'ministros-import-'));
   // Un directorio exclusivo evita mezclar archivos de solicitudes simultáneas.
   const path = join(temporary, `cancion.${format}`);
+  const pixelsPath = join(temporary, 'pixeles.bin');
+  const stop = new AbortController();
+  const running = [];
   try {
     await writeFile(path, file, { flag: 'wx' });
     const powershell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const image = format === 'png' || format === 'jpg';
-    const read = async () => {
-      const { stdout } = await execute(powershell, [
+    const runReader = (options) => {
+      const child = execute(powershell, [
         '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', reader, '-Path', path, '-Format', format,
-        ...(image ? ['-Geometry'] : []),
-      ], { windowsHide: true, timeout: 45_000, maxBuffer: image ? 4_000_000 : 512_000 });
+        ...options,
+      ], { windowsHide: true, timeout: 45_000, maxBuffer: image ? 4_000_000 : 512_000, signal: stop.signal });
+      running.push(child);
+      return child;
+    };
+    const readPixels = async () => {
+      const { stdout } = await runReader(['-PixelsPath', pixelsPath]);
+      const [width, height] = stdout.trim().split(' ').map(Number);
+      return { width, height, pixels: await readFile(pixelsPath) };
+    };
+    const read = async () => {
+      const { stdout } = await runReader(image ? ['-Geometry'] : []);
       return image ? imageColumnText(JSON.parse(stdout.replace(/^\uFEFF/u, '')).rows) : stdout;
     };
     try {
@@ -181,17 +208,20 @@ export async function readSongDocument(file, format) {
           // El OCR local conserva posiciones en píxeles y puede trabajar mientras responde Gemini.
           imageReading = read();
           imageReading.catch(() => {});
-          const result = await readGeminiDraft(file, format, apiKey);
+          const result = await readGeminiDraft(file, format, apiKey, readPixels().catch(() => null));
           draft = result?.draft;
           if (draft) {
             importNotice = result.notice;
+          }
+          // El OCR solo hace falta si no se pudo medir la imagen o faltan el título o el artista.
+          if (draft && (!result.aligned || !draft.title || !draft.artist)) {
             const text = await imageReading.catch(() => '');
             const lines = text.split(/\r\n?|\n/u);
             const { metadata, start } = imageHeader(lines);
             draft.title ||= metadata.title ?? '';
             draft.artist ||= metadata.artist ?? '';
             const local = makeImportDraft(lines.slice(start).join('\n'), metadata, { repairOcr: true });
-            if (local.chordCount) {
+            if (!result.aligned && local.chordCount) {
               const aligned = alignImportedChords(draft.source, local.source, { preserveImageColumns: true });
               if (aligned !== draft.source && aligned.length <= sourceLimit + alignedHeader.length) {
                 draft.source = aligned;
@@ -226,8 +256,10 @@ export async function readSongDocument(file, format) {
       throw new Error('No se pudo leer el archivo. Comprueba que abra correctamente y que no tenga contraseña.');
     }
   } finally {
-    await rm(path, { force: true });
-    await rmdir(temporary);
+    // Cierra los lectores pendientes antes de borrar los archivos que usan.
+    stop.abort();
+    await Promise.allSettled(running);
+    await rm(temporary, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 }
 

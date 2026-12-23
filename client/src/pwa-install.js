@@ -52,6 +52,14 @@ export function rememberInstallHandoff(userId, status) {
   }
 }
 
+export function clearInstallHandoff(userId) {
+  try {
+    sessionStorage.removeItem(`ministros.install-handoff.${userId}`)
+  } catch {
+    // Sin almacenamiento tampoco hay una decisión guardada.
+  }
+}
+
 export async function requestInstallation() {
   if (!installPrompt) return 'unavailable'
   const event = installPrompt

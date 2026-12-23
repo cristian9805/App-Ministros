@@ -109,8 +109,8 @@ export function importSongDocument(file, format) {
   })
 }
 
-export function saveImportedSong(importId, song) {
-  return post(`/api/repertoire/imports/${importId}`, song)
+export function saveNewSong(id, song) {
+  return post(`/api/repertoire/imports/${id}`, song)
 }
 
 export function previewSong(song, rescan = false) {

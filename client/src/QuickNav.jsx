@@ -32,11 +32,12 @@ export default function QuickNav({ view, onNavigate, unreadCount }) {
     previousUnreadCount.current = unreadCount
     if (!increased || !motionAllowed()) return
     const pulse = unreadBadge.current?.animate?.([
-      { transform: 'scale(1)' },
-      { transform: 'scale(1.24)', offset: .44 },
-      { transform: 'scale(.93)', offset: .75 },
-      { transform: 'scale(1)' },
-    ], { duration: 240, easing: 'ease-out' })
+      { transform: 'none' },
+      { transform: 'scale(1.3, .86)', offset: .3 },
+      { transform: 'scale(.9, 1.2)', offset: .6 },
+      { transform: 'scale(1.05, .96)', offset: .82 },
+      { transform: 'none' },
+    ], { duration: 360, easing: 'ease-out' })
     return () => pulse?.cancel()
   }, [unreadCount])
 

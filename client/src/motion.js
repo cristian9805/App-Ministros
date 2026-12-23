@@ -25,7 +25,7 @@ export function dismissWithMotion(element, keyframes, close) {
   }
 }
 
-export function dismissDialog(element, onClosed, destination = 'translateY(6px) scale(.99)') {
+export function dismissDialog(element, onClosed, destination = 'translateY(10px) scale(1.015, .94)') {
   if (!element?.open || element.hasAttribute('data-dismissing')) return
   const { opacity, transform } = getComputedStyle(element)
   dismissWithMotion(element, [{ opacity, transform }, { opacity: 0, transform: destination }], () => {

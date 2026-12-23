@@ -75,16 +75,11 @@ a.calendar-action { display: inline-flex; align-items: center; text-decoration: 
 
 @media (prefers-reduced-motion: no-preference) {
   .event-list > .event-card, .event-empty {
-    animation: event-arrive 380ms cubic-bezier(.22, .7, .3, 1) backwards;
+    animation: stretch-enter 400ms ease-out backwards;
   }
   .event-list > .event-card:nth-child(n + 2), .event-history .event-list > .event-card { animation-delay: 45ms; }
   .event-list > .event-card:nth-child(n + 3) { animation-delay: 90ms; }
   .event-list > .event-card:nth-child(n + 4) { animation-delay: 130ms; }
-}
-
-@keyframes event-arrive {
-  from { opacity: 0; transform: translateY(12px); }
-  to { opacity: 1; transform: translateY(0); }
 }
 
 .event-editor .event-options { gap: .45rem; }

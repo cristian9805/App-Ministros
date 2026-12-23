@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import BrandMark from './BrandMark.jsx'
-import { isInstalled, isRunningInstalled, readInstallHandoff, rememberInstallHandoff, requestInstallation,
+import { clearInstallHandoff, isInstalled, isRunningInstalled, readInstallHandoff, rememberInstallHandoff, requestInstallation,
   subscribeToInstallation } from './pwa-install.js'
 
 export default function RegistrationWelcome({ user, onContinue }) {
@@ -34,20 +34,28 @@ export default function RegistrationWelcome({ user, onContinue }) {
     }
   }
 
+  function continueInBrowser() {
+    clearInstallHandoff(user.id)
+    onContinue()
+  }
+
   return (
     <section className="registration-welcome" aria-labelledby="welcome-title">
       <BrandMark className="welcome-mark" label="Ministros" />
       <h1 id="welcome-title">¡Te damos la bienvenida, {user.name}!</h1>
       <p>Que Dios bendiga tus dones y renueve tu alegría al servir. Que cada detalle que hagas con amor sea una forma de adorarle.</p>
-      {(runningInstalled || showInstallButton) && <div className="welcome-actions">
+      <div className="welcome-actions">
         {runningInstalled ? (
           <button type="button" className="button welcome-action" onClick={onContinue}>Continuar</button>
-        ) : (
-          <button type="button" className="button welcome-action" disabled={installing} onClick={install}>
+        ) : <>
+          {showInstallButton && <button type="button" className="button welcome-action" disabled={installing} onClick={install}>
             {installing ? 'Abriendo instalación…' : 'Instalar app'}
+          </button>}
+          <button type="button" className="button button-quiet" disabled={installing} onClick={continueInBrowser}>
+            Continuar en el navegador
           </button>
-        )}
-      </div>}
+        </>}
+      </div>
       {showInstructions && <p className="welcome-install-help" role="status">
         Cuando termine la instalación, abre <strong>Ministros</strong> desde su icono para continuar.
       </p>}

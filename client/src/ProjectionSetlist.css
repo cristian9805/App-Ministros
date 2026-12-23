@@ -70,9 +70,12 @@
 .projection-setlist-song.setlist-selected { opacity: 1; color: var(--text); }
 
 @media (prefers-reduced-motion: no-preference) {
-  .projection-setlist[open] { animation: projection-setlist-enter 220ms cubic-bezier(.2, .8, .25, 1); }
+  .projection-setlist[open] { transform-origin: right; animation: projection-setlist-enter 340ms ease-out; }
   .projection-setlist[open]::backdrop { animation: dialog-scrim-enter 180ms ease-out; }
 }
 @keyframes projection-setlist-enter {
   from { transform: translateX(100%); }
+  58% { transform: scaleX(1.025); }
+  80% { transform: scaleX(.994); }
+  to { transform: none; }
 }

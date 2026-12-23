@@ -1,9 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import BackToTop from './BackToTop.jsx'
 import IconButton from './IconButton.jsx'
 import { dismissDialog, isDialogBackdropClick, motionAllowed } from './motion.js'
 import PageHeading from './PageHeading.jsx'
 import { formatSongKey } from './song-key.js'
 import { filterSongIds, songSearchTerms } from './song-search.js'
+import SavedSongs from './SavedSongs.jsx'
 import SongDetails from './SongDetails.jsx'
 import { useSetlistDrag } from './useSetlistDrag.js'
 
@@ -13,6 +15,7 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
   const [removal, setRemoval] = useState(null)
   const [details, setDetails] = useState(null)
   const [songActions, setSongActions] = useState(null)
+  const [showSaved, setShowSaved] = useState(false)
   const [query, setQuery] = useState('')
   const [showKeyFilter, setShowKeyFilter] = useState(false)
   const [keyFilter, setKeyFilter] = useState('')
@@ -43,6 +46,9 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
     return formatSongKey(tone, mode)
   }))
   if (keyFilter) availableKeys.add(keyFilter)
+  // El repertorio completo solo llega al coordinador. Estas canciones están guardadas fuera de la lista.
+  const listedIds = new Set(orderedIds)
+  const savedSongs = readOnly ? [] : repertoire.filter(({ id }) => !listedIds.has(id))
   const songKeys = [...availableKeys].sort((first, second) => first.localeCompare(second, 'es'))
   // Los contadores reflejan las listas completas. Los filtros solo cambian las tarjetas visibles.
   const favoriteSongIds = songIds.filter((id) => favorites.has(id))
@@ -98,10 +104,12 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
     if (icon?.animate && motionAllowed()) {
       icon.getAnimations().forEach((animation) => animation.cancel())
       icon.animate([
-        { transform: 'scale(1)' },
-        { transform: added ? 'scale(1.28)' : 'scale(.82)', offset: .4 },
-        { transform: 'scale(1)' },
-      ], { duration: added ? 290 : 210, easing: 'ease-out' })
+        { transform: 'none' },
+        { transform: added ? 'scale(1.24, .82)' : 'scale(1.1, .84)', offset: .28 },
+        { transform: added ? 'scale(.94, 1.26)' : 'scale(.97, 1.05)', offset: .58 },
+        { transform: added ? 'scale(1.06, .95)' : 'none', offset: .82 },
+        { transform: 'none' },
+      ], { duration: added ? 400 : 260, easing: 'ease-out' })
     }
     try {
       localStorage.setItem(favoritesKey, JSON.stringify([...updated]))
@@ -252,7 +260,14 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
         </ol>
       ) : <p className="setlist-empty" role="status">{favoritesOnly && !sectionIds.length ? 'Todavía no tienes favoritas en la lista del servicio.'
         : filtering ? 'No hay canciones que coincidan.'
-        : readOnly ? 'Todavía no hay canciones en la lista del servicio.' : 'Importa una canción para preparar el servicio.'}</p>}
+        : readOnly ? 'Todavía no hay canciones en la lista del servicio.' : 'Añade una canción para preparar el servicio.'}</p>}
+      {savedSongs.length > 0 && (
+        <button type="button" className="button button-quiet" aria-haspopup="dialog" disabled={busy}
+          onClick={() => setShowSaved(true)}>Canciones guardadas ({savedSongs.length})</button>
+      )}
+      {!drag && <BackToTop label="Volver al inicio de las canciones" />}
+      {showSaved && <SavedSongs songs={savedSongs} disabled={busy} onAdd={(id) => update([...orderedIds, id])}
+        onClose={() => setShowSaved(false)} />}
       {details && <SongDetails key={details.id} id={details.id} title={details.title}
         onClose={() => setDetails(null)} onSessionChange={onSessionChange} />}
       {songActions && (
@@ -286,7 +301,7 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
         <dialog ref={confirmation} className="remove-dialog" aria-labelledby="remove-song-title" aria-describedby="remove-song-message"
           onCancel={(event) => { event.preventDefault(); cancelRemoval() }}>
           <h2 id="remove-song-title">Quitar canción</h2>
-          <p id="remove-song-message">¿Deseas quitar «{removal.title}» de la lista del servicio?</p>
+          <p id="remove-song-message">¿Deseas quitar «{removal.title}» de la lista del servicio? Podrás volver a agregarla desde Canciones guardadas.</p>
           <div className="editor-actions">
             <button type="button" className="button button-quiet" onClick={cancelRemoval}>Cancelar</button>
             <button type="button" className="button button-danger" disabled={!canRemove} onClick={confirmRemoval}>Quitar</button>

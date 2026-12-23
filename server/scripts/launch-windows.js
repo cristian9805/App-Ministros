@@ -1,38 +1,46 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { privatePilotDatabase } from '../src/database.js';
+import { updateClientBuild } from './client-build.js';
+import { openTailscaleChannel } from './tailscale-channel.js';
 
 const port = 3010;
 const target = `http://127.0.0.1:${port}`;
 const project = new URL('../../', import.meta.url);
-// La interfaz de Windows ayuda a conectar Tailscale. La CLI consulta su estado y maneja Funnel.
-const tailscaleDirectory = join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Tailscale');
-const installedTailscale = join(tailscaleDirectory, 'tailscale.exe');
-const tailscaleGui = join(tailscaleDirectory, 'tailscale-ipn.exe');
-const tailscale = existsSync(installedTailscale) ? installedTailscale : 'tailscale.exe';
+const execute = promisify(execFile);
+// La interfaz de Windows ayuda a conectar Tailscale. Un asistente elevado consulta su estado y maneja Funnel.
+const tailscaleGui = join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Tailscale', 'tailscale-ipn.exe');
 
 let app;
-let funnel;
+let tailscale;
 let stopping = false;
 
 // Se cierran los procesos de esta ejecución. Tailscale puede seguir conectado en Windows.
 function stop() {
   if (stopping) return;
   stopping = true;
-  funnel?.kill();
+  tailscale?.close();
   app?.kill();
 }
 
-function tailscaleStatus(...args) {
-  const result = spawnSync(tailscale, args, { encoding: 'utf8', windowsHide: true, timeout: 8000 });
-  if (result.status !== 0) {
-    const detail = result.stderr?.trim() || result.error?.message;
-    throw new Error(`No se pudo consultar Tailscale. Comprueba que esté conectado. Si Windows deniega el acceso, ejecuta el lanzador como administrador.\n${detail ?? ''}`);
-  }
-  return JSON.parse(result.stdout);
+// Windows pide permiso solo para el asistente. El servidor hereda los permisos normales de esta ventana.
+async function startElevatedHelper(port, token) {
+  const quote = (value) => `'${value.replaceAll("'", "''")}'`;
+  const helper = fileURLToPath(new URL('./tailscale-helper.js', import.meta.url));
+  const command = `Start-Process -FilePath ${quote(process.execPath)} -ArgumentList ${quote(`"${helper}" ${port} ${token}`)} ` +
+    '-Verb RunAs -WindowStyle Hidden -ErrorAction Stop';
+  await execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { windowsHide: true }).catch(() => {
+    throw new Error('Tailscale necesita el permiso de administrador. Vuelve a abrir el lanzador y acepta el aviso de Windows.');
+  });
+}
+
+// fltmc solo responde a un administrador.
+function isElevated() {
+  return spawnSync('fltmc.exe', [], { stdio: 'ignore', windowsHide: true }).status === 0;
 }
 
 async function health() {
@@ -41,7 +49,7 @@ async function health() {
 }
 
 async function connectTailscale() {
-  let state = tailscaleStatus('status', '--json');
+  let state = await tailscale.request('status');
   if (state.BackendState === 'Running') return state;
   if (!existsSync(tailscaleGui)) throw new Error(`Abre Tailscale en Windows. No se encontró ${tailscaleGui}.`);
 
@@ -57,20 +65,47 @@ async function connectTailscale() {
     await delay(1000);
     if (stopping) return;
     if (launchError) throw new Error(`No se pudo abrir Tailscale: ${launchError.message}`);
-    state = tailscaleStatus('status', '--json');
+    state = await tailscale.request('status');
     if (state.BackendState === 'Running') return state;
   }
   if (!stopping) throw new Error('Tailscale no se conectó. Conéctalo desde su icono y vuelve a abrir el lanzador.');
 }
 
+// Si la compilación falla, el equipo sigue usando la última versión que funcionó.
+async function prepareClient() {
+  console.log('Buscando cambios en la app. Si los hay, se compilan antes de abrir.');
+  try {
+    const updated = await updateClientBuild(fileURLToPath(project));
+    console.log(updated ? 'La app se actualizó con los últimos cambios.' : 'La app ya estaba al día.');
+  } catch (error) {
+    if (stopping) return;
+    console.error(`No se pudieron compilar los últimos cambios. Se abrirá la versión anterior.\n${error.stderr?.trim() || error.message}`);
+  }
+  if (!existsSync(new URL('client/dist/index.html', project))) {
+    throw new Error('No hay una versión compilada de la app. Ejecuta npm run pilot:build en server.');
+  }
+}
+
 async function launch() {
-  // El lanzador reutiliza la base existente y comprueba que el frontend esté compilado.
+  // El lanzador reutiliza la base existente.
   if (!existsSync(privatePilotDatabase)) {
     throw new Error(`No se encontró la base del piloto en:\n${privatePilotDatabase}\nAbre Iniciar-Ministros.cmd desde la carpeta del proyecto que usaste para el piloto.`);
   }
-  if (!existsSync(new URL('client/dist/index.html', project))) {
-    throw new Error('Compila primero la app con npm run pilot:build en server.');
+
+  if (isElevated()) {
+    console.warn('Esta ventana tiene permisos de administrador y el servidor también los tendrá. Para evitarlo, abre Iniciar-Ministros.cmd con doble clic.');
   }
+  console.log('Acepta el aviso de Windows para que el lanzador pueda controlar Tailscale.');
+  tailscale = await openTailscaleChannel(startElevatedHelper, {
+    onOutput: (text) => process.stdout.write(text),
+    onClose() {
+      if (stopping) return;
+      console.error('Se cerró el control de Tailscale. Se está cerrando la app.');
+      process.exitCode = 1;
+      stop();
+    },
+  });
+  if (stopping) return tailscale.close();
 
   const state = await connectTailscale();
   if (stopping) return;
@@ -80,12 +115,16 @@ async function launch() {
   }
 
   // Se comprueba tanto la configuración persistente como la activa en primer plano.
-  const config = tailscaleStatus('serve', 'status', '--json');
+  const config = await tailscale.request('serve-status');
   const publishing = (settings) => Boolean(settings?.TCP?.['443'] || settings?.Web?.[`${hostname}:443`]);
   if (publishing(config) || Object.values(config?.Foreground ?? {}).some(publishing)) {
     throw new Error('Ya hay un Serve o Funnel activo en el puerto HTTPS 443. Detén ese comando antes de abrir el lanzador.');
   }
   if (await health().catch(() => null)) throw new Error('Ya hay un servidor en el puerto 3010. Detén el arranque anterior.');
+
+  // Se compila cuando ya se sabe que no hay otro servidor usando la versión publicada.
+  await prepareClient();
+  if (stopping) return;
 
   const origin = `https://${hostname}`;
   app = spawn(process.execPath, [fileURLToPath(new URL('./start-private-pilot.js', import.meta.url)), origin], {
@@ -117,23 +156,24 @@ async function launch() {
   if (!ready) throw new Error('La app no respondió en el puerto 3010.');
 
   console.log('Pulsa Ctrl+C al terminar para detener la app y el enlace.');
-  // El proceso de Funnel permanece en primer plano durante el uso del lanzador.
-  funnel = spawn(tailscale, ['funnel', target], { stdio: 'inherit' });
-  funnel.once('error', (error) => {
-    console.error(error.message);
-    process.exitCode = 1;
-    stop();
-  });
-  funnel.once('exit', (code) => {
-    if (stopping) return;
-    if (code !== 0) process.exitCode = 1;
-    stop();
-  });
+  // Funnel permanece abierto en el asistente durante el uso del lanzador. Esta espera termina cuando se cierra.
+  const code = await tailscale.request('funnel');
+  if (stopping) return;
+  if (code !== 0) process.exitCode = 1;
+  stop();
 }
 
-process.on('SIGINT', stop);
-process.on('SIGBREAK', stop);
+function interrupt() {
+  stop();
+  // Mientras Windows espera la respuesta al permiso todavía no hay procesos que cerrar.
+  if (!tailscale) process.exit();
+}
+
+process.on('SIGINT', interrupt);
+process.on('SIGBREAK', interrupt);
 launch().catch((error) => {
+  // Al detener el lanzador, el canal se cierra con solicitudes en curso.
+  if (stopping) return;
   console.error(error.message);
   process.exitCode = 1;
   stop();

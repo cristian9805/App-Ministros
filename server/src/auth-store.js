@@ -5,9 +5,11 @@ const deriveKey = promisify(scrypt);
 const scryptOptions = { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
 // Un usuario inexistente también pasa por scrypt para evitar distinguirlo por el tiempo de respuesta.
 const dummySalt = randomBytes(16).toString('hex');
+// La sesión vence tras ocho horas sin uso. Cada consulta la extiende, como máximo una vez por hora.
 export const sessionSeconds = 8 * 60 * 60;
+const renewalSeconds = 60 * 60;
 export const primaryAdministratorId = 'cristian';
-function loginKey(name) {
+export function loginKey(name) {
   return name.normalize('NFKC').trim().toLowerCase();
 }
 
@@ -81,10 +83,12 @@ export function createAuthStore(db) {
   `);
   const saveSession = db.prepare('INSERT INTO sessions VALUES (?, ?, ?)');
   const findSession = db.prepare(`
-    SELECT accounts.id, accounts.name, accounts.role, accounts.is_admin AS isAdmin
+    SELECT accounts.id, accounts.name, accounts.role, accounts.is_admin AS isAdmin,
+      sessions.expires_at AS expiresAt
     FROM sessions JOIN accounts ON accounts.id = sessions.account_id
     WHERE sessions.token_hash = ? AND sessions.expires_at > ? AND accounts.deleted_at IS NULL
   `);
+  const extendSession = db.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?');
   const removeSession = db.prepare('DELETE FROM sessions WHERE token_hash = ?');
   const removeExpired = db.prepare('DELETE FROM sessions WHERE expires_at <= ?');
   const insertMember = db.prepare('INSERT INTO invited_members (account_id, login_name) VALUES (?, ?)');
@@ -117,7 +121,18 @@ export function createAuthStore(db) {
   const markDeleted = db.prepare("UPDATE accounts SET deleted_at = ?, is_admin = 0, name = '', salt = '', password_hash = '', profile_photo = NULL, musical_position = '' WHERE id = ?");
   const removeMember = db.prepare('DELETE FROM invited_members WHERE account_id = ?');
   const removeAccountSessions = db.prepare('DELETE FROM sessions WHERE account_id = ?');
-  const getSession = (token) => token ? findSession.get(hashToken(token), Date.now()) : undefined;
+
+  function getSession(token) {
+    if (!token) return undefined;
+    const now = Date.now();
+    const tokenHash = hashToken(token);
+    const session = findSession.get(tokenHash, now);
+    if (!session) return undefined;
+    const { expiresAt, ...user } = session;
+    const renewed = now + sessionSeconds * 1000;
+    if (renewed - expiresAt >= renewalSeconds * 1000) extendSession.run(renewed, tokenHash);
+    return user;
+  }
 
   function accountTransaction(write) {
     db.exec('BEGIN IMMEDIATE');

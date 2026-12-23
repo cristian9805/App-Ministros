@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$Path,
     [Parameter(Mandatory = $true)][string]$Format,
-    [switch]$Geometry
+    [switch]$Geometry,
+    [string]$PixelsPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -133,6 +134,11 @@ function Read-ImageStream($stream) {
         [Windows.Graphics.Imaging.ColorManagementMode]::DoNotColorManage
     )) ([Windows.Graphics.Imaging.SoftwareBitmap])
     try {
+        if ($PixelsPath) {
+            # El servidor mide las posiciones en los pixeles, sin esperar al reconocimiento de texto.
+            [IO.File]::WriteAllBytes($PixelsPath, (Get-BitmapPixels $bitmap))
+            return "$($bitmap.PixelWidth) $($bitmap.PixelHeight)"
+        }
         $result = Wait-WinRt ($script:ocr.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
         $words = @($result.Lines | ForEach-Object { $_.Words })
         if ($Format -ne 'pdf') {
@@ -222,8 +228,8 @@ function Read-ScannedDocument {
     $language = [Windows.Globalization.Language]::new('es')
     $script:ocr = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($language)
     if (!$script:ocr) { $script:ocr = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages() }
-    if (!$script:ocr) { throw 'Instala un idioma con reconocimiento de texto (OCR) en Windows.' }
-    if ($Format -ne 'pdf') { Add-Type -Path (Join-Path $PSScriptRoot 'chord-image-rows.cs') -ReferencedAssemblies System.Drawing }
+    if (!$script:ocr -and !$PixelsPath) { throw 'Instala un idioma con reconocimiento de texto (OCR) en Windows.' }
+    if ($Format -ne 'pdf' -and !$PixelsPath) { Add-Type -Path (Join-Path $PSScriptRoot 'chord-image-rows.cs') -ReferencedAssemblies System.Drawing }
 
     $inputStream = [Windows.Storage.Streams.InMemoryRandomAccessStream]::new()
     try {

@@ -19,6 +19,7 @@ import ServiceSetlist from './ServiceSetlist.jsx'
 import Settings from './Settings.jsx'
 import SongSheet from './SongSheet.jsx'
 import SongCountdown from './SongCountdown.jsx'
+import StartupScreen from './StartupScreen.jsx'
 import { motionAllowed } from './motion.js'
 import { quickNavIndex } from './navigation.js'
 import { readInstallHandoff, rememberInstallHandoff } from './pwa-install.js'
@@ -32,74 +33,8 @@ const SongEditor = lazy(() => import('./SongEditor.jsx'))
 const ChordLibrary = lazy(() => import('./ChordLibrary.jsx'))
 
 const startupMinimumMs = 2000
+const loginEntranceMs = 1100
 const sessionTimeoutMs = 10000
-
-function StartupScreen({ needsPermission, onPermissionDecision }) {
-  const automaticRequest = useRef(null)
-  const decisionHandled = useRef(false)
-  const [requesting, setRequesting] = useState(false)
-  const [showPermissionButton, setShowPermissionButton] = useState(false)
-  const [permissionMessage, setPermissionMessage] = useState('')
-
-  const handleDecision = useCallback((decision) => {
-    if (decision !== 'granted' && decision !== 'denied') return false
-    if (!decisionHandled.current) {
-      decisionHandled.current = true
-      onPermissionDecision(decision)
-    }
-    return true
-  }, [onPermissionDecision])
-
-  useEffect(() => {
-    if (!needsPermission) return
-    let active = true
-    // El botón solo es necesario si el aviso automático termina sin una decisión.
-    automaticRequest.current ??= Promise.resolve().then(() => Notification.requestPermission())
-    automaticRequest.current.then((decision) => {
-      if (!active) return
-      if (decision === 'denied' && Notification.permission === 'default') setShowPermissionButton(true)
-      else if (!handleDecision(decision)) setShowPermissionButton(true)
-    }, () => {
-      if (!active) return
-      setShowPermissionButton(true)
-    })
-    return () => {
-      active = false
-    }
-  }, [handleDecision, needsPermission])
-
-  async function requestNotifications() {
-    if (requesting) return
-    setRequesting(true)
-    setPermissionMessage('')
-    try {
-      const decision = await Notification.requestPermission()
-      if (!handleDecision(decision)) setPermissionMessage('Vuelve a abrir el aviso y elige si quieres recibir notificaciones.')
-    } catch {
-      setPermissionMessage('No se pudo abrir el permiso. Intenta de nuevo.')
-    } finally {
-      setRequesting(false)
-    }
-  }
-
-  return (
-    <main className="startup-screen" aria-label="Ministros">
-      <div className="startup-content">
-        <BrandMark className="startup-mark" />
-        <h1>Ministros</h1>
-        <div className="startup-indicator" aria-hidden="true"><span /></div>
-        {needsPermission ? (
-          <>
-            {showPermissionButton && <button type="button" className="button button-main" disabled={requesting} onClick={requestNotifications}>
-              Activar notificaciones
-            </button>}
-            <p role="status">{requesting || !showPermissionButton ? 'Esperando tu respuesta…' : permissionMessage}</p>
-          </>
-        ) : <p role="status">Iniciando…</p>}
-      </div>
-    </main>
-  )
-}
 
 function Brand({ showName }) {
   return (
@@ -298,10 +233,10 @@ function LiveApp({ session, onSessionChange }) {
 
     // Solo la navegación anima la vista. Los cambios del servicio en vivo se muestran al instante.
     const transition = layout.current?.animate?.([
-      { opacity: .48, transform: `translate(${direction * 12}px, ${direction ? 0 : 5}px)`, easing: 'ease-out' },
-      { opacity: 1, transform: `translateX(${direction * -1.5}px)`, offset: .79, easing: 'ease-out' },
-      { opacity: 1, transform: 'translateX(0)' },
-    ], 225)
+      { opacity: .48, transform: `translate(${direction * 12}px, ${direction ? 0 : 5}px) scaleX(${direction ? 1.018 : 1})`, easing: 'ease-out' },
+      { opacity: 1, transform: `translateX(${direction * -1.5}px) scaleX(${direction ? .996 : 1})`, offset: .72, easing: 'ease-out' },
+      { opacity: 1, transform: 'none' },
+    ], 260)
 
     return () => transition?.cancel()
   }, [view])
@@ -444,9 +379,12 @@ function LiveApp({ session, onSessionChange }) {
 
 export default function App() {
   const [session, setSession] = useState(undefined)
+  const [startupMs, setStartupMs] = useState(startupMinimumMs)
   const [startupElapsed, setStartupElapsed] = useState(false)
+  const [startupVisible, setStartupVisible] = useState(true)
   const [creating, setCreating] = useState(false)
-  const [showWelcome, setShowWelcome] = useState(false)
+  // null consulta la decisión guardada en la pestaña. Al continuar queda en false.
+  const [showWelcome, setShowWelcome] = useState(null)
   const [pendingNotificationUser, setPendingNotificationUser] = useState(null)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -460,9 +398,10 @@ export default function App() {
 
   useEffect(() => {
     // El tiempo visual de arranque corre en paralelo con la consulta de sesión.
-    const timer = window.setTimeout(() => setStartupElapsed(true), startupMinimumMs)
+    if (startupElapsed) return
+    const timer = window.setTimeout(() => setStartupElapsed(true), startupMs)
     return () => window.clearTimeout(timer)
-  }, [])
+  }, [startupElapsed, startupMs])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -496,6 +435,14 @@ export default function App() {
     loadSignedInSession(session)
   }
 
+  function enterFromLogin(session) {
+    signIn(session)
+    if (!motionAllowed()) return
+    // Al ingresar se repite la entrada del logo, más corta que la del arranque.
+    setStartupMs(loginEntranceMs)
+    setStartupElapsed(false)
+  }
+
   const userId = session?.user.id
   const canUseChat = Boolean(session && (session.invited || session.user.role === 'coordinator'))
   useEffect(() => {
@@ -512,40 +459,48 @@ export default function App() {
     if (decision === 'granted') activateChatNotifications()
   }, [])
   const needsPermission = Boolean(userId && pendingNotificationUser === userId)
-  const welcome = showWelcome || Boolean(userId && readInstallHandoff(userId))
-  if (!startupElapsed || (session === undefined && !error) || needsPermission) {
-    return <StartupScreen needsPermission={needsPermission} onPermissionDecision={finishPermissionSetup} />
-  }
-  if (session && !welcome) return (
-    <MusicalPositionContext value={session.user.position ?? ''}>
-      <LiveApp key={`${session.user.id}:${session.user.role}:${session.user.isAdmin}`}
-        session={session} onSessionChange={setSession} />
-    </MusicalPositionContext>
-  )
+  const welcome = showWelcome ?? Boolean(userId && readInstallHandoff(userId))
+  const starting = !startupElapsed || (session === undefined && !error) || needsPermission
+  if (starting && !startupVisible) setStartupVisible(true)
+  const finishStartup = useCallback(() => setStartupVisible(false), [])
 
+  // La pantalla de arranque sigue montada sobre la app hasta que el logo llega al encabezado.
   return (
     <>
-      <Header />
-      <main className={session && welcome ? 'layout welcome-layout' : 'layout'}>
-        {session && welcome ? (
-          <RegistrationWelcome key={session.user.id} user={session.user} onContinue={() => setShowWelcome(false)} />
-        ) : error ? (
-          <section className="panel login-panel">
-            <h1>Servicio en vivo</h1>
-            <p className="error" role="alert">{error}</p>
-            <button className="button button-main" onClick={retry}>Reintentar</button>
-          </section>
-        ) : creating ? (
-          <RegisterForm onRegister={(newSession) => {
-            rememberInstallHandoff(newSession.user.id, 'pending')
-            setShowWelcome(true)
-            signIn(newSession)
-            activateChatNotifications()
-          }} onBack={() => setCreating(false)} />
-        ) : (
-          <LoginForm onLogin={signIn} onCreateAccount={() => setCreating(true)} />
-        )}
-      </main>
+      {starting ? null : session && !welcome ? (
+        <MusicalPositionContext value={session.user.position ?? ''}>
+          <LiveApp key={`${session.user.id}:${session.user.role}:${session.user.isAdmin}`}
+            session={session} onSessionChange={setSession} />
+        </MusicalPositionContext>
+      ) : (
+        <>
+          <Header />
+          <main className={session && welcome ? 'layout welcome-layout' : 'layout'}>
+            {session && welcome ? (
+              <RegistrationWelcome key={session.user.id} user={session.user} onContinue={() => setShowWelcome(false)} />
+            ) : error ? (
+              <section className="panel login-panel">
+                <h1>Servicio en vivo</h1>
+                <p className="error" role="alert">{error}</p>
+                <button className="button button-main" onClick={retry}>Reintentar</button>
+              </section>
+            ) : creating ? (
+              <RegisterForm onRegister={(newSession) => {
+                rememberInstallHandoff(newSession.user.id, 'pending')
+                setShowWelcome(true)
+                signIn(newSession)
+                activateChatNotifications()
+              }} onBack={() => setCreating(false)} />
+            ) : (
+              <LoginForm onLogin={enterFromLogin} onCreateAccount={() => setCreating(true)} />
+            )}
+          </main>
+        </>
+      )}
+      {(starting || startupVisible) && (
+        <StartupScreen leaving={!starting} onLeft={finishStartup}
+          needsPermission={needsPermission} onPermissionDecision={finishPermissionSetup} />
+      )}
     </>
   )
 }

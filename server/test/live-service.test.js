@@ -1356,3 +1356,108 @@ test('shares a private group chat through live notices and preserves ordered his
     await app.close();
   }
 });
+
+test('extends a session while it is used and ends it after eight idle hours', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  const hour = 60 * 60_000;
+  const db = openDatabase(':memory:');
+  try {
+    const auth = createAuthStore(db);
+    await auth.addAccount({ id: 'ana', name: 'Ana', role: 'musician', password: testPassword });
+    const token = auth.createSession('ana');
+    for (let used = 0; used < 6; used++) {
+      t.mock.timers.tick(5 * hour);
+      assert.deepEqual({ ...auth.getSession(token) }, { id: 'ana', name: 'Ana', role: 'musician', isAdmin: 0 });
+    }
+    t.mock.timers.tick(8 * hour + 1);
+    assert.equal(auth.getSession(token), undefined);
+  } finally {
+    db.close();
+  }
+});
+
+test('keeps the session cookie longer than the server session and renews it when the app opens', async (t) => {
+  const app = await openApp(await fixture(t, [['ana', 'musician']]));
+  t.after(() => app.close());
+  const { cookie } = await app.login('ana');
+  const opened = await app.request('/api/session', undefined, cookie);
+  assert.equal(opened.status, 200);
+  assert.ok(opened.headers.get('set-cookie').startsWith(cookie + ';'));
+  assert.match(opened.headers.get('set-cookie'), /Max-Age=2592000;/);
+  assert.equal((await app.request('/api/session')).headers.get('set-cookie'), null);
+});
+
+test('lets the team sign in together and limits failed attempts by user and device', async (t) => {
+  const names = ['ana', 'daniel', 'eva', 'luis', 'marta', 'cristian'];
+  const app = await openApp(await fixture(t, names.map((name) => [name, 'musician'])));
+  t.after(() => app.close());
+  const signIn = (username, password, address) => fetch(app.url + '/api/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': address },
+    body: JSON.stringify({ username, password }),
+  }).then(({ status }) => status);
+
+  assert.deepEqual(await Promise.all(names.map((name) => signIn(name, testPassword, '10.0.0.1'))), names.map(() => 200));
+  const attempts = await Promise.all(Array.from({ length: 14 }, () => signIn('ana', 'incorrecta', '10.0.0.9')));
+  // Dos verificaciones pueden estar en curso al alcanzar el límite.
+  const rejected = attempts.filter((status) => status === 429).length;
+  assert.ok(rejected >= 3 && rejected <= 4);
+  // Cambiar mayúsculas o inventar un origen anterior no reinicia el límite.
+  assert.equal(await signIn(' ANA ', testPassword, '1.2.3.4, 10.0.0.9'), 429);
+  assert.equal(await signIn('ana', testPassword, '10.0.0.2'), 200);
+  assert.equal(await signIn('daniel', testPassword, '10.0.0.9'), 200);
+});
+
+test('returns a removed song to the setlist with its saved content', async (t) => {
+  const app = await openApp(await fixture(t, [['cristian', 'coordinator']]));
+  t.after(() => app.close());
+  const { cookie } = await app.login('cristian');
+  const stream = states(app, cookie, true);
+  t.after(() => stream.return());
+  const { setlist } = (await stream.next()).value;
+  const [removed, ...rest] = setlist.songIds;
+  const original = await (await app.request('/api/repertoire/songs/' + removed, undefined, cookie)).json();
+
+  assert.equal((await app.request('/api/repertoire/setlist', { songIds: rest, revision: setlist.revision }, cookie)).status, 204);
+  const without = (await stream.next()).value;
+  assert.deepEqual(without.setlist.songIds, rest);
+  // El coordinador recibe las canciones guardadas aunque estén fuera de la lista.
+  assert.ok(without.repertoire.some(({ id }) => id === removed));
+
+  const songIds = [...rest, removed];
+  assert.equal((await app.request('/api/repertoire/setlist', { songIds, revision: without.setlist.revision }, cookie)).status, 204);
+  assert.deepEqual((await stream.next()).value.setlist.songIds, songIds);
+  assert.deepEqual(await (await app.request('/api/repertoire/songs/' + removed, undefined, cookie)).json(), original);
+});
+
+test('saves a written song without a previous import and applies corrections made before a retry', async (t) => {
+  const database = await fixture(t, [['cristian', 'coordinator'], ['ana', 'musician']]);
+  let app = await openApp(database);
+  t.after(() => app.close());
+  const { cookie } = await app.login('cristian');
+  const { cookie: musician } = await app.login('ana');
+  const path = '/api/repertoire/imports/0b7f3c52-6a0e-4c1d-9a57-2f1f0c9d4e11';
+  const song = { title: 'Escrita a mano', artist: '', externalUrl: '', tone: 'G', mode: 'major', source: 'G      D\nCanta al Señor' };
+
+  assert.equal((await app.request(path, song, musician)).status, 403);
+  assert.equal((await app.request(path, { ...song, source: '  ' }, cookie)).status, 422);
+  // El guardado sigue disponible después de reiniciar el servidor con el editor abierto.
+  await app.close();
+  app = await openApp(database);
+  const created = await app.request(path, song, cookie);
+  assert.equal(created.status, 200);
+  const { id, setlist } = await created.json();
+  assert.equal(setlist.songIds.at(-1), id);
+  const read = async () => (await app.request('/api/repertoire/songs/' + id, undefined, cookie)).json();
+  assert.equal((await read()).revision, 1);
+
+  assert.equal((await app.request(path, song, cookie)).status, 200);
+  assert.equal((await read()).revision, 1);
+  const corrected = { ...song, title: 'Título corregido' };
+  const retried = await (await app.request(path, corrected, cookie)).json();
+  assert.deepEqual(retried.setlist, setlist);
+  assert.equal((await read()).title, 'Título corregido');
+  // Una edición posterior no se sobrescribe con un intento anterior.
+  assert.equal((await app.request(path, song, cookie)).status, 409);
+  assert.equal((await read()).title, 'Título corregido');
+});

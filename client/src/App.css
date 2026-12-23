@@ -43,6 +43,35 @@
 }
 .brand-mark span { width: 8%; height: 26%; background: var(--brand-color); border-radius: 999px; }
 .brand-mark span:nth-child(2) { height: 19px; }
+/* Las tres barras se mueven como un ecualizador. El recuadro del logo queda quieto. */
+@media (prefers-reduced-motion: no-preference) {
+  .topbar .brand-mark span { animation: brand-strum 9s .7s linear infinite; }
+  .topbar .brand-mark span:nth-child(2) { --bar-high: 1.3; --bar-low: .6; animation-delay: .8s; }
+  .topbar .brand-mark span:nth-child(3) { animation-delay: .9s; }
+  :is(.startup-mark, .welcome-mark) span {
+    animation:
+      brand-bar-grow .6s .15s cubic-bezier(.3, 1.6, .5, 1) backwards,
+      brand-bar-play .52s .8s ease-in-out infinite alternate;
+  }
+  :is(.startup-mark, .welcome-mark) span:nth-child(2) {
+    --bar-high: .55;
+    animation-delay: .27s, .87s;
+    animation-duration: .6s, .44s;
+  }
+  :is(.startup-mark, .welcome-mark) span:nth-child(3) {
+    animation-delay: .39s, .99s;
+    animation-duration: .6s, .6s;
+  }
+  .welcome-mark span { animation-iteration-count: 1, 6; }
+}
+@keyframes brand-strum {
+  0%, 10%, 100% { transform: none; animation-timing-function: ease-in-out; }
+  2.5% { transform: scaleY(var(--bar-high, 1.7)); animation-timing-function: ease-in-out; }
+  5% { transform: scaleY(var(--bar-low, .7)); animation-timing-function: ease-in-out; }
+  7.5% { transform: scaleY(1.15); animation-timing-function: ease-in-out; }
+}
+@keyframes brand-bar-grow { from { transform: scaleY(0); } }
+@keyframes brand-bar-play { to { transform: scaleY(var(--bar-high, 1.8)); } }
 
 .connection { gap: .45rem; color: var(--muted); font-size: .875rem; font-weight: 650; }
 .connection::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--gold); }
@@ -107,6 +136,7 @@ body:has(.expandable-sheet:fullscreen, .song-sheet-expanded) .song-countdown-glo
 }
 @media (prefers-reduced-motion: no-preference) {
   .song-countdown[data-counting] { animation: song-countdown-pulse 1.6s ease-in-out infinite; }
+  .song-countdown-number > span { display: inline-block; animation: stretch-pop 360ms ease-out; }
 }
 @keyframes song-countdown-pulse {
   0%, 100% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--gold) 12%, transparent); }
@@ -152,7 +182,7 @@ body:has(.expandable-sheet:fullscreen, .song-sheet-expanded) .song-countdown-glo
 .topbar-settings[aria-current] { background: var(--surface-selected); }
 .topbar-settings svg { width: 26px; height: 26px; }
 @media (prefers-reduced-motion: no-preference) {
-  .topbar-settings svg { transition: transform 350ms cubic-bezier(.2, .75, .3, 1); }
+  .topbar-settings svg { transition: transform 420ms cubic-bezier(.3, 1.45, .5, 1); }
   .topbar-settings[aria-current] svg { transform: rotate(135deg); }
 }
 
@@ -391,6 +421,7 @@ body:has(.member-editor-dialog[open]) { overflow: hidden; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .quick-nav-indicator { transition: transform 320ms cubic-bezier(.22, .75, .25, 1); }
+  .quick-nav button[aria-current] svg { transform-origin: bottom; animation: stretch-pop 380ms ease-out; }
 }
 .quick-nav button {
   position: relative;
@@ -477,13 +508,33 @@ body:has(.member-editor-dialog[open]) { overflow: hidden; }
 
 .login-panel { width: min(100%, 28rem); margin: clamp(1rem, 8vh, 4rem) auto; padding: clamp(1.25rem, 4.5vw, 2.25rem); }
 .startup-screen {
+  position: fixed;
+  z-index: 10;
+  inset: 0 auto auto 0;
+  /* La barra de desplazamiento puede aparecer al montar la app y no debe mover el logo. */
+  width: 100vw;
   display: grid;
   place-items: center;
   min-height: 100vh;
   min-height: 100dvh;
   padding: 1.5rem;
   text-align: center;
+}
+.startup-screen::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
   background: radial-gradient(ellipse at 50% 46%, var(--surface-selected), var(--background) 57%);
+}
+.startup-emblem { position: relative; }
+.startup-emblem::before, .startup-emblem::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--accent);
+  border-radius: 25%;
+  opacity: 0;
 }
 .startup-content {
   display: grid;
@@ -526,7 +577,30 @@ body:has(.member-editor-dialog[open]) { overflow: hidden; }
 @media (prefers-reduced-motion: no-preference) {
   .startup-content { animation: startup-enter .45s ease-out both; }
   .startup-indicator span { animation: startup-sweep 1.25s ease-in-out infinite alternate; }
+
+  /* Salida del arranque: el logo emite dos ondas y la app sube por partes mientras viaja al encabezado. */
+  .startup-screen[data-leaving]::before { animation: startup-fade .45s .1s ease-out both; }
+  .startup-screen[data-leaving] .startup-content { animation: none; }
+  .startup-screen[data-leaving] .startup-content > :not(.startup-emblem) { animation: startup-fade .2s ease-out both; }
+  .startup-screen[data-leaving] .startup-emblem::before { animation: startup-wave .42s ease-out; }
+  .startup-screen[data-leaving] .startup-emblem::after { animation: startup-wave .42s .12s ease-out; }
+  #root:has(> [data-leaving]) > .topbar .brand-mark { visibility: hidden; }
+  #root:has(> [data-leaving]) > .topbar :is(.brand-name, .topbar-actions) { animation: startup-fade .3s .35s ease-out reverse both; }
+  #root:has(> [data-leaving]) > .layout:not(.welcome-layout) > :not(.home-view),
+  #root:has(> [data-leaving]) > .layout > .home-view > * {
+    animation: entrance-rise .45s .1s cubic-bezier(.2, .8, .3, 1) backwards;
+  }
+  #root:has(> [data-leaving]) > .layout > .home-view > :nth-child(2) { animation-delay: .17s; }
+  #root:has(> [data-leaving]) > .layout > .home-view > :nth-child(n + 3) { animation-delay: .24s; }
+  #root:has(> [data-leaving]) > .quick-nav { animation: entrance-nav .45s .2s cubic-bezier(.2, .8, .3, 1) backwards; }
 }
+@keyframes startup-fade { to { opacity: 0; } }
+@keyframes startup-wave {
+  from { opacity: .55; }
+  to { opacity: 0; transform: scale(2.3); }
+}
+@keyframes entrance-rise { from { opacity: 0; transform: translateY(26px); } }
+@keyframes entrance-nav { from { transform: translateY(100%); } }
 @keyframes startup-enter { from { opacity: 0; transform: translateY(6px); } }
 @keyframes startup-sweep {
   from { transform: translateX(-69%); }
@@ -568,13 +642,11 @@ body:has(.member-editor-dialog[open]) { overflow: hidden; }
 .welcome-mark span:nth-child(2) { height: 48%; }
 @media (prefers-reduced-motion: no-preference) {
   .registration-welcome { animation: welcome-appear .9s ease-out both; }
-  .welcome-mark { animation: welcome-mark-appear 1.45s ease-out both; }
   .registration-welcome h1 { animation: welcome-appear .95s .25s ease-out both; }
   .registration-welcome h1 + p { animation: welcome-appear 1.1s .5s ease-out both; }
   .welcome-actions { animation: welcome-appear .9s .75s ease-out both; }
 }
 @keyframes welcome-appear { from { opacity: 0; transform: translateY(12px); } }
-@keyframes welcome-mark-appear { from { opacity: 0; transform: scale(.82); } }
 .login-alternative { margin-top: 1rem; }
 .login-link { padding: 0; border: 0; background: transparent; color: var(--accent); font-weight: 650; text-decoration: underline; }
 .login-form, .login-form label { display: grid; }
@@ -654,6 +726,18 @@ body:has(.member-editor-dialog[open]) { overflow: hidden; }
 }
 .setlist-panel { display: grid; gap: 1rem; }
 .setlist-empty { color: var(--muted); }
+.back-to-top {
+  position: fixed;
+  z-index: 2;
+  /* Queda encima de la barra inferior y alineado con el borde derecho del contenido. */
+  inset: auto max(.75rem, env(safe-area-inset-right, 0px), calc((100% - 1080px) / 2))
+    calc(4.6rem + env(safe-area-inset-bottom, 0px)) auto;
+  border-radius: 50%;
+  box-shadow: 0 4px 14px var(--scrim);
+}
+.musician-layout .back-to-top { right: max(.75rem, env(safe-area-inset-right, 0px), calc((100% - 820px) / 2)); }
+/* Deja libre el final de la lista para que el botón no tape la última canción. */
+.layout-with-nav:has(.back-to-top) { padding-bottom: calc(8.5rem + env(safe-area-inset-bottom, 0px)); }
 .view-switch {
   position: relative;
   display: grid;
@@ -669,7 +753,7 @@ body:has(.member-editor-dialog[open]) { overflow: hidden; }
   background: radial-gradient(ellipse, var(--accent) 25%, transparent 70%);
   pointer-events: none;
 }
-.view-switch[data-secondary="true"]::after { transform: translateX(100%); }
+.view-switch[data-secondary="true"]::after { translate: 100% 0; }
 .view-switch-option {
   position: relative;
   min-height: 44px;
@@ -686,9 +770,16 @@ body:has(.member-editor-dialog[open]) { overflow: hidden; }
   color: var(--on-accent);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .view-switch::after { transition: transform 300ms cubic-bezier(.22, .75, .25, 1); }
+  .view-switch::after {
+    transition: translate 300ms cubic-bezier(.22, .75, .25, 1);
+    animation: view-switch-stretch 300ms ease-out;
+  }
+  /* Otro nombre reinicia el estiramiento al cambiar de lado. */
+  .view-switch[data-secondary="true"]::after { animation-name: view-switch-stretch-secondary; }
   .view-switch-option { transition: color 200ms ease; }
 }
+@keyframes view-switch-stretch { 40% { scale: 1.35 1; } 78% { scale: .94 1; } }
+@keyframes view-switch-stretch-secondary { 40% { scale: 1.35 1; } 78% { scale: .94 1; } }
 .setlist-song-search { display: grid; gap: .5rem; }
 .setlist-search-row { display: flex; align-items: center; gap: .5rem; }
 .setlist-search-row input { flex: 1; min-width: 0; }
@@ -1014,10 +1105,11 @@ button.aligned-chord:is(:hover, :focus-visible) { text-decoration: underline; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .button { transition: scale 200ms cubic-bezier(.2, .85, .35, 1.35), background-color 180ms, box-shadow 180ms; }
-  .button:not(:disabled, .choice-grid-trigger, .choice-grid-content button, .setlist-favorite):active { scale: .96; }
-  .setlist-favorite:active svg { scale: .9; }
-  .choice-grid-dialog[open] { animation: confirmation-enter 240ms ease-out; }
+  .button { transition: scale 260ms cubic-bezier(.3, 1.9, .5, 1), background-color 180ms, box-shadow 180ms; }
+  .button:not(:disabled, .choice-grid-trigger, .choice-grid-content button, .setlist-favorite):active { scale: 1.02 .93; transition-duration: 90ms, 180ms, 180ms; }
+  .setlist-favorite:active svg { scale: 1.08 .86; }
+  .back-to-top { transform-origin: bottom; animation: back-to-top-enter 340ms ease-out; }
+  .choice-grid-dialog[open] { animation: stretch-enter 320ms ease-out; }
   .choice-grid-dialog[open]::backdrop { animation: dialog-scrim-enter 200ms ease-out; }
   .setlist-reordering .setlist-entry:not(.setlist-dragging) {
     transition: transform 185ms cubic-bezier(.22, .7, .25, 1);
@@ -1025,20 +1117,30 @@ button.aligned-chord:is(:hover, :focus-visible) { text-decoration: underline; }
   .setlist-reordering .setlist-dragging {
     transform: translateY(var(--setlist-offset, 0px)) scale(1.018);
   }
-  .detail-dialog[open] { animation: detail-enter 210ms cubic-bezier(.16, 1, .3, 1); }
-  .remove-dialog[open], .event-delete-confirmation { animation: confirmation-enter 240ms ease-out; }
+  .detail-dialog[open] { animation: stretch-enter 320ms ease-out; }
+  .remove-dialog[open], .event-delete-confirmation { animation: stretch-enter 320ms ease-out; }
   :is(.detail-dialog, .remove-dialog)[open]::backdrop { animation: dialog-scrim-enter 200ms ease-out; }
   dialog[open][data-dismissing]::backdrop { animation: detail-scrim-exit 170ms ease-in both; }
   .expandable-sheet:is(:fullscreen, .song-sheet-expanded) {
     animation: sheet-expand 280ms cubic-bezier(.16, 1, .3, 1);
   }
 }
-@keyframes detail-enter {
-  from { opacity: 0; transform: translateY(14px); }
+/* Estiramiento compartido: lo que crece a lo alto se angosta, y al revés, sin pasar de unos pocos puntos. */
+@keyframes stretch-enter {
+  from { opacity: 0; transform: translateY(16px) scale(1.02, .9); }
+  50% { opacity: 1; transform: translateY(-3px) scale(.988, 1.022); }
+  76% { transform: translateY(0) scale(1.005, .993); }
+  to { opacity: 1; transform: none; }
 }
-@keyframes confirmation-enter {
-  from { opacity: 0; transform: translateY(7px) scale(.965); }
-  74% { opacity: 1; transform: translateY(-1px) scale(1.008); }
+@keyframes stretch-pop {
+  25% { transform: scale(1.14, .84); }
+  55% { transform: scale(.93, 1.13); }
+  80% { transform: scale(1.03, .97); }
+}
+@keyframes back-to-top-enter {
+  from { opacity: 0; transform: translateY(14px) scale(1.12, .7); }
+  50% { opacity: 1; transform: translateY(-3px) scale(.93, 1.1); }
+  76% { transform: translateY(0) scale(1.03, .96); }
   to { opacity: 1; transform: none; }
 }
 @keyframes dialog-scrim-enter {
