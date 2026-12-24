@@ -90,7 +90,8 @@ function MemberEditor({ member, user, onClose, onSaved, onSessionChange }) {
             <fieldset disabled={busy}>
               <legend>Rol en el equipo</legend>
               {Object.entries(roleLabels).map(([value, label]) => (
-                <label key={value}><input type="radio" name="member-role" checked={role === value}
+                <label key={value}><input type="radio" name="member-role" disabled={isAdmin}
+                  checked={(isAdmin ? 'coordinator' : role) === value}
                   onChange={() => setRole(value)} /> {label}</label>
               ))}
               {user.isAdmin && <label><input type="checkbox" checked={isAdmin}

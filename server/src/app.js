@@ -7,8 +7,8 @@ import { createChatStore } from './chat-store.js';
 import { createCloudSync } from './cloud-sync.js';
 import { createChatPush, validPushSubscription } from './chat-push.js';
 import { alignedHeader, arrangeSong, editableChordRows, isTone, parseAlignedChart, parseChart, rescanSongSource, tones, transposeTone } from './chords.js';
-import { openDatabase } from './database.js';
-import { leader, musicians } from './demo.js';
+import { backupDatabase, clearDatabase, openDatabase } from './database.js';
+import { musicians } from './demo.js';
 import { createLoginLimiter } from './login-limiter.js';
 import { createRepertoireStore, setlistLimit } from './repertoire-store.js';
 import { createServiceStore } from './service-store.js';
@@ -191,7 +191,7 @@ function validateSong(data, { rescan = false, preserveInline = false } = {}) {
 }
 
 // Recibe una ruta de SQLite para poder ejecutar las pruebas con una base aislada.
-export function createApp({ database, secureCookies = false, publicOrigin, serveFrontend, deliverChatPush, cloud, reportProblem } = {}) {
+export function createApp({ database, secureCookies = false, publicOrigin, serveFrontend, deliverChatPush, cloud, resetRequest, reportProblem } = {}) {
   const db = openDatabase(database);
   const store = createServiceStore(db);
   const repertoire = createRepertoireStore(db);
@@ -220,6 +220,12 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         },
       }),
     ],
+    storage: {
+      hasData: () => auth.hasAccounts() || repertoire.list().length > 0,
+      backup: (prepare) => backupDatabase(db, database, prepare),
+      clear: () => clearDatabase(db),
+    },
+    resetRequest,
     onChange: publishCloudChanges,
     warn: reportProblem,
   });
@@ -452,9 +458,6 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     if (!/^[\p{L}\p{N}][\p{L}\p{N}._-]{2,31}$/u.test(login)) {
       throw new RequestError(422, 'Elige un usuario de 3 a 32 caracteres, con letras, números, punto, guion o guion bajo.');
     }
-    if (pilotMusicianIds.has(login.toLowerCase()) || login.toLowerCase() === 'cristian') {
-      throw new RequestError(409, 'Ese usuario ya está reservado. Elige otro.');
-    }
     if (!musicalPositions.includes(position)) throw new RequestError(422, 'Selecciona un servicio musical de la lista.');
     if (!/\p{L}/u.test(displayName) || displayName.length > 80 ||
         typeof password !== 'string' || password.trim().length < 8 || password.length > 128 || password !== confirmation) {
@@ -463,6 +466,10 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     if (pendingRegistrations >= 2) throw new RequestError(429, 'Hay otros registros en curso. Intenta en un momento.');
     pendingRegistrations++;
     try {
+      // La primera cuenta administra la app. Antes hay que comprobar que Firebase no tenga ya un equipo.
+      if (!auth.hasAccounts() && cloudSync && !await cloudSync.connect()) {
+        throw new RequestError(503, 'No hay conexión con Firebase. Intenta de nuevo en un momento.');
+      }
       const user = await auth.registerMember({ name: displayName, username: login, position, password });
       if (!user) throw new RequestError(409, 'Ese usuario ya está en uso. Elige otro.');
       openSession(response, user, token);
@@ -491,7 +498,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     const isCoordinator = user.role === 'coordinator';
     const invited = !isCoordinator && isInvited(user.id);
     return { user: { ...user, isAdmin: Boolean(user.isAdmin), name: firstName(user.name),
-      username: auth.usernameFor(user.id), position: auth.positionFor(user.id) }, invited, leader,
+      username: auth.usernameFor(user.id), position: auth.positionFor(user.id) }, invited, leader: firstName(auth.leaderName()),
       musicians: isCoordinator ? teamRoster() : [], tones: isCoordinator ? tones : [] };
   }
 

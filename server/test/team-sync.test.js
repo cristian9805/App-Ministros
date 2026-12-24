@@ -182,12 +182,14 @@ test('roles edited in the Firebase console apply when the app is reloaded', asyn
     const document = cloud.documents.get(`usuarios/${id}`);
     cloud.documents.set(`usuarios/${id}`, { ...document, version: `${document.version}-consola`, data: { ...document.data, ...changes } });
   };
-  editInConsole(member.id, { isAdmin: true, role: 'coordinator' });
+  editInConsole(member.id, { isAdmin: true });
   editInConsole(primaryAdministratorId, { isAdmin: false });
 
   await home.reload();
   const token = home.auth.createSession(member.id);
   assert.deepEqual(home.auth.getSession(token), { id: member.id, name: 'cristian980527', role: 'coordinator', isAdmin: 1 });
+  await home.sync();
+  assert.equal(cloud.documents.get(`usuarios/${member.id}`).data.role, 'coordinator');
   // La cuenta inicial deja de estar protegida cuando ya no es administradora, también al abrir la base de nuevo.
   createAuthStore(home.db);
   assert.equal(home.auth.deleteMember(home.auth.createSession(primaryAdministratorId), member.id), 'forbidden');

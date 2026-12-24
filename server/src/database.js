@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs';
-import { dirname, isAbsolute, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
@@ -21,4 +21,27 @@ export function openDatabase(filename = defaultDatabase) {
   const db = new DatabaseSync(filename);
   db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
   return db;
+}
+
+// Copia una base abierta sin interrumpir su uso. Devuelve la ruta del respaldo.
+export function backupDatabase(db, filename, prepare) {
+  const time = new Date().toISOString().replace(/\D/gu, '').slice(0, 14);
+  const backup = join(dirname(filename), `respaldo-${time}.sqlite`);
+  db.prepare('VACUUM INTO ?').run(backup);
+  const copy = new DatabaseSync(backup);
+  try {
+    prepare(copy);
+  } finally {
+    copy.close();
+  }
+  return backup;
+}
+
+// Conserva las claves de Web Push, que pertenecen a la instalación y no al equipo.
+export function clearDatabase(db) {
+  const kept = ['chat_push_identity', 'service_setlist'];
+  const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all();
+  db.exec('PRAGMA defer_foreign_keys = ON');
+  for (const { name } of tables) if (!kept.includes(name)) db.exec(`DELETE FROM "${name}"`);
+  db.exec("UPDATE service_setlist SET song_ids = '[]', revision = 1");
 }

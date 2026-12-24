@@ -1,23 +1,4 @@
-import { songs } from './demo.js';
-
 export const setlistLimit = 50;
-const demoTones = { Sol: 'G', Re: 'D', Do: 'C' };
-
-function demoChart(sections) {
-  return sections.map(({ name, lines }) => [
-    `{${name}}`,
-    ...lines.map(({ chords, lyric }) => {
-      let source = '';
-      let previous = 0;
-      for (const chord of chords.matchAll(/\S+/g)) {
-        const position = Math.min(chord.index, lyric.length);
-        source += lyric.slice(previous, position) + `[${chord[0]}]`;
-        previous = position;
-      }
-      return source + lyric.slice(previous);
-    }),
-  ].join('\n')).join('\n\n');
-}
 
 export function createRepertoireStore(db) {
   db.exec(`
@@ -39,8 +20,6 @@ export function createRepertoireStore(db) {
     ) STRICT;
   `);
 
-  const seedSong = db.prepare('INSERT OR IGNORE INTO repertoire (id, title, tone, mode, source) VALUES (?, ?, ?, ?, ?)');
-  const seedSetlist = db.prepare('INSERT OR IGNORE INTO service_setlist (id, song_ids) VALUES (1, ?)');
   // Las migraciones añaden campos sin reemplazar el repertorio que ya está guardado.
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -54,8 +33,7 @@ export function createRepertoireStore(db) {
     if (!columns.includes('external_url')) {
       db.exec("ALTER TABLE repertoire ADD COLUMN external_url TEXT NOT NULL DEFAULT ''");
     }
-    for (const song of songs) seedSong.run(song.id, song.title, demoTones[song.key], 'major', demoChart(song.sections));
-    seedSetlist.run(JSON.stringify(songs.map(({ id }) => id)));
+    db.exec("INSERT OR IGNORE INTO service_setlist (id, song_ids) VALUES (1, '[]')");
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');

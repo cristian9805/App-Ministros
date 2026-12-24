@@ -1,9 +1,11 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 const pollInterval = 30_000;
 const writeDelay = 1_000;
 const parallelWrites = 10;
 const fullReadInterval = 10 * 60_000;
+// Identifica la última vez que se vaciaron los datos. Una base anterior no vuelve a subirse.
+const resetPath = 'sistema/reinicio';
 
 // SQLite atiende la app aunque no haya internet. Firestore conserva los datos para todas las PC.
 // Por cada documento se recuerda la versión de la nube y el contenido de la última coincidencia.
@@ -19,7 +21,7 @@ const fullReadInterval = 10 * 60_000;
 //   tombstone        contenido que marca en la nube un documento eliminado
 //   compare          orden en que se aplican los documentos
 // Las colecciones se aplican y suben en orden. Las que dependen de otras van después.
-export function createCloudSync(db, { cloud, collections, onChange, log = console.log, warn = console.error, refreshDelay = 30_000 }) {
+export function createCloudSync(db, { cloud, collections, storage, resetRequest, onChange, log = console.log, warn = console.error, refreshDelay = 30_000 }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS cloud_links (
       path TEXT PRIMARY KEY,
@@ -39,6 +41,7 @@ export function createCloudSync(db, { cloud, collections, onChange, log = consol
   const readState = db.prepare('SELECT value FROM cloud_state WHERE name = ?');
   const saveState = db.prepare(`INSERT INTO cloud_state (name, value) VALUES (?, ?)
     ON CONFLICT(name) DO UPDATE SET value = excluded.value`);
+  const removeState = db.prepare('DELETE FROM cloud_state WHERE name = ?');
   const countChanges = db.prepare('SELECT total_changes() AS count');
 
   // Los documentos con datos inválidos se dejan intactos hasta que alguien los corrija.
@@ -234,8 +237,72 @@ export function createCloudSync(db, { cloud, collections, onChange, log = consol
     else log(`Sin conexión con Firebase. Los datos siguen en esta PC y se subirán al reconectar. ${error.message}`);
   }
 
+  // Guarda un respaldo y deja la base vacía. El respaldo queda listo para usarse como base si se quiere volver atrás.
+  function clearLocal(id, emptying) {
+    const backup = storage.hasData() ? storage.backup((copy) => {
+      copy.exec('DELETE FROM cloud_links; DELETE FROM cloud_state;');
+      copy.prepare("INSERT INTO cloud_state (name, value) VALUES ('reset', ?)").run(id);
+    }) : null;
+    transaction(() => {
+      storage.clear();
+      saveState.run('project', cloud.project);
+      saveState.run('reset', id);
+      if (emptying) saveState.run('emptying', id);
+    });
+    for (const memory of [rejected, deferred, cursors, fullReads]) memory.clear();
+    scannedChanges = undefined;
+    connected = false;
+    onChange(new Set(collections.map(({ name }) => name)));
+    return backup;
+  }
+
+  async function saveReset(id, ready) {
+    const current = await cloud.get(resetPath);
+    await cloud.save(resetPath, { id, ready }, current?.version);
+  }
+
+  async function emptyCloud() {
+    for (const { name } of collections) {
+      for (let documents = await cloud.list(name); documents.length; documents = await cloud.list(name)) {
+        while (documents.length) {
+          await Promise.all(documents.splice(0, parallelWrites).map(({ id, version }) =>
+            cloud.remove(`${name}/${id}`, version).catch((error) => {
+              // Si cambió mientras se vaciaba, la siguiente lectura lo encuentra de nuevo.
+              if (error.kind !== 'conflict') throw error;
+            })));
+        }
+      }
+    }
+  }
+
+  // Devuelve false mientras otra PC está vaciando Firebase.
+  async function checkReset() {
+    if (resetRequest?.pending()) {
+      // Trae antes lo que falte para que también quede en el respaldo.
+      await download();
+      if (closed) return false;
+      const backup = clearLocal(randomUUID(), true);
+      resetRequest.done();
+      log(`La app quedó en cero.${backup ? ` El respaldo está en ${backup}` : ''}`);
+    }
+    const emptying = readState.get('emptying')?.value;
+    if (emptying) {
+      await saveReset(emptying, false);
+      await emptyCloud();
+      await saveReset(emptying, true);
+      removeState.run('emptying');
+    }
+    const reset = (await cloud.get(resetPath))?.data;
+    if (closed || !reset || reset.id === readState.get('reset')?.value) return !closed;
+    if (!reset.ready) return false;
+    const backup = clearLocal(reset.id);
+    if (backup) warn(`Los datos del equipo se vaciaron desde otra PC. Los que tenía esta quedaron en ${backup}`);
+    return true;
+  }
+
   async function synchronize() {
     try {
+      if (!await checkReset()) return;
       await download();
       if (closed) return;
       await upload();
@@ -272,6 +339,11 @@ export function createCloudSync(db, { cloud, collections, onChange, log = consol
 
   return {
     sync,
+    // Devuelve si se pudo comparar esta base con la nube.
+    async connect() {
+      await sync();
+      return connected;
+    },
     // Un cambio que llega durante una vuelta se sube en la siguiente.
     notify,
     // Busca en una colección lo borrado o editado a mano en la consola.

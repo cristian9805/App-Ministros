@@ -7,9 +7,7 @@
     "dev": "node --watch index.js",
     "start": "node index.js",
     "test": "node --test",
-    "accounts:setup": "node scripts/create-accounts.js",
     "pilot:build": "npm --prefix ../client run build",
-    "pilot:accounts": "node scripts/create-accounts.js --private-pilot",
     "pilot:start": "node scripts/start-private-pilot.js"
   },
   "dependencies": {

@@ -13,6 +13,7 @@ import { openDatabase } from '../src/database.js';
 import { createFirestore, readFirebaseKey } from '../src/firestore.js';
 import { createRepertoireStore } from '../src/repertoire-store.js';
 import { songCollections } from '../src/song-sync.js';
+import { addDemoSongs } from './demo-songs.js';
 import { createCloud } from './fake-firestore.js';
 
 const song = (title, source = '[G]Letra') => ({ title, artist: '', externalUrl: '', tone: 'G', mode: 'major', capo: 0, source });
@@ -20,6 +21,7 @@ const song = (title, source = '[G]Letra') => ({ title, artist: '', externalUrl: 
 function createComputer(t, cloud, { projected = [] } = {}) {
   const db = openDatabase(':memory:');
   const repertoire = createRepertoireStore(db);
+  addDemoSongs(db);
   const messages = [];
   const warnings = [];
   const sync = createCloudSync(db, {

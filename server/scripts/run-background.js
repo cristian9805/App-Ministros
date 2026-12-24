@@ -8,7 +8,6 @@ import { promisify } from 'node:util';
 import { privatePilotDatabase } from '../src/database.js';
 import { listenForStop, stopRunning } from './background-control.js';
 import { prepareClient } from './client-build.js';
-import { createFirstDatabase } from './first-database.js';
 import { closeFunnel, openFunnel, tailscaleHostname } from './tailscale-funnel.js';
 
 // start-hidden.vbs ejecuta este archivo sin ventana. Todo lo que mostraría la consola va al registro.
@@ -45,14 +44,6 @@ function warn(message) {
   log(message);
   if (process.platform !== 'win32') return;
   const child = spawn('wscript.exe', [notice, `${message}\n\nDetalles en ${logFile}`], { detached: true, stdio: 'ignore' });
-  child.on('error', (error) => log(error.message));
-  child.unref();
-}
-
-// El Bloc de notas permite copiar la clave inicial.
-function showFile(path) {
-  if (process.platform !== 'win32') return;
-  const child = spawn('notepad.exe', [path], { detached: true, stdio: 'ignore' });
   child.on('error', (error) => log(error.message));
   child.unref();
 }
@@ -126,11 +117,6 @@ async function start() {
 
   if (await fetch(`${target}/api/health`, { signal: AbortSignal.timeout(1000) }).catch(() => null)) {
     throw new Error('Ministros ya está abierto en otra ventana. Ciérrala y vuelve a abrir Iniciar-Ministros.cmd.');
-  }
-  const passwordFile = await createFirstDatabase(privatePilotDatabase);
-  if (passwordFile) {
-    log(`No había datos en esta PC. Se creó una base nueva y la clave inicial está en ${passwordFile}`);
-    showFile(passwordFile);
   }
   await installPackages();
   await prepareClient(project, { info: log, error: log });

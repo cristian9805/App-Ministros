@@ -9,6 +9,7 @@ import { createApp } from '../src/app.js';
 import { createAuthStore } from '../src/auth-store.js';
 import { configuredDatabase, defaultDatabase, openDatabase } from '../src/database.js';
 import { createServiceStore } from '../src/service-store.js';
+import { addDemoSongs } from './demo-songs.js';
 
 const testPassword = 'contraseña-de-prueba';
 
@@ -42,6 +43,7 @@ async function fixture(t, users) {
   try {
     const auth = createAuthStore(db);
     for (const [id, role] of users) await auth.addAccount({ id, name: id, role, password: testPassword });
+    addDemoSongs(db);
   } finally {
     db.close();
   }
@@ -121,7 +123,7 @@ test('publishes the live service by role and identifies musicians by session', a
     const coordinator = states(app, admin.cookie);
     const musician = states(app, ana.cookie);
 
-    assert.equal(admin.session.leader, 'Cristian');
+    assert.equal(admin.session.leader, 'cristian');
     assert.ok(admin.session.musicians.some(({ id }) => id === 'ana'));
     assert.deepEqual(ana.session.musicians, []);
     assert.ok(admin.session.tones.some(({ id }) => id === 'G'));
@@ -912,7 +914,7 @@ test('registers a member with a chosen username and displays their first name', 
     };
     const register = (body, cookie) => app.request(route, body, cookie, origin);
     assert.equal((await register({ ...account, username: 'mari bat' })).status, 422);
-    assert.equal((await register({ ...account, username: 'Ana' })).status, 409);
+    assert.equal((await register({ ...account, username: 'Cristian' })).status, 409);
     assert.equal((await register({ ...account, confirmation: 'incorrecta' })).status, 422);
     assert.equal((await register({ ...account, position: 'Servicio escrito a mano' })).status, 422);
     assert.equal((await register(account, admin)).status, 409);
@@ -1060,7 +1062,7 @@ test('saves all changes together and rejects the entire member edit if one chang
   }
 });
 
-test('assigns team and administrator roles separately and restricts account removal and password resets', async (t) => {
+test('gives administrators the coordinator functions and restricts account removal and password resets', async (t) => {
   const database = await fixture(t, [['cristian', 'coordinator'], ['ana', 'musician'], ['daniel', 'musician']]);
   const app = await openApp(database);
   const change = (action, cookie, body) => app.request('/api/members/' + action, body, cookie, app.url);
@@ -1094,9 +1096,11 @@ test('assigns team and administrator roles separately and restricts account remo
     assert.equal((await change('password', ana, { id: 'daniel', ...password })).status, 403);
 
     assert.equal((await change('access', admin, { id: 'ana', role: 'musician', isAdmin: true })).status, 204);
-    assert.equal((await app.action('start', ana)).status, 403);
+    // Un administrador siempre puede dirigir el servicio, aunque se pida guardarlo como músico.
+    assert.equal((await app.action('start', ana)).status, 204);
     const members = await (await app.request('/api/members', undefined, ana)).json();
     assert.equal(members.find(({ id }) => id === 'ana').isAdmin, true);
+    assert.equal(members.find(({ id }) => id === 'ana').role, 'coordinator');
     assert.equal(members.find(({ id }) => id === 'cristian').canDelete, false);
     assert.equal((await change('delete', ana, { id: 'cristian' })).status, 403);
     assert.equal((await change('access', ana, { id: 'daniel', role: 'musician', isAdmin: true })).status, 204);

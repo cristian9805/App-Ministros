@@ -1,4 +1,6 @@
+import { existsSync, rmSync } from 'node:fs';
 import { access } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
 import { privatePilotDatabase } from '../src/database.js';
@@ -8,6 +10,8 @@ import { createPilotFrontend } from '../src/pilot-frontend.js';
 // Tailscale termina HTTPS y reenvía las solicitudes a este puerto de la misma PC.
 const localHost = '127.0.0.1';
 const port = 3010;
+// Si este archivo existe al abrir, se guarda un respaldo y se vacían la base y Firebase una sola vez.
+const resetFile = join(dirname(privatePilotDatabase), 'empezar-de-cero.txt');
 
 // El proceso principal muestra el problema en un aviso de Windows. Sin él, queda en la consola.
 function reportProblem(message) {
@@ -45,6 +49,7 @@ async function start() {
     publicOrigin: url.origin,
     serveFrontend: createPilotFrontend(fileURLToPath(dist)),
     cloud: openCloud(),
+    resetRequest: { pending: () => existsSync(resetFile), done: () => rmSync(resetFile) },
     reportProblem,
   });
   app.on('error', (error) => {

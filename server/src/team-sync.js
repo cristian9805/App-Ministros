@@ -81,9 +81,10 @@ function accountCollection(db) {
       const latest = local.changedAt > incoming.changedAt ? local : incoming;
       return { ...latest, chatHiddenUntil: Math.max(local.chatHiddenUntil, incoming.chatHiddenUntil) };
     },
-    write(id, { loginName, isMember, photo, isAdmin, chatHiddenUntil, ...account }) {
+    write(id, { loginName, isMember, photo, isAdmin, role, chatHiddenUntil, ...account }) {
       const previous = find.get(id);
-      save.run({ id, ...account, isAdmin: Number(isAdmin), photo: fromBase64(photo) });
+      // Si en la consola solo se cambió isAdmin, el rol se completa aquí y se corrige en la nube.
+      save.run({ id, ...account, role: isAdmin ? 'coordinator' : role, isAdmin: Number(isAdmin), photo: fromBase64(photo) });
       if (isMember) {
         if (loginName) releaseLogin(loginName, id);
         addMember.run(id);

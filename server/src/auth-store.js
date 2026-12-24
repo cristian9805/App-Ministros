@@ -8,7 +8,7 @@ const dummySalt = randomBytes(16).toString('hex');
 // La sesión vence tras ocho horas sin uso. Cada consulta la extiende, como máximo una vez por hora.
 export const sessionSeconds = 8 * 60 * 60;
 const renewalSeconds = 60 * 60;
-// La primera cuenta de una instalación. Mientras sea administradora, los demás no pueden cambiarla ni eliminarla.
+// La cuenta que creaban las instalaciones anteriores. Mientras sea administradora, los demás no pueden cambiarla ni eliminarla.
 export const primaryAdministratorId = 'cristian';
 export const isProtected = ({ id, isAdmin }) => id === primaryAdministratorId && Boolean(isAdmin);
 export function loginKey(name) {
@@ -88,6 +88,8 @@ export function createAuthStore(db) {
       `);
     });
   }
+  // El permiso de administrador incluye las funciones de coordinador.
+  db.exec("UPDATE accounts SET role = 'coordinator' WHERE is_admin = 1 AND role <> 'coordinator'");
   if (!db.prepare('PRAGMA table_info(invited_members)').all().some(({ name }) => name === 'login_name')) {
     db.exec('ALTER TABLE invited_members ADD COLUMN login_name TEXT');
   }
@@ -101,6 +103,8 @@ export function createAuthStore(db) {
   }
 
   const findAccount = db.prepare('SELECT * FROM accounts WHERE id = ?');
+  const findAnyAccount = db.prepare('SELECT 1 FROM accounts WHERE deleted_at IS NULL');
+  const findLeader = db.prepare('SELECT name FROM accounts WHERE is_admin = 1 AND deleted_at IS NULL ORDER BY rowid LIMIT 1');
   const findNamedAccount = db.prepare(`
     SELECT accounts.* FROM invited_members JOIN accounts ON accounts.id = account_id WHERE login_name = ? AND deleted_at IS NULL
   `);
@@ -204,7 +208,8 @@ export function createAuthStore(db) {
         if (credentials && locked && actor.id !== id) return 'forbidden';
 
         if (accessChanged) {
-          updateAccess.run(role ?? target.role, isAdmin === undefined ? target.is_admin : Number(isAdmin), Date.now(), id);
+          const admin = isAdmin === undefined ? target.is_admin : Number(isAdmin);
+          updateAccess.run(admin ? 'coordinator' : role ?? target.role, admin, Date.now(), id);
           // Una cuenta anterior al registro público también puede pasar a ser músico del equipo.
           ensureMember.run(id);
         }
@@ -228,6 +233,8 @@ export function createAuthStore(db) {
         return 'saved';
       });
     },
+    hasAccounts: () => Boolean(findAnyAccount.get()),
+    leaderName: () => findLeader.get()?.name ?? 'El coordinador',
     usernameFor: (id) => memberLogin.get(id)?.login_name ?? id,
     async registerMember({ name, username, position, password }) {
       username = loginKey(username);
@@ -240,10 +247,13 @@ export function createAuthStore(db) {
           return null;
         }
         const id = randomUUID();
-        insertAccount.run(id, name, 'musician', salt, key.toString('hex'), 0, position, Date.now());
+        // La primera persona que se registra administra la instalación.
+        const isAdmin = !findAnyAccount.get();
+        const role = isAdmin ? 'coordinator' : 'musician';
+        insertAccount.run(id, name, role, salt, key.toString('hex'), Number(isAdmin), position, Date.now());
         insertMember.run(id, username);
         db.exec('COMMIT');
-        return { id, name, role: 'musician' };
+        return { id, name, role, isAdmin };
       } catch (error) {
         db.exec('ROLLBACK');
         throw error;

@@ -7,17 +7,11 @@ La importación de archivos requiere el servidor de Windows.
 ## Preparación del servidor
 
 1. Con el alojamiento aprobado, define un subdominio para la prueba y obtén un certificado TLS válido para ese nombre. En `nginx/ministros.conf`, cambia `ministros.example.invalid` por el subdominio real y ajusta las rutas del certificado si corresponde.
-2. Instala Node.js 24 en el servidor. Si el binario tiene una ruta distinta de `/usr/bin/node`, ajusta la unidad systemd y el comando de alta de cuentas.
+2. Instala Node.js 24 en el servidor. Si el binario tiene una ruta distinta de `/usr/bin/node`, ajusta la unidad systemd.
 3. Copia el proyecto limpio a `/opt/ministros`. Excluye `node_modules`, `server/data` y `server/.env`. Ejecuta `npm ci --omit=dev` desde `/opt/ministros/server`. Compila React desde `/opt/ministros/client` con `npm ci` y `npm run build`. Comprueba que Nginx pueda leer `client/dist`.
 4. Crea el usuario y grupo de sistema `ministros`. Instala la unidad `systemd/ministros.service`, ejecuta `sudo systemctl daemon-reload` y arranca el servicio. Comprueba `curl -fsS http://127.0.0.1:3001/api/health`. El resultado esperado es `{"ok":true}`.
-5. Da de alta las cuentas antes de habilitar el sitio de Nginx. Ejecuta en una consola privada y guarda las claves generadas.
-
-   ```sh
-   sudo -u ministros env NODE_ENV=production MINISTROS_DATABASE=/var/lib/ministros/ministros.sqlite \
-     /usr/bin/node /opt/ministros/server/scripts/create-accounts.js
-   ```
-
-6. Instala la configuración de Nginx una vez que el certificado esté disponible. Comprueba `sudo nginx -t` antes de recargar Nginx. Verifica `/api/health` desde la URL HTTPS y habilita el arranque automático del servicio con `sudo systemctl enable ministros`.
+5. Instala la configuración de Nginx una vez que el certificado esté disponible. Comprueba `sudo nginx -t` antes de recargar Nginx. Verifica `/api/health` desde la URL HTTPS y habilita el arranque automático del servicio con `sudo systemctl enable ministros`.
+6. Registra tu cuenta antes de compartir la dirección. La primera que se crea es la administradora.
 
 ## Prueba de aceptación
 
