@@ -12,6 +12,8 @@ const localHost = '127.0.0.1';
 const port = 3010;
 // Si este archivo existe al abrir, se guarda un respaldo y se vacían la base y Firebase una sola vez.
 const resetFile = join(dirname(privatePilotDatabase), 'empezar-de-cero.txt');
+// Si existe esta copia de otra base, se añaden sus canciones una sola vez.
+const songsFile = join(dirname(privatePilotDatabase), 'traer-canciones.sqlite');
 
 // El proceso principal muestra el problema en un aviso de Windows. Sin él, queda en la consola.
 function reportProblem(message) {
@@ -50,6 +52,7 @@ async function start() {
     serveFrontend: createPilotFrontend(fileURLToPath(dist)),
     cloud: openCloud(),
     resetRequest: { pending: () => existsSync(resetFile), done: () => rmSync(resetFile) },
+    songsFile,
     reportProblem,
   });
   app.on('error', (error) => {

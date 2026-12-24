@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../src/app.js';
 import { createAuthStore } from '../src/auth-store.js';
 import { openDatabase } from '../src/database.js';
+import { createRepertoireStore } from '../src/repertoire-store.js';
 import { addDemoSongs } from './demo-songs.js';
 import { createCloud } from './fake-firestore.js';
 
@@ -18,7 +19,7 @@ async function createComputer(t, cloud) {
   const database = join(folder, 'app.sqlite');
   const problems = [];
   const computer = {
-    folder, database, problems, resetPending: false,
+    folder, database, problems, songsFile: join(folder, 'traer-canciones.sqlite'), resetPending: false,
     async fill() {
       const db = openDatabase(database);
       const auth = createAuthStore(db);
@@ -31,6 +32,7 @@ async function createComputer(t, cloud) {
       const server = createApp({
         database: file, cloud,
         resetRequest: { pending: () => computer.resetPending, done: () => { computer.resetPending = false; } },
+        songsFile: computer.songsFile,
         reportProblem: (message) => problems.push(message),
       }).listen(0, '127.0.0.1');
       await once(server, 'listening');
@@ -133,4 +135,29 @@ test('starting over empties both sides once, keeps a backup and stops older data
   await waitFor(async () => await app.login('nuevo') === 200);
   assert.equal(await app.login('cristian'), 200);
   await waitFor(() => names(cloud).filter((name) => name.startsWith('canciones/')).length === 3);
+});
+
+test('brings only the songs of a copied database, even when that computer is emptied', async (t) => {
+  const cloud = createCloud();
+  cloud.documents.set('sistema/reinicio', { data: { id: 'vaciado', ready: true }, version: '1', updatedAt: '2026-12-24T00:00:00Z' });
+  const home = await createComputer(t, cloud);
+  await home.fill();
+  const db = openDatabase(home.database);
+  createRepertoireStore(db).importSong('propia', { title: 'Canción propia', tone: 'D', mode: 'major', source: '[D]Canta hoy' });
+  db.close();
+  await copyFile(home.database, home.songsFile);
+
+  let app = await home.open();
+  await waitFor(() => cloud.documents.has('canciones/propia'));
+  assert.equal(await app.login('cristian'), 401);
+  assert.deepEqual(names(cloud).filter((name) => /^(usuarios|canciones|mensajes|eventos)\//u.test(name)), ['canciones/propia']);
+  assert.ok(!(await readdir(home.folder)).includes('traer-canciones.sqlite'));
+  assert.equal((await readdir(home.folder)).filter((name) => name.startsWith('canciones-traidas-')).length, 1);
+  await app.close();
+
+  // Un archivo que no es una base se avisa y no impide usar la app.
+  await writeFile(home.songsFile, 'esto no es una base de datos de Ministros');
+  app = await home.open();
+  await waitFor(() => home.problems.some((message) => message.startsWith('No se pudieron traer')));
+  assert.equal((await app.register('nuevo')).status, 201);
 });

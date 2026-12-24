@@ -21,7 +21,7 @@ const resetPath = 'sistema/reinicio';
 //   tombstone        contenido que marca en la nube un documento eliminado
 //   compare          orden en que se aplican los documentos
 // Las colecciones se aplican y suben en orden. Las que dependen de otras van después.
-export function createCloudSync(db, { cloud, collections, storage, resetRequest, onChange, log = console.log, warn = console.error, refreshDelay = 30_000 }) {
+export function createCloudSync(db, { cloud, collections, storage, resetRequest, onReady, onChange, log = console.log, warn = console.error, refreshDelay = 30_000 }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS cloud_links (
       path TEXT PRIMARY KEY,
@@ -51,6 +51,7 @@ export function createCloudSync(db, { cloud, collections, storage, resetRequest,
   const fullReads = new Map();
   let scannedChanges;
   let connected = false;
+  let ready = false;
   let lastProblem;
   let running;
   let timer;
@@ -303,6 +304,11 @@ export function createCloudSync(db, { cloud, collections, storage, resetRequest,
   async function synchronize() {
     try {
       if (!await checkReset()) return;
+      if (!ready) {
+        // Desde aquí lo que se añada ya no se borra por un vaciado anterior.
+        ready = true;
+        onReady?.();
+      }
       await download();
       if (closed) return;
       await upload();

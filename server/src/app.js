@@ -11,6 +11,7 @@ import { backupDatabase, clearDatabase, openDatabase } from './database.js';
 import { musicians } from './demo.js';
 import { createLoginLimiter } from './login-limiter.js';
 import { createRepertoireStore, setlistLimit } from './repertoire-store.js';
+import { transferSongs } from './song-transfer.js';
 import { createServiceStore } from './service-store.js';
 import { clientAddress, isSameOrigin, readSessionToken, sessionCookie } from './session-http.js';
 import { importLimit, readSongDocument, sourceLimit, sourceLimitLabel, supportsSongDocument } from './song-import.js';
@@ -191,7 +192,7 @@ function validateSong(data, { rescan = false, preserveInline = false } = {}) {
 }
 
 // Recibe una ruta de SQLite para poder ejecutar las pruebas con una base aislada.
-export function createApp({ database, secureCookies = false, publicOrigin, serveFrontend, deliverChatPush, cloud, resetRequest, reportProblem } = {}) {
+export function createApp({ database, secureCookies = false, publicOrigin, serveFrontend, deliverChatPush, cloud, resetRequest, songsFile, reportProblem } = {}) {
   const db = openDatabase(database);
   const store = createServiceStore(db);
   const repertoire = createRepertoireStore(db);
@@ -226,9 +227,19 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       clear: () => clearDatabase(db),
     },
     resetRequest,
+    onReady: bringSongs,
     onChange: publishCloudChanges,
     warn: reportProblem,
   });
+
+  function bringSongs() {
+    if (!songsFile) return;
+    try {
+      if (transferSongs(db, { filename: songsFile, repertoire, validateSong })) publishCloudChanges(new Set(['canciones']));
+    } catch (error) {
+      reportProblem?.(`No se pudieron traer las canciones de ${songsFile}. ${error.message}`);
+    }
+  }
 
   function isInvited(id) {
     return pilotMusicianIds.has(id) || auth.isMember(id);
@@ -1006,7 +1017,8 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   // Los comentarios SSE mantienen el canal activo durante las pausas sin actualizar la pantalla.
   const heartbeat = setInterval(() => publish(true), 15_000).unref();
   runCountdown();
-  cloudSync?.sync();
+  if (cloudSync) cloudSync.sync();
+  else bringSongs();
   server.on('close', () => {
     cloudSync?.close();
     clearInterval(heartbeat);
