@@ -24,9 +24,11 @@ import SongCountdown from './SongCountdown.jsx'
 import StartupScreen from './StartupScreen.jsx'
 import { motionAllowed } from './motion.js'
 import { quickNavIndex } from './navigation.js'
-import { readInstallHandoff, rememberInstallHandoff } from './pwa-install.js'
+import { pagesSlide } from './page-transition.js'
+import { readInstallHandoff, rememberInstallHandoff, rememberNotificationAnswer } from './pwa-install.js'
 import { formatSongKey, toSharpTone } from './song-key.js'
-import { enableGrantedChatNotifications, needsInstalledNotificationSetup, reconcileChatNotifications } from './useChatNotifications.js'
+import { needsInstalledNotificationSetup, reconcileChatNotifications } from './useChatNotifications.js'
+import { deviceId } from './song-parts.js'
 import { useLiveService } from './useLiveService.js'
 import { useViewHistory } from './useViewHistory.js'
 import './App.css'
@@ -55,7 +57,7 @@ function PanelHeader({ title, children }) {
 
 // Inicio, Canciones y Eventos del coordinador. Inicio alterna entre la proyección y su guitarra personal.
 function CoordinatorView({ session, snapshot, view, navigate, connected, calendarVersion, disabled, act, changeSetlist, removeSong, onSessionChange,
-  onImportSaved, countdownNotice, countdownSeconds }) {
+  onImportSaved, countdownNotice, countdownSeconds, onSongPart, sendSongPart }) {
   const [editor, setEditor] = useState(null)
   const [guitarSelected, setGuitarSelected] = useState(false)
   const { service, repertoire, setlist } = snapshot
@@ -80,8 +82,9 @@ function CoordinatorView({ session, snapshot, view, navigate, connected, calenda
               {guitarSelected ? (
                 <GuitarSongSheet key={`${service.id}:${activeSong.id}:${activeSong.revision}`} projectedSong={activeSong}
                   userId={session.user.id} tones={session.tones} onSessionChange={onSessionChange} reconnecting={!connected}
-                  countdownNotice={countdownNotice} />
+                  countdownNotice={countdownNotice} onSongPart={onSongPart} sendSongPart={sendSongPart} />
               ) : <SongSheet song={activeSong} className="projected-sheet" allowFullscreen reconnecting={!connected} countdownNotice={countdownNotice}
+                onSongPart={onSongPart} sendSongPart={sendSongPart}
                 fullscreenTools={<ProjectionSetlist songIds={setlist.songIds} repertoire={repertoire} activeSongId={service.songId}
                   disabled={disabled} reconnecting={!connected} countdownSeconds={countdownSeconds}
                   onSelect={(songId, timed) => act(timed ? 'countdown' : 'song', { songId })} />} toneControl={
@@ -152,7 +155,7 @@ function CoordinatorView({ session, snapshot, view, navigate, connected, calenda
 }
 
 // La confirmación de asistencia llega por el mismo canal que la proyección.
-function MusicianView({ session, service, connected, countdownNotice }) {
+function MusicianView({ session, service, connected, countdownNotice, onSongPart }) {
   if (!service) {
     return (
       <section className="service-banner musician-standby">
@@ -182,7 +185,8 @@ function MusicianView({ session, service, connected, countdownNotice }) {
   const song = service.song
   return (
     <>
-      {song ? <SongSheet song={song} className="projected-sheet" allowFullscreen reconnecting={!connected} countdownNotice={countdownNotice} /> : (
+      {song ? <SongSheet song={song} className="projected-sheet" allowFullscreen reconnecting={!connected} countdownNotice={countdownNotice}
+        onSongPart={onSongPart} /> : (
         <section className="panel waiting">
           <h2>Esperando la primera canción</h2>
           <p>La letra y los acordes aparecerán aquí.</p>
@@ -193,7 +197,7 @@ function MusicianView({ session, service, connected, countdownNotice }) {
 }
 
 // Las mismas vistas para el músico, sin controles de edición.
-function MusicianPages({ session, snapshot, view, connected, calendarVersion, onSessionChange, countdownNotice }) {
+function MusicianPages({ session, snapshot, view, connected, calendarVersion, onSessionChange, countdownNotice, onSongPart }) {
   const { service, repertoire, setlist } = snapshot
 
   if (view === 'events') return <EventCalendar version={calendarVersion} onSessionChange={onSessionChange} />
@@ -202,7 +206,7 @@ function MusicianPages({ session, snapshot, view, connected, calendarVersion, on
       userId={session.user.id} onSessionChange={onSessionChange} />
       : <><PageHeading title="Canciones" /><p className="panel waiting" role="status">Esperando la lista del servicio.</p></>
   }
-  return <MusicianView session={session} service={service} connected={connected} countdownNotice={countdownNotice} />
+  return <MusicianView session={session} service={service} connected={connected} countdownNotice={countdownNotice} onSongPart={onSongPart} />
 }
 
 function Header({ children, showBrandName = true }) {
@@ -218,7 +222,7 @@ function Header({ children, showBrandName = true }) {
 
 // El perfil asignado por el servidor determina la vista. La API verifica los permisos de cada orden.
 function LiveApp({ session, onSessionChange }) {
-  const { snapshot, connected, calendarVersion, applySetlist, chatVersion, chatChangeVersion, chatReadId, chatHistoryFloor, applyChatHistoryFloor,
+  const { snapshot, connected, calendarVersion, applySetlist, onSongPart, chatVersion, chatChangeVersion, chatReadId, chatHistoryFloor, applyChatHistoryFloor,
     unreadCount, markChatRead } = useLiveService(session.user.id, onSessionChange)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
@@ -229,7 +233,8 @@ function LiveApp({ session, onSessionChange }) {
   useLayoutEffect(() => {
     const from = previousView.current
     previousView.current = view
-    if (from === view || !motionAllowed()) return
+    // page-transition.js desliza las vistas. Esta animación queda para los navegadores que no lo permiten.
+    if (from === view || pagesSlide || !motionAllowed()) return
     const fromIndex = quickNavIndex(from)
     const toIndex = quickNavIndex(view)
     const direction = fromIndex < 0 || toIndex < 0 ? 0 : Math.sign(toIndex - fromIndex)
@@ -289,6 +294,17 @@ function LiveApp({ session, onSessionChange }) {
   function act(action, details = {}) {
     // El servidor valida a qué servicio corresponde la orden. La UI se actualiza con el evento.
     return send(() => sendAction(action, { serviceId: service?.id, ...details }))
+  }
+
+  // No usa send() para que los demás controles sigan disponibles mientras viaja el salto.
+  // Sin conexión, el salto queda solo en este dispositivo. Enviarlo más tarde movería al equipo fuera de tiempo.
+  function sendSongPart(songId, part) {
+    if (!connected) return
+    setError('')
+    sendAction('part', { serviceId: service.id, songId, part, origin: deviceId }).catch((error) => {
+      if (error.status === 401) onSessionChange(null)
+      else setError('No se pudo llevar al equipo a esa parte. Toca el punto otra vez.')
+    })
   }
 
   async function signOut() {
@@ -361,10 +377,12 @@ function LiveApp({ session, onSessionChange }) {
             onImportSaved={applySetlist}
             countdownNotice={countdownNotice}
             countdownSeconds={countdownSeconds}
+            onSongPart={onSongPart}
+            sendSongPart={sendSongPart}
           />
         ) : (
           <MusicianPages session={session} snapshot={snapshot} view={view} connected={connected}
-            calendarVersion={calendarVersion} onSessionChange={onSessionChange} countdownNotice={countdownNotice} />
+            calendarVersion={calendarVersion} onSessionChange={onSessionChange} countdownNotice={countdownNotice} onSongPart={onSongPart} />
         )}
       </main>
       {canNavigate && <QuickNav view={view} onNavigate={navigate} unreadCount={unreadCount} />}
@@ -390,7 +408,7 @@ export default function App() {
     setSession(next)
     // Solo la respuesta de la solicitud cierra la espera. El temporizador puede
     // volver a renderizar justo cuando el navegador está actualizando el permiso.
-    setPendingNotificationUser(next && needsInstalledNotificationSetup() ? next.user.id : null)
+    setPendingNotificationUser(next && needsInstalledNotificationSetup(next.user.id) ? next.user.id : null)
   }, [])
 
   useEffect(() => {
@@ -451,10 +469,11 @@ export default function App() {
     return () => controller.abort()
   }, [userId, canUseChat])
 
-  const finishPermissionSetup = useCallback((decision) => {
+  const finishPermissionSetup = useCallback((answered) => {
     setPendingNotificationUser(null)
-    if (decision === 'granted') activateChatNotifications()
-  }, [])
+    // Quien rechaza los avisos no vuelve a ver la petición. Puede activarlos en Ajustes.
+    if (answered) rememberNotificationAnswer(userId)
+  }, [userId])
   const needsPermission = Boolean(userId && pendingNotificationUser === userId)
   const welcome = showWelcome ?? Boolean(userId && readInstallHandoff(userId))
   const starting = !startupElapsed || (session === undefined && !error) || needsPermission
@@ -486,7 +505,6 @@ export default function App() {
                 rememberInstallHandoff(newSession.user.id, 'pending')
                 setShowWelcome(true)
                 signIn(newSession)
-                activateChatNotifications()
               }} onBack={() => setCreating(false)} />
             ) : (
               <LoginForm onLogin={enterFromLogin} onCreateAccount={() => setCreating(true)} />
@@ -500,11 +518,4 @@ export default function App() {
       )}
     </>
   )
-}
-
-// Un fallo al activar los avisos no debe impedir el ingreso.
-function activateChatNotifications() {
-  enableGrantedChatNotifications().catch((error) => {
-    console.warn('No se pudieron activar las notificaciones de chat.', error.message)
-  })
 }

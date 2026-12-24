@@ -3,6 +3,8 @@
 
 const standalone = window.matchMedia('(display-mode: standalone)')
 const listeners = new Set()
+// Cuentas que ya respondieron a la petición de avisos en este dispositivo, separadas por comas.
+const notificationAnswerKey = 'ministros.notification-answer'
 let installPrompt
 let installed = false
 
@@ -42,15 +44,17 @@ export function canRequestInstallation() {
 export const isAppleMobile = /iPad|iPhone|iPod/u.test(navigator.userAgent) ||
   (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
 
+export const isMobileDevice = isAppleMobile || /Android/u.test(navigator.userAgent)
+
 export function isInstalled() {
   return installed || isRunningInstalled()
 }
 
-// Paso en que quedó la instalación tras el registro: pending, requested o accepted. Null si no hay ninguna.
+// Paso en que quedó la instalación tras el registro: pending o accepted. Null si no hay ninguna.
 export function readInstallHandoff(userId) {
   if (isRunningInstalled()) return null
   try {
-    return sessionStorage.getItem(`ministros.install-handoff.${userId}`)
+    return localStorage.getItem(`ministros.install-handoff.${userId}`)
   } catch {
     return null
   }
@@ -58,9 +62,9 @@ export function readInstallHandoff(userId) {
 
 export function rememberInstallHandoff(userId, status) {
   if (isRunningInstalled()) return
-  // La decisión sobrevive a una recarga de esta pestaña.
+  // Sigue pendiente aunque la persona cierre el navegador y vuelva a abrir el enlace.
   try {
-    sessionStorage.setItem(`ministros.install-handoff.${userId}`, status)
+    localStorage.setItem(`ministros.install-handoff.${userId}`, status)
   } catch {
     // La pantalla conserva el estado mientras permanezca abierta.
   }
@@ -68,9 +72,29 @@ export function rememberInstallHandoff(userId, status) {
 
 export function clearInstallHandoff(userId) {
   try {
-    sessionStorage.removeItem(`ministros.install-handoff.${userId}`)
+    localStorage.removeItem(`ministros.install-handoff.${userId}`)
   } catch {
     // Sin almacenamiento tampoco hay una decisión guardada.
+  }
+}
+
+function readNotificationAnswers() {
+  try {
+    return localStorage.getItem(notificationAnswerKey)?.split(',') ?? []
+  } catch {
+    return []
+  }
+}
+
+export function hasNotificationAnswer(userId) {
+  return readNotificationAnswers().includes(String(userId))
+}
+
+export function rememberNotificationAnswer(userId) {
+  try {
+    localStorage.setItem(notificationAnswerKey, [...new Set([...readNotificationAnswers(), String(userId)])].join(','))
+  } catch {
+    // Sin almacenamiento, la petición se repite al volver a abrir la app.
   }
 }
 

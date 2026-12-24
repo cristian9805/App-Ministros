@@ -1,6 +1,7 @@
 // Vista abierta y botón Atrás. Los avisos abren una vista concreta con el parámetro ?view= de la dirección.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { changePage } from './page-transition.js'
 
 const views = new Set(['home', 'list', 'events', 'chat', 'chords', 'settings', 'members'])
 
@@ -30,10 +31,15 @@ export function useViewHistory() {
   const [view, setView] = useState(initialView)
   const current = useRef(view)
 
-  const show = useCallback((next) => {
+  const show = useCallback((next, animated = true) => {
+    const from = current.current
     current.current = next
-    setView(next)
-    window.scrollTo(0, 0)
+    function update() {
+      setView(next)
+      window.scrollTo(0, 0)
+    }
+    if (animated) changePage(from, next, update)
+    else update()
   }, [])
 
   useEffect(() => {
@@ -45,11 +51,12 @@ export function useViewHistory() {
       history.pushState({ view: current.current }, '', url)
     }
 
-    function goBack() {
+    function goBack(event) {
       const next = history.state?.view ?? 'home'
       if (next === current.current) return
       if (cancelTopDialog()) history.pushState({ view: current.current }, '')
-      else show(next)
+      // El gesto de volver del iPhone ya desliza la página.
+      else show(next, !event.hasUAVisualTransition)
     }
 
     window.addEventListener('popstate', goBack)

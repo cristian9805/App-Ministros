@@ -16,6 +16,7 @@ const icons = {
   refresh: <path d="M20 4v6h-6m6 0a8 8 0 1 0-.9 7" />,
   filter: <path d="M4 5h16v2l-6 6v5l-4 2v-7L4 7V5Z" />,
   grip: <path d="M5 6h14M5 12h14M5 18h14" />,
+  share: <path d="M12 15V3m-4 4 4-4 4 4M8 10H5v11h14V10h-3" />,
   logout: <path d="M10 5H5v14h5m-1-7h11m-4-4 4 4-4 4" />,
   eye: <><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12Z" /><circle cx="12" cy="12" r="2.5" /></>,
   eyeOff: <path d="m3 3 18 18M9.5 6.3A10 10 0 0 1 12 6c6.4 0 10 6 10 6a17 17 0 0 1-3 3.4M6.1 7.7A17 17 0 0 0 2 12s3.6 6 10 6c1.5 0 2.9-.3 4.1-.9" />,

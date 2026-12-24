@@ -568,9 +568,19 @@ body:has(.member-editor-dialog[open]) { overflow: hidden; }
   font-weight: 700;
   letter-spacing: -.045em;
 }
-.startup-content p { color: var(--muted); font-size: .875rem; }
+.startup-content p { max-width: 36ch; color: var(--muted); font-size: .875rem; }
 .startup-content .button { margin-top: .4rem; }
 .startup-content p:empty { display: none; }
+/* El botón ocupa toda la pantalla para que cualquier toque abra el aviso de permisos. */
+.startup-tap {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-weight: 650;
+}
+.startup-tap::after { content: ""; position: fixed; inset: 0; }
+.login-link.startup-skip { position: relative; z-index: 1; min-height: 44px; }
 .startup-indicator {
   width: 7.5rem;
   height: .2rem;
@@ -588,7 +598,8 @@ body:has(.member-editor-dialog[open]) { overflow: hidden; }
   background: var(--gold);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .startup-content { animation: startup-enter .45s ease-out both; }
+  /* Sin conservar el estado final: un transform activo encerraría el área de .startup-tap. */
+  .startup-content { animation: startup-enter .45s ease-out backwards; }
   .startup-indicator span { animation: startup-sweep 1.25s ease-in-out infinite alternate; }
 
   /* Salida del arranque: el logo emite dos ondas y la app sube por partes mientras viaja al encabezado. */
@@ -645,7 +656,49 @@ body:has(.member-editor-dialog[open]) { overflow: hidden; }
   box-shadow: 0 4px 18px var(--surface-shadow);
 }
 .welcome-action:hover:enabled { background-color: var(--surface-selected); }
-.registration-welcome .welcome-install-help { max-width: 36ch; font-size: .9rem; }
+.welcome-steps-title { margin-top: .35rem; font-size: 1.15rem; line-height: 1.25; }
+.welcome-steps {
+  display: grid;
+  gap: .9rem;
+  width: 100%;
+  margin: 0;
+  padding: 1rem;
+  border-radius: 15px;
+  background: var(--surface);
+  list-style: none;
+  counter-reset: step;
+  text-align: start;
+}
+.welcome-steps li {
+  position: relative;
+  display: grid;
+  justify-items: start;
+  gap: .3rem;
+  padding-inline-start: 2.5rem;
+  counter-increment: step;
+}
+.welcome-steps li::before {
+  content: counter(step);
+  position: absolute;
+  inset: 0 auto auto 0;
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  background: var(--surface-selected);
+  color: var(--accent);
+  font-size: .875rem;
+  font-weight: 750;
+}
+.welcome-steps li[data-done]::before { content: '✓'; background: var(--accent); color: var(--on-accent); }
+.welcome-steps li > span { color: var(--muted); font-size: .9rem; }
+.welcome-steps li > span strong { color: var(--text); }
+.install-share { white-space: nowrap; }
+.install-share svg { width: 1.15em; height: 1.15em; vertical-align: -.2em; }
+.welcome-exit { display: grid; justify-items: center; gap: .65rem; }
+.registration-welcome .welcome-exit p { max-width: 36ch; font-size: .9rem; }
+.login-link.welcome-exit-link { min-height: 44px; color: var(--muted); font-weight: 400; }
 .welcome-mark {
   width: clamp(70px, 12dvh, 96px);
   height: clamp(70px, 12dvh, 96px);
@@ -657,7 +710,7 @@ body:has(.member-editor-dialog[open]) { overflow: hidden; }
   .registration-welcome { animation: welcome-appear .9s ease-out both; }
   .registration-welcome h1 { animation: welcome-appear .95s .25s ease-out both; }
   .registration-welcome h1 + p { animation: welcome-appear 1.1s .5s ease-out both; }
-  .welcome-actions { animation: welcome-appear .9s .75s ease-out both; }
+  .registration-welcome > :nth-child(n + 4) { animation: welcome-appear .9s .75s ease-out both; }
 }
 @keyframes welcome-appear { from { opacity: 0; transform: translateY(12px); } }
 .login-alternative { margin-top: 1rem; }
@@ -861,6 +914,9 @@ body:has(.member-editor-dialog[open]) { overflow: hidden; }
 .setlist-grip { touch-action: none; user-select: none; }
 .setlist-grip:enabled { cursor: grab; }
 .setlist-dragging .setlist-grip:enabled { cursor: grabbing; }
+/* La vista rápida crece desde su tarjeta. Abre a lo alto para que la letra no la cambie de tamaño al llegar. */
+.song-details { transform-origin: top; }
+.song-details[aria-busy="true"] { height: calc(100dvh - 1.5rem); }
 .active-chart { display: grid; min-width: 0; gap: .6rem; }
 .song-editor {
   width: min(42rem, calc(100% - 1.5rem));
@@ -1045,6 +1101,16 @@ body:has(.song-fullscreen-dialog[open]) { overflow: hidden; }
   overflow: auto;
   overscroll-behavior: contain;
 }
+.expandable-sheet:is(:fullscreen, .song-sheet-expanded) :is(.song-charts, .song-chart) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+/* Al cambiar de canción, la anterior ocupa el mismo lugar que la nueva hasta desaparecer. */
+.song-charts { position: relative; }
+.song-chart[data-leaving] { position: absolute; inset: 0; overflow: clip; pointer-events: none; }
 .medley-nav {
   position: sticky;
   top: 0;
@@ -1153,7 +1219,7 @@ button.aligned-chord:is(:hover, :focus-visible) { text-decoration: underline; }
   .setlist-reordering .setlist-dragging {
     transform: translateY(var(--setlist-offset, 0px)) scale(1.018);
   }
-  .detail-dialog[open] { animation: stretch-enter 320ms ease-out; }
+  .detail-dialog[open]:not(.song-details) { animation: stretch-enter 320ms ease-out; }
   .remove-dialog[open], .event-delete-confirmation { animation: stretch-enter 320ms ease-out; }
   :is(.detail-dialog, .remove-dialog)[open]::backdrop { animation: dialog-scrim-enter 200ms ease-out; }
   dialog[open][data-dismissing]::backdrop { animation: detail-scrim-exit 170ms ease-in both; }
@@ -1161,6 +1227,41 @@ button.aligned-chord:is(:hover, :focus-visible) { text-decoration: underline; }
     animation: sheet-expand 280ms cubic-bezier(.16, 1, .3, 1);
   }
 }
+/* Cambio de canción en la proyección: la anterior se va primero para que las dos letras casi no se mezclen. */
+@media (prefers-reduced-motion: no-preference) {
+  .song-chart[data-leaving] { animation: song-leave 480ms ease-out both; }
+  [data-changing-song] :is(.sheet-title, .song-chart:not([data-leaving])) { animation: song-arrive 460ms ease-out both; }
+}
+@keyframes song-leave { 45%, 100% { opacity: 0; } }
+@keyframes song-arrive {
+  0%, 15% { opacity: 0; transform: translateY(8px); }
+  100% { opacity: 1; transform: none; }
+}
+/* Cambio de sección. page-transition.js pone data-page-motion solo mientras las vistas se deslizan. */
+[data-page-motion] {
+  --page-distance: min(100vw, 30rem);
+  .layout { view-transition-name: page; }
+  .quick-nav { view-transition-name: quick-nav; }
+}
+[data-page-motion="previous"] { --page-distance: max(-100vw, -30rem); }
+[data-page-motion]::view-transition { pointer-events: none; }
+[data-page-motion]::view-transition-group(*),
+[data-page-motion]::view-transition-new(*) { animation: none; mix-blend-mode: normal; }
+/* El encabezado y la barra inferior siguen quietos: solo se ve su estado actual. */
+[data-page-motion]::view-transition-old(root),
+[data-page-motion]::view-transition-old(quick-nav) { display: none; }
+[data-page-motion]::view-transition-old(page) {
+  top: var(--page-shift, 0px);
+  mix-blend-mode: normal;
+  animation: page-leave 340ms cubic-bezier(.3, .7, .2, 1) both;
+}
+[data-page-motion]::view-transition-new(page) { animation: page-arrive 340ms cubic-bezier(.3, .7, .2, 1) both; }
+[data-page-motion="rise"]::view-transition-old(page) { animation: page-fade 160ms ease-out both; }
+[data-page-motion="rise"]::view-transition-new(page) { animation: page-rise 320ms cubic-bezier(.2, .8, .3, 1) both; }
+@keyframes page-leave { to { opacity: 0; transform: translateX(calc(var(--page-distance) * -1)); } }
+@keyframes page-arrive { from { opacity: 0; transform: translateX(var(--page-distance)); } }
+@keyframes page-fade { to { opacity: 0; } }
+@keyframes page-rise { from { opacity: 0; transform: translateY(28px); } }
 /* Estiramiento compartido: lo que crece a lo alto se angosta, y al revés, sin pasar de unos pocos puntos. */
 @keyframes stretch-enter {
   from { opacity: 0; transform: translateY(16px) scale(1.02, .9); }

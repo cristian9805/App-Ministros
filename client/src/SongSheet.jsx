@@ -102,8 +102,12 @@ function legacyLayout(sections) {
   return rows
 }
 
-// layout es una lista de filas. Cada fila tiene fragmentos de texto o acordes y su ancho en columnas.
-function AlignedChart({ layout, capo, zoom, onZoom }) {
+// leaving marca la canción anterior, que se desvanece sobre la nueva sin recibir toques.
+function AlignedChart({ song, mobile, zoom, onZoom, leaving = false, onLeft, onSongPart, sendSongPart }) {
+  const { capo, sections } = song
+  const alignedLayout = (mobile ? song.mobileLayout : null) ?? song.layout
+  // layout es una lista de filas. Cada fila tiene fragmentos de texto o acordes y su ancho en columnas.
+  const layout = useMemo(() => alignedLayout ?? legacyLayout(sections), [alignedLayout, sections])
   const viewport = useRef(null)
   const medleyScroll = useRef(null)
   const sectionId = useId()
@@ -139,6 +143,16 @@ function AlignedChart({ layout, capo, zoom, onZoom }) {
   }), [destinations, layout, selectChord])
 
   useEffect(() => () => medleyScroll.current?.(), [])
+
+  // Sigue al coordinador cuando toca un punto en otro dispositivo. Los desplazamientos a mano no se comparten.
+  const followSongPart = useEffectEvent(({ songId, part }) => {
+    const destination = [...destinations.values()][part]
+    if (songId === song.id && destination) scrollToMedleySong(destination.id)
+  })
+
+  useEffect(() => {
+    if (!leaving) return onSongPart?.((jump) => followSongPart(jump))
+  }, [leaving, onSongPart])
 
   // Desplaza la hoja hasta una canción del popurrí. Cualquier gesto de la persona detiene la animación.
   function scrollToMedleySong(id) {
@@ -228,13 +242,19 @@ function AlignedChart({ layout, capo, zoom, onZoom }) {
   }, [onZoom])
 
   return (
-    <>
+    <div className="song-chart" data-leaving={leaving || undefined} inert={leaving}
+      onAnimationEnd={(event) => {
+        if (leaving && event.target === event.currentTarget) onLeft()
+      }}>
       {destinations.size > 0 && (
         <nav className="medley-nav" aria-label="Saltar a una canción del popurrí">
-          {[...destinations.values()].map(({ id, number, title, color }) => (
+          {[...destinations.values()].map(({ id, number, title, color }, part) => (
             <button key={id} type="button" className="medley-jump" aria-label={`Canción ${number}: ${title}`}
               title={`Canción ${number}: ${title}`} aria-controls={id} style={{ '--medley-color': color }}
-              onClick={() => scrollToMedleySong(id)} />
+              onClick={() => {
+                scrollToMedleySong(id)
+                sendSongPart?.(song.id, part)
+              }} />
           ))}
         </nav>
       )}
@@ -243,16 +263,22 @@ function AlignedChart({ layout, capo, zoom, onZoom }) {
           {chart}
         </div>
       </div>
-      {selectedChord && <ChordDialog chord={findGuitarChord(selectedChord.symbol)} symbol={selectedChord.symbol} capo={capo}
+      {selectedChord && !leaving && <ChordDialog chord={findGuitarChord(selectedChord.symbol)} symbol={selectedChord.symbol} capo={capo}
         piano={selectedChord.piano ?? defaultPiano} onInstrumentChange={(piano) => selectChord({ ...selectedChord, piano })}
         closeLabel="Volver a la canción" onClose={() => selectChord(null)} />}
-    </>
+    </div>
   )
 }
 
+// Cada arreglo conserva su partitura mientras no cambien la letra, el tono ni el capo.
+function chartKey({ id, revision, tone, capo }) {
+  return `${id}:${revision}:${tone}:${capo}`
+}
+
 // allowFullscreen identifica la proyección en vivo. toneControl reemplaza las etiquetas de tono y capo.
+// onSongPart recibe los saltos del popurrí de otros dispositivos. sendSongPart comparte los de este y solo lo tiene el coordinador.
 export default function SongSheet({ song, className = '', showFit = false, toneControl, allowFullscreen = false,
-  reconnecting = false, fullscreenTools, countdownNotice }) {
+  reconnecting = false, fullscreenTools, countdownNotice, onSongPart, sendSongPart }) {
   const [zoom, setZoom] = useState(defaultZoom)
   const [nativeFullscreen, setNativeFullscreen] = useState(false)
   const [expanded, setExpanded] = useState(false)
@@ -263,8 +289,13 @@ export default function SongSheet({ song, className = '', showFit = false, toneC
   const fullscreenButton = useRef(null)
   const restoreFocus = useRef(false)
   const mobile = useSyncExternalStore(subscribeToScreen, isMobileScreen)
-  const alignedLayout = (mobile ? song.mobileLayout : null) ?? song.layout
-  const layout = useMemo(() => alignedLayout ?? legacyLayout(song.sections), [alignedLayout, song.sections])
+  // La canción nueva se muestra de inmediato. La anterior solo permanece mientras termina el fundido.
+  const [charts, setCharts] = useState({ song, leaving: null })
+  if (charts.song !== song) {
+    const changed = charts.song.id !== song.id
+    setCharts({ song, leaving: changed ? (allowFullscreen && motionAllowed() ? charts.song : null) : charts.leaving })
+  }
+  const { leaving } = charts
 
   useEffect(() => {
     if (!allowFullscreen) return
@@ -325,9 +356,10 @@ export default function SongSheet({ song, className = '', showFit = false, toneC
 
   const chart = (
     <article ref={sheet} className={`panel song-sheet ${className}${allowFullscreen ? ' expandable-sheet' : ''}${expanded ? ' song-sheet-expanded' : ''}`}
+      data-changing-song={leaving ? '' : undefined}
       style={allowFullscreen ? { '--sheet-origin': expansionOrigin } : undefined} aria-label={song.title}>
       <div className="sheet-header">
-        <div className="sheet-title">
+        <div key={song.id} className="sheet-title">
           <div className="sheet-title-row">
             <h2>{song.title}</h2>
             <SongExternalLink href={song.externalUrl} />
@@ -352,7 +384,12 @@ export default function SongSheet({ song, className = '', showFit = false, toneC
         {fullscreen && <p className="sheet-reconnecting" role="status">{reconnecting ? 'Sin conexión. Reconectando…' : ''}</p>}
       </div>
       {fullscreen && countdownNotice}
-      <AlignedChart key={`${song.id}:${song.revision}:${song.tone}:${song.capo}`} layout={layout} capo={song.capo} zoom={zoom} onZoom={setZoom} />
+      <div className="song-charts">
+        {[leaving, song].filter(Boolean).map((shown) => (
+          <AlignedChart key={chartKey(shown)} song={shown} mobile={mobile} zoom={zoom} onZoom={setZoom}
+            onSongPart={onSongPart} sendSongPart={sendSongPart} leaving={shown !== song} onLeft={() => setCharts((current) => ({ ...current, leaving: null }))} />
+        ))}
+      </div>
       {fullscreen && fullscreenTools}
     </article>
   )

@@ -1,10 +1,16 @@
-// Pantalla de arranque. También pide el permiso de notificaciones en la app instalada.
+// Pantalla de arranque. En la app instalada también pide activar las notificaciones y espera la respuesta.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import BrandMark from './BrandMark.jsx'
 import { motionAllowed } from './motion.js'
+import { isAppleMobile } from './pwa-install.js'
+import { requestDeviceNotifications } from './useChatNotifications.js'
 
 const flightMs = 700
+// Algunos navegadores ocultan la pregunta y nunca responden. Después de este plazo se puede entrar sin esperar.
+const permissionWaitMs = 10_000
+// Deja leer la confirmación antes de entrar.
+const confirmationMs = 1200
 
 // El logo grande termina con el tamaño y la posición exactos del logo del encabezado.
 function flyToHeader(mark, destination) {
@@ -26,40 +32,87 @@ function flyToHeader(mark, destination) {
   return [flight, shadow, ...bars]
 }
 
-export default function StartupScreen({ leaving, onLeft, needsPermission, onPermissionDecision }) {
-  const mark = useRef(null)
-  const automaticRequest = useRef(null)
-  const decisionHandled = useRef(false)
-  const [requesting, setRequesting] = useState(false)
-  const [showPermissionButton, setShowPermissionButton] = useState(false)
-  const [permissionMessage, setPermissionMessage] = useState('')
+// Safari solo muestra el aviso de permiso como respuesta a un toque. Chrome lo muestra sin él.
+function firstPhase() {
+  return isAppleMobile && Notification.permission === 'default' ? 'tap' : 'asking'
+}
 
-  const handleDecision = useCallback((decision) => {
-    if (decision !== 'granted' && decision !== 'denied') return false
-    if (!decisionHandled.current) {
-      decisionHandled.current = true
-      onPermissionDecision(decision)
+// Abre el aviso del sistema sin botones. Si hace falta un toque, vale en cualquier parte de la pantalla.
+// Con el permiso ya concedido no hay aviso: suscribe el dispositivo y lo confirma.
+// onDecision recibe true si la respuesta queda guardada y no hay que volver a preguntar.
+function NotificationStep({ onDecision }) {
+  const [phase, setPhase] = useState(firstPhase)
+  const [message, setMessage] = useState('')
+  const [canSkip, setCanSkip] = useState(false)
+  const automaticRequest = useRef(false)
+
+  const activate = useCallback(async () => {
+    try {
+      if ((await requestDeviceNotifications()) === 'granted') {
+        setPhase('active')
+        return
+      }
+      if (Notification.permission === 'denied') {
+        onDecision(true)
+        return
+      }
+      // Cerrar el aviso sin responder deja el permiso pendiente.
+      setMessage('Elige Permitir para enterarte de los mensajes, eventos y canciones nuevas.')
+    } catch {
+      setMessage('No se pudieron activar las notificaciones.')
     }
-    return true
-  }, [onPermissionDecision])
+    setPhase('tap')
+    setCanSkip(true)
+  }, [onDecision])
 
   useEffect(() => {
-    if (!needsPermission) return
-    let active = true
-    // El botón solo es necesario si el aviso automático termina sin una decisión.
-    automaticRequest.current ??= Promise.resolve().then(() => Notification.requestPermission())
-    automaticRequest.current.then((decision) => {
-      if (!active) return
-      if (decision === 'denied' && Notification.permission === 'default') setShowPermissionButton(true)
-      else if (!handleDecision(decision)) setShowPermissionButton(true)
-    }, () => {
-      if (!active) return
-      setShowPermissionButton(true)
-    })
-    return () => {
-      active = false
-    }
-  }, [handleDecision, needsPermission])
+    if (phase !== 'asking' || automaticRequest.current) return
+    automaticRequest.current = true
+    activate()
+  }, [activate, phase])
+
+  useEffect(() => {
+    if (phase !== 'asking') return
+    const timer = setTimeout(() => {
+      setPhase('tap')
+      setCanSkip(true)
+    }, permissionWaitMs)
+    return () => clearTimeout(timer)
+  }, [phase])
+
+  useEffect(() => {
+    if (phase !== 'active') return
+    const timer = setTimeout(() => onDecision(true), confirmationMs)
+    return () => clearTimeout(timer)
+  }, [onDecision, phase])
+
+  function requestFromTap() {
+    // Safari exige pedirlo dentro del toque, así que el efecto no debe repetir la solicitud.
+    automaticRequest.current = true
+    setMessage('')
+    setPhase('asking')
+    activate()
+  }
+
+  // Seguir sin avisos cuenta como rechazo. Si el permiso existe pero falló la activación, se reintenta otro día.
+  function skip() {
+    onDecision(Notification.permission !== 'granted')
+  }
+
+  if (phase === 'active') return <p role="status">Notificaciones activadas</p>
+  return (
+    <>
+      <p role="status">{message || 'Permite las notificaciones para enterarte de los mensajes, eventos y canciones nuevas.'}</p>
+      {phase === 'tap' && <button type="button" className="startup-tap" onClick={requestFromTap}>
+        {canSkip ? 'Toca la pantalla para intentar de nuevo' : 'Toca la pantalla para continuar'}
+      </button>}
+      {canSkip && <button type="button" className="login-link startup-skip" onClick={skip}>Continuar sin notificaciones</button>}
+    </>
+  )
+}
+
+export default function StartupScreen({ leaving, onLeft, needsPermission, onPermissionDecision }) {
+  const mark = useRef(null)
 
   useLayoutEffect(() => {
     if (!leaving) return
@@ -75,34 +128,13 @@ export default function StartupScreen({ leaving, onLeft, needsPermission, onPerm
     return () => animations.forEach((animation) => animation.cancel())
   }, [leaving, onLeft])
 
-  async function requestNotifications() {
-    if (requesting) return
-    setRequesting(true)
-    setPermissionMessage('')
-    try {
-      const decision = await Notification.requestPermission()
-      if (!handleDecision(decision)) setPermissionMessage('Vuelve a abrir el aviso y elige si quieres recibir notificaciones.')
-    } catch {
-      setPermissionMessage('No se pudo abrir el permiso. Intenta de nuevo.')
-    } finally {
-      setRequesting(false)
-    }
-  }
-
   return (
     <main className="startup-screen" aria-label="Ministros" data-leaving={leaving || undefined} inert={leaving}>
       <div className="startup-content">
         <div className="startup-emblem"><BrandMark ref={mark} className="startup-mark" /></div>
         <h1>Ministros</h1>
         <div className="startup-indicator" aria-hidden="true"><span /></div>
-        {needsPermission ? (
-          <>
-            {showPermissionButton && <button type="button" className="button button-main" disabled={requesting} onClick={requestNotifications}>
-              Activar notificaciones
-            </button>}
-            <p role="status">{requesting || !showPermissionButton ? 'Esperando tu respuesta…' : permissionMessage}</p>
-          </>
-        ) : <p role="status">Iniciando…</p>}
+        {needsPermission ? <NotificationStep onDecision={onPermissionDecision} /> : <p role="status">Iniciando…</p>}
       </div>
     </main>
   )

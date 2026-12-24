@@ -216,8 +216,8 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
                 style={{ '--setlist-offset': `${offsetAt(index)}px` }}>
                 <button type="button" className={`row-text setlist-song setlist-song-open${readOnly ? '' : ' setlist-song-manage'}`}
                   aria-haspopup="dialog" aria-keyshortcuts={readOnly ? undefined : 'Shift+F10'}
-                  onClick={() => {
-                    if (!suppressPreview.current) setDetails(song)
+                  onClick={(event) => {
+                    if (!suppressPreview.current) setDetails({ id: song.id, title: song.title, card: event.currentTarget.closest('li') })
                     suppressPreview.current = false
                   }}
                   {...(!readOnly && {
@@ -278,7 +278,7 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
       {!drag && <BackToTop label="Volver al inicio de las canciones" />}
       {showSaved && <SavedSongs songs={savedSongs} disabled={busy} onAdd={(id) => update([...orderedIds, id])} onDelete={removeSong}
         onClose={() => setShowSaved(false)} />}
-      {details && <SongDetails key={details.id} id={details.id} title={details.title}
+      {details && <SongDetails key={details.id} id={details.id} title={details.title} card={details.card}
         onClose={() => setDetails(null)} onSessionChange={onSessionChange} />}
       {songActions && (
         <dialog ref={actionsDialog} className="remove-dialog setlist-actions-dialog" aria-labelledby="song-actions-title"

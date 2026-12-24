@@ -2,7 +2,13 @@
 
 import { useEffect, useState } from 'react'
 import { getChatNotificationKey, updateChatNotifications } from './api.js'
-import { isRunningInstalled } from './pwa-install.js'
+import { hasNotificationAnswer, isAppleMobile, isMobileDevice, isRunningInstalled } from './pwa-install.js'
+
+const blockedHelp = isAppleMobile
+  ? 'Las notificaciones están bloqueadas. Abre los ajustes del iPhone, toca Notificaciones, elige Ministros y permítelas. Luego vuelve aquí.'
+  : isMobileDevice
+    ? 'Las notificaciones están bloqueadas. Mantén presionado el icono de Ministros, toca Información de la app y permite las notificaciones. Luego vuelve aquí.'
+    : 'Las notificaciones están bloqueadas. Permítelas para Ministros en los ajustes del navegador y vuelve aquí.'
 
 function supportsChatNotifications() {
   return window.isSecureContext && 'serviceWorker' in navigator &&
@@ -14,7 +20,7 @@ async function subscribeToNotifications(registration, publicKey) {
   const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission()
   if (permission !== 'granted') {
     throw new Error(permission === 'denied'
-      ? 'Permite las notificaciones de Ministros en los ajustes del teléfono o del navegador.'
+      ? blockedHelp
       : 'Autoriza las notificaciones para activarlas en este dispositivo.')
   }
   let subscription = await registration.pushManager.getSubscription()
@@ -30,17 +36,22 @@ async function subscribeToNotifications(registration, publicKey) {
   return subscription
 }
 
-// En la app instalada, el permiso se pide en la pantalla de arranque si la persona aún no ha respondido.
-export function needsInstalledNotificationSetup() {
-  return isRunningInstalled() && supportsChatNotifications() && Notification.permission === 'default'
+// La app instalada pide los avisos al arrancar una sola vez por cuenta y nunca si están bloqueados.
+// Un permiso concedido también cuenta: en Android la app hereda el de Chrome y falta suscribir el dispositivo.
+export function needsInstalledNotificationSetup(userId) {
+  return isRunningInstalled() && supportsChatNotifications() &&
+    Notification.permission !== 'denied' && !hasNotificationAnswer(userId)
 }
 
-// Activa los avisos sin preguntar cuando el permiso ya está concedido.
-export async function enableGrantedChatNotifications() {
-  if (!isRunningInstalled() || !supportsChatNotifications() || Notification.permission !== 'granted') return
+// Pide el permiso y suscribe el dispositivo. Con el permiso pendiente, Safari exige llamarla desde un toque.
+export async function requestDeviceNotifications() {
+  if (!supportsChatNotifications()) return 'unsupported'
+  const decision = await Notification.requestPermission()
+  if (decision !== 'granted') return decision
   const { registration, publicKey } = await loadNotificationDevice()
   const subscription = await subscribeToNotifications(registration, publicKey)
   await updateChatNotifications({ action: 'enable', subscription: subscription.toJSON() })
+  return decision
 }
 
 // Al ingresar, retira la suscripción de otra cuenta que usó este dispositivo y cierra los avisos de mensajes propios.

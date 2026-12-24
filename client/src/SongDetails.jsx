@@ -1,20 +1,22 @@
 // Vista rápida de una canción de la lista con su tono y capo guardados.
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { getSongDetails } from './api.js'
-import { dismissDialog, isDialogBackdropClick } from './motion.js'
+import { dismissToCard, growFromCard, isDialogBackdropClick } from './motion.js'
 import SongSheet from './SongSheet.jsx'
 
-export default function SongDetails({ id, title, onClose, onSessionChange }) {
+// card es la tarjeta de la lista: la ventana crece desde ella y al cerrarse vuelve a su lugar.
+export default function SongDetails({ id, title, card, onClose, onSessionChange }) {
   const dialog = useRef(null)
   const [song, setSong] = useState(null)
   const [error, setError] = useState('')
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current
     element.showModal()
+    growFromCard(element, card)
     return () => element.close()
-  }, [])
+  }, [card])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -29,11 +31,11 @@ export default function SongDetails({ id, title, onClose, onSessionChange }) {
   }, [id, onSessionChange])
 
   function dismiss() {
-    dismissDialog(dialog.current, onClose)
+    dismissToCard(dialog.current, card, onClose)
   }
 
   return (
-    <dialog ref={dialog} className="song-editor detail-dialog" aria-labelledby="song-details-title"
+    <dialog ref={dialog} className="song-editor detail-dialog song-details" aria-busy={!song && !error} aria-labelledby="song-details-title"
       onCancel={(event) => {
         event.preventDefault()
         event.stopPropagation()

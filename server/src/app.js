@@ -396,6 +396,18 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     return `event: chat-history\ndata: ${chat.hiddenThrough(id)}\n\nevent: chat\ndata: ${chat.latestIncomingId(id)}\n\n${chatChangeNotice}`;
   }
 
+  // Lleva a los demás dispositivos a la parte del popurrí que tocó el coordinador. No se guarda: quien se conecta
+  // después no se desplaza. origin permite que el dispositivo que envió la orden ignore su propio aviso.
+  function publishSongPart(service, { songId, part, origin }) {
+    const message = `event: song-part\ndata: ${JSON.stringify({ songId, part, origin })}\n\n`;
+    for (const [response, token] of connections) {
+      const user = auth.getSession(token);
+      if (user && (user.role === 'coordinator' || (service.joinedIds.includes(user.id) && canJoinService(service, user.id)))) {
+        sendToConnection(response, message);
+      }
+    }
+  }
+
   // Lo que cambió en otra PC llega a los dispositivos por los mismos avisos que un cambio de esta.
   function publishCloudChanges(changed) {
     for (const [response, token] of connections) {
@@ -759,9 +771,18 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       if (!active.countdown || active.countdown.endsAt !== body.endsAt || active.countdown.songId !== body.songId) return;
       store.cancelCountdown(active.id);
       runCountdown();
-    } else if (action === 'tone' || action === 'capo' || action === 'reset-song') {
+    } else if (action === 'tone' || action === 'capo' || action === 'reset-song' || action === 'part') {
       if (!active.songId || active.songId !== body.songId) {
         throw new RequestError(409, 'La canción en pantalla cambió.');
+      }
+      if (action === 'part') {
+        const { song } = snapshot();
+        const parts = (song.layout ?? song.sections).filter(({ songPart }) => songPart);
+        if (!Number.isInteger(body.part) || !parts[body.part] || !/^[0-9a-f]{32}$/.test(body.origin)) {
+          throw new RequestError(422, 'Esa parte ya no está en la canción.');
+        }
+        publishSongPart(active, body);
+        return;
       }
       if (action === 'reset-song') {
         // La misma transacción que inicia una proyección limpia los dos ajustes en vivo.
@@ -1044,7 +1065,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         // Calcula las formas solicitadas para Guitarra sin escribir en la proyección.
         return sendJson(response, 200, arrangeSong(song, tone, capo));
       }
-      const action = /^\/api\/service\/(start|join|song|countdown|cancel-countdown|tone|capo|reset-song|end)$/.exec(path)?.[1];
+      const action = /^\/api\/service\/(start|join|song|countdown|cancel-countdown|tone|capo|reset-song|part|end)$/.exec(path)?.[1];
       if (isBootstrap || isEvents || (method === 'POST' && action)) {
         const user = auth.getSession(token);
         if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');

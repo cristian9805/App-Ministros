@@ -176,6 +176,65 @@ test('publishes the live service by role and identifies musicians by session', a
   }
 });
 
+test('takes the other devices to the medley part chosen by the coordinator', async (t) => {
+  const database = await fixture(t, [['cristian', 'coordinator'], ['ana', 'musician'], ['daniel', 'musician']]);
+  const app = await openApp(database);
+  // Acumula los avisos de un dispositivo. Los saltos no llegan como estado del servicio.
+  async function listen(cookie) {
+    const response = await app.request('/api/events', undefined, cookie);
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let received = '';
+    return {
+      async until(text) {
+        while (!received.includes(text)) {
+          const { value, done } = await reader.read();
+          assert.equal(done, false);
+          received += value;
+        }
+        return received;
+      },
+    };
+  }
+  try {
+    const admin = await app.login('cristian');
+    const ana = await app.login('ana');
+    const daniel = await app.login('daniel');
+    const path = '/api/repertoire/songs/nuevo-dia';
+    const song = await (await app.request(path, undefined, admin.cookie)).json();
+    const source = '[Cancion 1]: Primera\n[G]Letra\n\n[Canción 2]: Segunda\n[C]Otra letra';
+    assert.equal((await app.request(path, { ...song, source }, admin.cookie)).status, 204);
+    assert.equal((await app.action('start', admin.cookie)).status, 204);
+    const serviceId = (await states(app, admin.cookie).next()).value.id;
+    assert.equal((await app.action('join', ana.cookie, { serviceId })).status, 204);
+    assert.equal((await app.action('song', admin.cookie, { serviceId, songId: 'nuevo-dia' })).status, 204);
+
+    const origin = 'a'.repeat(32);
+    const jump = { serviceId, songId: 'nuevo-dia', part: 1, origin };
+    const coordinator = await listen(admin.cookie);
+    const musician = await listen(ana.cookie);
+    const waiting = await listen(daniel.cookie);
+    assert.equal((await app.action('part', ana.cookie, jump)).status, 403);
+    assert.equal((await app.action('part', admin.cookie, { ...jump, songId: 'en-tu-presencia' })).status, 409);
+    for (const invalid of [{ part: 2 }, { part: -1 }, { part: '1' }, { part: undefined }, { origin: 'x' }]) {
+      assert.equal((await app.action('part', admin.cookie, { ...jump, ...invalid })).status, 422);
+    }
+    assert.equal((await app.action('part', admin.cookie, jump)).status, 204);
+    const notice = `event: song-part\ndata: {"songId":"nuevo-dia","part":1,"origin":"${origin}"}\n\n`;
+    for (const device of [coordinator, musician]) {
+      assert.equal((await device.until(notice)).split('event: song-part').length, 2);
+    }
+
+    // Quien no se ha unido no recibe el salto, y quien se conecta después no se desplaza.
+    const late = await listen(ana.cookie);
+    assert.equal((await app.action('end', admin.cookie, { serviceId })).status, 204);
+    for (const device of [waiting, late]) {
+      assert.doesNotMatch(await device.until('data: {"service":null'), /song-part/);
+    }
+  } finally {
+    await app.close();
+  }
+});
+
 test('requires a separate absolute database path for production', () => {
   const production = { NODE_ENV: 'production' };
   assert.equal(configuredDatabase({}), defaultDatabase);

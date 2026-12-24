@@ -88,7 +88,7 @@ export function saveCountdownSeconds(seconds) {
   return post('/api/settings/countdown', { seconds })
 }
 
-// Órdenes del servicio en vivo: start, join, song, countdown, cancel-countdown, tone, capo, reset-song y end.
+// Órdenes del servicio en vivo: start, join, song, countdown, cancel-countdown, tone, capo, reset-song, part y end.
 export function sendAction(action, body, signal) {
   return post(`/api/service/${action}`, body, signal)
 }

@@ -1,9 +1,10 @@
 // Estado en vivo de la app: servicio, lista de canciones, conexión, avisos del calendario y mensajes sin leer.
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { getChatMessages, getSession } from './api.js'
 import { openLiveConnection } from './live-connection.js'
 import { mergeLiveSnapshot } from './live-snapshot.js'
+import { deviceId } from './song-parts.js'
 
 function parseMessageId(value) {
   const id = Number(value)
@@ -33,6 +34,14 @@ export function useLiveService(userId, onSessionChange) {
   const readId = Math.max(savedReadId, chatHistoryFloor)
   const [unreadCount, setUnreadCount] = useState(0)
   const hasUnread = latestIncomingId > readId
+  const songPartListeners = useRef(new Set())
+
+  // Un salto dentro del popurrí es un aviso del momento. No es parte del estado, para que no se repita al volver a dibujar la hoja.
+  const onSongPart = useCallback((listener) => {
+    const listeners = songPartListeners.current
+    listeners.add(listener)
+    return () => listeners.delete(listener)
+  }, [])
 
   const applyChatHistoryFloor = useCallback((id) => {
     setChatHistoryFloor((previous) => Math.max(previous, id))
@@ -138,6 +147,12 @@ export function useLiveService(userId, onSessionChange) {
         current.user.position !== next.user.position || current.invited !== next.invited) ? next : current)
     }
 
+    function receiveSongPart(event) {
+      const jump = JSON.parse(event.data)
+      // Este dispositivo ya se desplazó al tocar el punto.
+      if (jump.origin !== deviceId) songPartListeners.current.forEach((listener) => listener(jump))
+    }
+
     const closeConnection = openLiveConnection({
       onSnapshot: receiveSnapshot,
       onDisconnect: handleDisconnect,
@@ -146,6 +161,7 @@ export function useLiveService(userId, onSessionChange) {
         'chat-history': (event) => applyChatHistoryFloor(parseMessageId(event.data)),
         'chat-change': () => setChatChangeVersion((version) => version + 1),
         chat: receiveChat,
+        'song-part': receiveSongPart,
         calendar: () => setCalendarVersion((version) => version + 1),
       },
     })
@@ -155,6 +171,6 @@ export function useLiveService(userId, onSessionChange) {
     }
   }, [applyChatHistoryFloor, userId, onSessionChange])
 
-  return { snapshot, connected, calendarVersion, applySetlist, chatVersion, chatChangeVersion, chatHistoryFloor, applyChatHistoryFloor,
+  return { snapshot, connected, calendarVersion, applySetlist, onSongPart, chatVersion, chatChangeVersion, chatHistoryFloor, applyChatHistoryFloor,
     chatReadId: readId, unreadCount: hasUnread ? unreadCount : 0, markChatRead }
 }

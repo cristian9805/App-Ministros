@@ -81,6 +81,7 @@ En la columna de acceso, **equipo** incluye a los coordinadores y a los músicos
 | `POST /api/service/song` | Coordinador | Proyecta una canción de la lista |
 | `POST /api/service/countdown`, `/cancel-countdown` | Coordinador | Programa la próxima canción o cancela el envío |
 | `POST /api/service/tone`, `/capo`, `/reset-song` | Coordinador | Ajustes en vivo de la canción en pantalla |
+| `POST /api/service/part` | Coordinador | Lleva a los demás dispositivos a una parte del popurrí en pantalla. `part` es su posición desde 0 y `origin` identifica al dispositivo que envía. No se guarda |
 | `GET /api/service/songs/:id` | Equipo | Canción de la lista. Admite `capo` y `tone` para una vista personal |
 
 Excepto `start`, las órdenes incluyen `serviceId`, para que una pestaña antigua no cambie el servicio siguiente.
@@ -127,6 +128,7 @@ Excepto `start`, las órdenes incluyen `serviceId`, para que una pestaña antigu
 | `chat` | Número del último mensaje recibido |
 | `chat-change` | Se editó, ocultó o eliminó un mensaje. La app vuelve a leer los que muestra |
 | `chat-history` | Último mensaje oculto al vaciar el chat |
+| `song-part` | El coordinador tocó el punto de una parte del popurrí. La app se desplaza a ella, salvo en el dispositivo que lo envió |
 | `calendar` | Cambiaron los eventos. La app los vuelve a consultar |
 
 ## Base de datos
