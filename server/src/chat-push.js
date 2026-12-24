@@ -29,6 +29,15 @@ export function validPushSubscription({ endpoint, keys } = {}) {
   return { endpoint: url, keys: { p256dh: keys.p256dh, auth: keys.auth } };
 }
 
+// Un teléfono apagado recibe el aviso al conectarse si no pasó este plazo, en segundos.
+const chatLifetime = 60 * 60;
+const newsLifetime = 24 * 60 * 60;
+
+// El calendario del equipo usa la hora de Costa Rica.
+const eventDate = new Intl.DateTimeFormat('es-CR', {
+  timeZone: 'America/Costa_Rica', weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit',
+});
+
 const sessionHash = (token) => createHash('sha256').update(token).digest('hex');
 
 function notificationPreview(text, limit) {
@@ -76,13 +85,13 @@ export function createChatPush(db, deliver = webPush.sendNotification) {
   `);
   let closed = false;
 
-  async function send(devices, message) {
+  async function send(devices, message, lifetime = chatLifetime) {
     const payload = JSON.stringify(message);
     await Promise.all(devices.map(async (device) => {
       try {
         await deliver(JSON.parse(device.subscription), payload, {
           vapidDetails: { ...keys, subject: device.subject },
-          TTL: 3600,
+          TTL: lifetime,
           timeout: 5000,
         });
       } catch (error) {
@@ -122,6 +131,12 @@ export function createChatPush(db, deliver = webPush.sendNotification) {
     },
     notifyMember(name, position) {
       return send(coordinators.all(), { type: 'member', name, position });
+    },
+    notifyEvent({ id, name, location, startsAt }, authorId) {
+      return send(recipients.all(authorId), { type: 'event', id, name, location, date: eventDate.format(startsAt) }, newsLifetime);
+    },
+    notifySong({ id, title, artist }, authorId) {
+      return send(recipients.all(authorId), { type: 'song', id, title, artist }, newsLifetime);
     },
     notify({ id, authorId, authorName, body }) {
       return send(recipients.all(authorId), {

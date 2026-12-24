@@ -151,6 +151,7 @@ test('brings only the songs of a copied database, even when that computer is emp
   await waitFor(() => cloud.documents.has('canciones/propia'));
   assert.equal(await app.login('cristian'), 401);
   assert.deepEqual(names(cloud).filter((name) => /^(usuarios|canciones|mensajes|eventos)\//u.test(name)), ['canciones/propia']);
+  await waitFor(() => cloud.documents.get('listas/servicio')?.data.songIds.join() === 'propia');
   assert.ok(!(await readdir(home.folder)).includes('traer-canciones.sqlite'));
   assert.equal((await readdir(home.folder)).filter((name) => name.startsWith('canciones-traidas-')).length, 1);
   await app.close();

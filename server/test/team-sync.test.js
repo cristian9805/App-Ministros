@@ -100,10 +100,10 @@ test('chat changes from both computers are combined', async (t) => {
   const cristian = primaryAdministratorId;
   const localId = (computer, body) => computer.chat.list(cristian, {}).messages.find((message) => message.body === body).id;
 
-  home.chat.change(ana.id, first.id, 'edit', 'uno editado');
-  server.chat.change(cristian, localId(server, 'uno'), 'hide');
-  server.chat.change(ana.id, localId(server, 'dos'), 'delete');
-  home.chat.change(ana.id, second.id, 'edit', 'dos editado');
+  home.chat.change(ana, first.id, 'edit', 'uno editado');
+  server.chat.change({ id: cristian }, localId(server, 'uno'), 'hide');
+  server.chat.change(ana, localId(server, 'dos'), 'delete');
+  home.chat.change(ana, second.id, 'edit', 'dos editado');
   await exchange(home, server);
   for (const computer of [home, server]) {
     assert.deepEqual(computer.read(cristian).slice(-1), ['tres']);
@@ -154,7 +154,7 @@ test('two people with the same username keep separate accounts', async (t) => {
   }
 });
 
-test('deleted events disappear everywhere and an edit wins over a deletion', async (t) => {
+test('deleted events disappear everywhere, also when they were edited on another computer', async (t) => {
   const cloud = createCloud();
   const home = await createComputer(t, cloud, 'casa');
   const server = await createComputer(t, cloud, 'inicial');
@@ -164,12 +164,71 @@ test('deleted events disappear everywhere and an edit wins over a deletion', asy
   home.calendar.remove(edited.id, 1);
   server.calendar.update(edited.id, 1, { ...event('Ensayo general'), cover: null, coverType: null });
   await exchange(home, server);
-  for (const { calendar } of [home, server]) assert.deepEqual(calendar.list().map(({ name }) => name), ['Ensayo general']);
+  for (const { calendar } of [home, server]) assert.deepEqual(calendar.list(), []);
+  assert.ok(![...cloud.documents.keys()].some((path) => path.startsWith('eventos/')));
+});
 
-  // Una base nueva tampoco recupera el evento eliminado.
-  const other = await createComputer(t, cloud, 'otra');
-  await other.sync();
-  assert.deepEqual(other.calendar.list().map(({ name }) => name), ['Ensayo general']);
+test('messages and events deleted in the Firebase console disappear, even the last one', async (t) => {
+  const cloud = createCloud();
+  const home = await createComputer(t, cloud, 'casa');
+  const ana = await home.register('ana');
+  const [first] = [home.say(ana, 'uno'), home.say(ana, 'dos')];
+  home.calendar.create(event('Ensayo'));
+  await home.sync();
+  const paths = (name) => [...cloud.documents.keys()].filter((path) => path.startsWith(`${name}/`));
+
+  // Eliminar en la app borra el documento, no deja una marca.
+  const total = paths('mensajes').length;
+  home.chat.change(ana, first.id, 'delete');
+  await home.sync();
+  assert.equal(paths('mensajes').length, total - 1);
+
+  for (const path of [...paths('mensajes'), ...paths('eventos')]) cloud.documents.delete(path);
+  // Basta la consulta periódica, sin recargar la app.
+  await home.sync();
+  assert.deepEqual(home.read(ana.id), []);
+  assert.deepEqual(home.calendar.list(), []);
+  await exchange(home);
+  assert.deepEqual([...paths('mensajes'), ...paths('eventos')], []);
+});
+
+test('marks left by earlier versions become real deletions', async (t) => {
+  const cloud = createCloud();
+  const home = await createComputer(t, cloud, 'casa');
+  const saved = home.calendar.create(event('Ensayo'));
+  await home.sync();
+  cloud.put(`eventos/${saved.id}`, { deleted: true });
+  await exchange(home);
+  assert.deepEqual(home.calendar.list(), []);
+  assert.ok(!cloud.documents.has(`eventos/${saved.id}`));
+});
+
+test('an empty Firestore database recovers everything from the local copy', async (t) => {
+  const cloud = createCloud();
+  const home = await createComputer(t, cloud, 'casa');
+  const ana = await home.register('ana');
+  home.say(ana, 'Hola');
+  home.calendar.create(event('Ensayo'));
+  await home.sync();
+  const before = [...cloud.documents.keys()].sort();
+  cloud.documents.clear();
+  await exchange(home);
+  assert.ok(home.read(ana.id).includes('Hola'));
+  assert.deepEqual([...cloud.documents.keys()].filter((path) => !path.startsWith('ajustes/')).sort(),
+    before.filter((path) => !path.startsWith('ajustes/')));
+});
+
+test('an administrator can delete any message or the whole chat', async (t) => {
+  const home = await createComputer(t, createCloud(), 'casa');
+  const ana = await home.register('ana');
+  const message = home.say(ana, 'uno');
+  const [admin, other] = [{ id: primaryAdministratorId, isAdmin: 1 }, { id: primaryAdministratorId }];
+  assert.equal(home.chat.change(other, message.id, 'delete'), 'forbidden');
+  assert.equal(home.chat.change(admin, message.id, 'edit', 'x'), 'forbidden');
+  assert.equal(home.chat.change(admin, message.id, 'delete'), 'saved');
+  home.say(ana, 'dos');
+  home.chat.clearAll();
+  assert.deepEqual(home.read(ana.id), []);
 });
 
 test('roles edited in the Firebase console apply when the app is reloaded', async (t) => {

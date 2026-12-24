@@ -46,7 +46,7 @@ export default function ChordLibrary() {
       <ChordInstrumentSwitch piano={piano} onChange={chooseInstrument} />
       <div className="chord-library-search">
         <div className="setlist-search" role="search" aria-label="Biblioteca de acordes">
-          <input type="search" aria-label={root ? 'Buscar una variante' : 'Buscar una nota o acorde'}
+          <input type="search" autoCorrect="off" spellCheck={false} aria-label={root ? 'Buscar una variante' : 'Buscar una nota o acorde'}
             placeholder={root ? `Buscar variante de ${root}` : 'Buscar nota o acorde'}
             value={query} onChange={(event) => setQuery(event.target.value)} />
         </div>

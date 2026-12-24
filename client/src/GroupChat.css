@@ -14,6 +14,12 @@ body:has(.group-chat) :is(.topbar, .quick-nav) {
   background: color-mix(in srgb, var(--surface) 65%, transparent);
 }
 body:has(.group-chat) .quick-nav { position: static; }
+:root[data-keyboard] body:has(.group-chat) #root {
+  position: fixed;
+  inset: var(--viewport-top) 0 auto;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: var(--viewport-height);
+}
 .layout:has(.group-chat) {
   display: flex;
   flex-direction: column;
@@ -142,12 +148,15 @@ body:has(.group-chat) .quick-nav { position: static; }
   color: inherit;
   font: inherit;
   resize: vertical;
+  field-sizing: content;
 }
 .chat-compose textarea::placeholder { color: var(--muted); }
 
 @media (max-height: 440px) {
-  body:has(.group-chat) .topbar-inner { min-height: 48px; }
   .chat-compose { padding-block: .3rem; }
+  /* Con el teléfono en horizontal y el teclado abierto solo queda espacio para la conversación. */
+  :root[data-keyboard] body:has(.group-chat) :is(.topbar, .page-heading) { display: none; }
+  :root[data-keyboard] body:has(.group-chat) #root, :root[data-keyboard] .group-chat { grid-template-rows: minmax(0, 1fr); }
 }
 
 @media (prefers-reduced-motion: no-preference) {

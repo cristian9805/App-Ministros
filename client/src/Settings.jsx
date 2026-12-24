@@ -1,11 +1,29 @@
-import { useState } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import { maxCountdownSeconds, minCountdownSeconds } from '../../shared/projection-countdown.js'
 import { saveCountdownSeconds } from './api.js'
+import InstallSteps from './InstallSteps.jsx'
+import { canRequestInstallation, isAppleMobile, isInstalled, isRunningInstalled, requestInstallation, subscribeToInstallation } from './pwa-install.js'
 import { useChatNotifications } from './useChatNotifications.js'
 import MembersSettings from './MembersSettings.jsx'
 import PageHeading from './PageHeading.jsx'
 import ProfileSettings from './ProfileSettings.jsx'
 import { changeTheme } from './theme.js'
+
+// Quien entró desde el navegador puede instalar la app después del registro.
+function InstallSettings() {
+  const installed = useSyncExternalStore(subscribeToInstallation, isInstalled)
+  const canRequest = useSyncExternalStore(subscribeToInstallation, canRequestInstallation)
+  if (installed) return null
+
+  return (
+    <section className="settings-panel" aria-labelledby="install-title">
+      <h2 id="install-title" className="settings-title">Instalar la app</h2>
+      {canRequest
+        ? <button type="button" className="button button-main" onClick={() => requestInstallation().catch(() => {})}>Instalar</button>
+        : <p className="meta settings-note"><InstallSteps /></p>}
+    </section>
+  )
+}
 
 function ChatNotificationSettings({ onSessionChange }) {
   const { supported, device, enabled, busy, error, toggle, retry } = useChatNotifications(onSessionChange)
@@ -16,6 +34,11 @@ function ChatNotificationSettings({ onSessionChange }) {
         disabled={!device || busy} onClick={toggle}>
         <span aria-hidden="true" />
       </button>
+      {!supported && <p className="meta settings-note">
+        {isAppleMobile && !isRunningInstalled()
+          ? 'En iPhone y iPad los avisos funcionan al abrir Ministros desde su icono en la pantalla de inicio.'
+          : 'Este navegador no permite recibir avisos.'}
+      </p>}
       {error && <p className="error" role="alert">{error}</p>}
       {supported && !device && error && (
         <button type="button" className="button button-quiet" onClick={retry}>Reintentar</button>
@@ -77,6 +100,7 @@ export default function Settings({ user, invited, openMembers, onSessionChange, 
       </PageHeading>
       <ProfileSettings user={user} invited={invited} onSessionChange={onSessionChange}
         onSignOut={onSignOut} signingOut={signingOut} />
+      <InstallSettings />
       {(invited || user.role === 'coordinator') && <ChatNotificationSettings onSessionChange={onSessionChange} />}
       <section className="settings-panel" aria-labelledby="theme-title">
         <h2 id="theme-title" className="settings-title">Tema</h2>

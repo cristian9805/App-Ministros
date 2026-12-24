@@ -10,6 +10,7 @@ function notify() {
 window.addEventListener('beforeinstallprompt', (event) => {
   event.preventDefault()
   installPrompt = event
+  notify()
 })
 
 window.addEventListener('appinstalled', () => {
@@ -28,6 +29,14 @@ export function subscribeToInstallation(listener) {
 export function isRunningInstalled() {
   return standalone.matches || navigator.standalone === true
 }
+
+export function canRequestInstallation() {
+  return Boolean(installPrompt)
+}
+
+// Safari en iPad se identifica como Mac.
+export const isAppleMobile = /iPad|iPhone|iPod/u.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
 
 export function isInstalled() {
   return installed || isRunningInstalled()
@@ -65,9 +74,7 @@ export async function requestInstallation() {
   const event = installPrompt
   installPrompt = undefined
   const result = (await event.prompt()) ?? (await event.userChoice)
-  if (result.outcome === 'accepted') {
-    installed = true
-    notify()
-  }
+  if (result.outcome === 'accepted') installed = true
+  notify()
   return result.outcome
 }

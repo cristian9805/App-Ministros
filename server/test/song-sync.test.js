@@ -32,6 +32,7 @@ function createComputer(t, cloud, { projected = [] } = {}) {
         if (!['G', 'D', 'C'].includes(value.tone)) throw new Error('tono');
         return value;
       },
+      isSongInUse: (id) => projected.includes(id),
       canUseSetlist: (ids) => projected.every((id) => ids.includes(id)),
     }),
     onChange() {},
@@ -117,7 +118,7 @@ test('the projected song stays in the list until the service moves on', async (t
   assert.ok(!server.repertoire.getSetlist().songIds.includes('nuevo-dia'));
 });
 
-test('unusable or deleted cloud documents never damage the local songs', async (t) => {
+test('unusable cloud documents never damage the local songs', async (t) => {
   const cloud = createCloud();
   const server = createComputer(t, cloud);
   await server.sync();
@@ -125,15 +126,39 @@ test('unusable or deleted cloud documents never damage the local songs', async (
   await server.sync();
   assert.equal(server.repertoire.get('nuevo-dia').title, 'Un nuevo día');
   assert.equal(cloud.documents.get('canciones/nuevo-dia').data.title, 'Rota');
-
-  cloud.documents.delete('canciones/en-tu-presencia');
-  server.edit('en-tu-presencia', { title: 'Vuelve' });
-  await server.sync();
-  await server.sync();
-  assert.equal(cloud.documents.get('canciones/en-tu-presencia').data.title, 'Vuelve');
 });
 
-test('saving a song in the app uploads it', async (t) => {
+test('a song deleted in the app or in the Firebase console disappears everywhere', async (t) => {
+  const cloud = createCloud();
+  const server = createComputer(t, cloud, { projected: ['caminamos-en-tu-luz'] });
+  const home = createComputer(t, cloud);
+  await server.sync();
+  await home.sync();
+
+  assert.equal(home.repertoire.remove('nuevo-dia'), true);
+  await home.sync();
+  assert.ok(!cloud.documents.has('canciones/nuevo-dia'));
+  cloud.documents.delete('canciones/en-tu-presencia');
+  // Una edición pendiente no recupera la canción eliminada.
+  server.edit('en-tu-presencia', { title: 'Editada' });
+  await server.sync();
+  await home.sync();
+  for (const { repertoire } of [server, home]) {
+    assert.deepEqual(repertoire.all().map(({ id }) => id), ['caminamos-en-tu-luz']);
+    assert.deepEqual(repertoire.getSetlist().songIds, ['caminamos-en-tu-luz']);
+  }
+
+  // La que está en pantalla espera, aunque la colección haya quedado vacía.
+  cloud.documents.delete('canciones/caminamos-en-tu-luz');
+  await server.sync();
+  assert.ok(server.repertoire.get('caminamos-en-tu-luz'));
+  server.projected.length = 0;
+  await server.sync();
+  assert.deepEqual(server.repertoire.all(), []);
+  assert.deepEqual([...cloud.documents.keys()], ['listas/servicio']);
+});
+
+test('saving and deleting a song in the app reaches the cloud', async (t) => {
   const folder = await mkdtemp(join(tmpdir(), 'ministros-nube-'));
   const database = join(folder, 'app.sqlite');
   const db = openDatabase(database);
@@ -153,13 +178,23 @@ test('saving a song in the app uploads it', async (t) => {
   });
   const login = await post('/api/login', { username: 'cristian', password: 'contraseña-de-prueba' });
   assert.equal(login.status, 200);
+  const cookie = login.headers.get('set-cookie').split(';')[0];
   const id = '11111111-1111-4111-8111-111111111111';
-  const saved = await post(`/api/repertoire/imports/${id}`, song('Nueva'), login.headers.get('set-cookie').split(';')[0]);
+  const saved = await post(`/api/repertoire/imports/${id}`, song('Nueva'), cookie);
   assert.equal(saved.status, 200);
   for (let attempt = 0; attempt < 50 && !cloud.documents.has(`canciones/${id}`); attempt++) {
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   assert.equal(cloud.documents.get(`canciones/${id}`)?.data.title, 'Nueva');
+
+  assert.equal((await post(`/api/repertoire/songs/${id}/delete`, {})).status, 401);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    assert.equal((await post(`/api/repertoire/songs/${id}/delete`, {}, cookie)).status, 204);
+  }
+  for (let attempt = 0; attempt < 50 && cloud.documents.has(`canciones/${id}`); attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.ok(!cloud.documents.has(`canciones/${id}`));
 });
 
 test('the Firestore client signs in with the key and reports a missing database', async (t) => {

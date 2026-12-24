@@ -215,6 +215,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       ...songCollections({
         repertoire,
         validateSong,
+        isSongInUse,
         canUseSetlist(songIds) {
           const active = store.getActive();
           return [active?.songId, active?.countdown?.songId].every((id) => !id || songIds.includes(id));
@@ -231,6 +232,11 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     onChange: publishCloudChanges,
     warn: reportProblem,
   });
+
+  function isSongInUse(id) {
+    const active = store.getActive();
+    return active?.songId === id || active?.countdown?.songId === id;
+  }
 
   function bringSongs() {
     if (!songsFile) return;
@@ -580,6 +586,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     const current = auth.getSession(token);
     if (!current) throw new RequestError(401, 'Inicia sesión para continuar.');
     if (current.role !== 'coordinator') throw new RequestError(403, 'Esta acción requiere el rol de coordinador.');
+    return current;
   }
 
   function validateSongIds(songIds) {
@@ -652,7 +659,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   // El editor crea el ID al abrirse. Guardar no depende de una lectura previa ni de un plazo.
   async function saveNewSong(request, token, id) {
     const song = validateSong(await readJson(request, songRequestLimit), { rescan: true, preserveInline: true });
-    requireCoordinator(token);
+    const author = requireCoordinator(token);
     const result = repertoire.importSong(id, song);
     if (result === 'full') throw new RequestError(409, 'La lista está llena. Quita una canción antes de guardar esta.');
     if (result === 'exists') {
@@ -666,6 +673,9 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       }
     }
     publish();
+    if (result === 'imported') {
+      chatPush.notifySong({ id, ...song }, author.id).catch(() => console.warn('No se pudo notificar la canción nueva.'));
+    }
     return { id, ...coordinatorCatalog() };
   }
 
@@ -821,6 +831,12 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         const user = auth.getSession(token);
         if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
         if (!isTeamMember(user)) throw new RequestError(403, 'El chat es para el equipo convocado.');
+        const { everyone } = await readJson(request);
+        if (everyone) {
+          if (!auth.getSession(token)?.isAdmin) throw new RequestError(403, 'Solo un administrador puede vaciar el chat de todos.');
+          chat.clearAll();
+          notifyChatChange();
+        }
         const hiddenThrough = chat.clear(user.id);
         for (const [connection, sessionToken] of connections) {
           if (auth.getSession(sessionToken)?.id === user.id) {
@@ -842,7 +858,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         if (action === 'edit' && (typeof text !== 'string' || !text.trim() || text.length > 2000)) {
           throw new RequestError(422, 'Escribe un mensaje de hasta 2 000 caracteres.');
         }
-        const result = chat.change(user.id, id, action, action === 'edit' ? text.trim() : undefined);
+        const result = chat.change(user, id, action, action === 'edit' ? text.trim() : undefined);
         if (result === 'forbidden') throw new RequestError(403, 'Solo puedes editar o eliminar para todos tus propios mensajes.');
         if (result === 'missing') throw new RequestError(404, 'Este mensaje ya no está disponible.');
         notifyChatChange(action === 'hide' ? user.id : undefined);
@@ -923,10 +939,11 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         if (method === 'POST' && (path === '/api/calendar' || eventWriteRoute)) {
           if (!coordinator) throw new RequestError(403, 'Solo el coordinador puede administrar eventos.');
           const body = await readJson(request, encodedCoverLimit + 4096);
-          requireCoordinator(token);
+          const author = requireCoordinator(token);
           if (!eventWriteRoute) {
             const event = calendar.create(validateCalendarEvent(body));
             notifyCalendar();
+            chatPush.notifyEvent(event, author.id).catch(() => console.warn('No se pudo notificar el evento nuevo.'));
             return sendJson(response, 201, event);
           }
           if (!Number.isSafeInteger(body.revision) || body.revision < 1) {
@@ -947,13 +964,13 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
           return sendJson(response, 200, result.event);
         }
       }
-      const repertoireRoute = /^\/api\/repertoire\/(setlist|preview|import|imports\/([a-f0-9-]{36})|songs\/([a-z0-9-]{1,64}))$/.exec(path);
+      const repertoireRoute = /^\/api\/repertoire\/(setlist|preview|import|imports\/([a-f0-9-]{36})|songs\/([a-z0-9-]{1,64})(\/delete)?)$/.exec(path);
       if (repertoireRoute && (method === 'GET' || method === 'POST')) {
         const user = auth.getSession(token);
         if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
         if (user.role !== 'coordinator') throw new RequestError(403, 'Solo el coordinador administra el repertorio.');
-        const [, route, importId, id] = repertoireRoute;
-        if (method === 'GET' && id) {
+        const [, route, importId, id, deleteSong] = repertoireRoute;
+        if (method === 'GET' && id && !deleteSong) {
           const song = repertoire.get(id);
           if (!song) throw new RequestError(404, 'No se encontró la canción.');
           return sendJson(response, 200, song);
@@ -961,6 +978,12 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         if (method === 'POST') {
           if (route === 'import') return sendJson(response, 200, await importDocument(request, token, url.searchParams.get('format')));
           if (importId) return sendJson(response, 200, await saveNewSong(request, token, importId));
+          if (deleteSong) {
+            if (isSongInUse(id)) throw new RequestError(409, 'La canción está en pantalla o programada. Cambia de canción antes de eliminarla.');
+            // Repetir la solicitud no falla si la canción ya se eliminó.
+            if (repertoire.remove(id)) publish();
+            return response.writeHead(204, { 'Cache-Control': 'no-store' }).end();
+          }
           const result = await writeRepertoire(request, token, route, id);
           if (result) return sendJson(response, 200, result);
           response.writeHead(204, { 'Cache-Control': 'no-store' }).end();

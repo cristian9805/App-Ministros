@@ -136,6 +136,13 @@ export function createFirestore(key, { origin = firestoreOrigin } = {}) {
         throw error;
       }
     },
+    async count(collection) {
+      const [{ result }] = await request(`${documents}:runAggregationQuery`, { structuredAggregationQuery: {
+        structuredQuery: { from: [{ collectionId: collection }] },
+        aggregations: [{ alias: 'total', count: {} }],
+      } });
+      return Number(result.aggregateFields.total.integerValue);
+    },
     // Solo escribe si el documento sigue en la versión conocida, o si todavía no existe.
     async save(path, data, version) {
       const { updateTime } = await commit({

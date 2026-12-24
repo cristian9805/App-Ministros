@@ -138,6 +138,44 @@ test('shows piano keys and the lowest note for every chord in the library', () =
   assert.ok(notesFor('Cadd9').every(({ pitch }) => !isBlackPianoKey(pitch)));
 });
 
+test('checks the live stream as soon as a suspended phone shows the app again', ({ mock }) => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const network = new EventTarget();
+  network.navigator = { onLine: true };
+  const page = new EventTarget();
+  const sources = [];
+  const close = openLiveConnection({ onSnapshot() {}, onDisconnect() {}, listeners: {} }, {
+    network,
+    page,
+    createSource() {
+      const source = new EventTarget();
+      source.close = () => { source.closed = true; };
+      sources.push(source);
+      return source;
+    },
+  });
+  const show = (visibilityState) => {
+    page.visibilityState = visibilityState;
+    page.dispatchEvent(new Event('visibilitychange'));
+  };
+
+  sources[0].dispatchEvent(new Event('heartbeat'));
+  sources[0].onmessage({ data: 'canción' });
+  show('hidden');
+  mock.timers.tick(15_000);
+  show('visible');
+  assert.equal(sources.length, 1);
+  show('hidden');
+  mock.timers.tick(10_000);
+  assert.equal(sources.length, 1);
+  show('visible');
+  assert.equal(sources[0].closed, true);
+  assert.equal(sources.length, 2);
+  close();
+  show('visible');
+  assert.equal(sources.length, 2);
+});
+
 test('recovers a silent live stream and resumes immediately when the browser goes online', ({ mock }) => {
   mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const network = new EventTarget();
@@ -287,4 +325,40 @@ test('delivers chat push without reading previous notifications and ignores malf
   });
   await Promise.all(jobs);
   assert.deepEqual(notices, [{ title: 'Ana', body: 'Ensayo a las siete' }]);
+});
+
+test('shows new events and songs and opens their view when tapped', async () => {
+  const handlers = new Map();
+  const notices = [];
+  const opened = [];
+  const source = readFileSync(new URL('../../client/public/sw.js', import.meta.url), 'utf8');
+  runInNewContext(source, {
+    URL,
+    self: {
+      addEventListener: (name, handler) => handlers.set(name, handler),
+      location: { origin: 'https://ministros.example.test' },
+      registration: { async showNotification(title, { body, tag }) { notices.push({ title, body, tag }); } },
+      clients: { matchAll: async () => [], openWindow: async (url) => { opened.push(url); } },
+    },
+  });
+
+  const jobs = [];
+  const waitUntil = (job) => jobs.push(job);
+  for (const message of [
+    { type: 'event', id: 'e1', name: 'Ensayo', date: 'viernes 8 de enero, 7:30 p. m.', location: 'Templo' },
+    { type: 'song', id: 's1', title: 'Canción nueva', artist: 'Grupo' },
+    { type: 'song', id: 's2', title: 'Sin artista' },
+  ]) handlers.get('push')({ data: { json: () => message }, waitUntil });
+  await Promise.all(jobs);
+  assert.deepEqual(notices, [
+    { title: 'Nuevo evento: Ensayo', body: 'viernes 8 de enero, 7:30 p. m.\nTemplo', tag: 'ministros-event:e1' },
+    { title: 'Nueva canción en Ministros', body: 'Canción nueva · Grupo', tag: 'ministros-song:s1' },
+    { title: 'Nueva canción en Ministros', body: 'Sin artista', tag: 'ministros-song:s2' },
+  ]);
+
+  for (const tag of ['ministros-event:e1', 'ministros-song:s1', 'ministros-chat:ana', 'ministros-chat', 'ministros-member']) {
+    handlers.get('notificationclick')({ notification: { tag, close() {} }, waitUntil });
+  }
+  await Promise.all(jobs);
+  assert.deepEqual(opened.map((url) => new URL(url).searchParams.get('view')), ['events', 'list', 'chat', 'chat', 'members']);
 });

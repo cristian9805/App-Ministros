@@ -235,6 +235,16 @@ export default function GroupChat({ user, connected, chatVersion, chatChangeVers
     }
   }, [markVisibleMessages])
 
+  useEffect(() => {
+    // Al abrir el teclado o crecer el mensaje, el historial se acorta. Mantiene visible lo más reciente.
+    const box = scrollbox.current
+    const observer = new ResizeObserver(() => {
+      if (follow.current) box.scrollTop = box.scrollHeight
+    })
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [])
+
   useEffect(() => () => request.current?.abort(), [])
   useEffect(() => {
     if (!menuOpen) return
@@ -273,12 +283,12 @@ export default function GroupChat({ user, connected, chatVersion, chatChangeVers
     audio.current = unlockChatAudio(audio.current)
   }
 
-  async function clear() {
+  async function clear(everyone) {
     if (clearing || clearDialog.current.hasAttribute('data-dismissing')) return
     setClearing(true)
     setClearError('')
     try {
-      const { hiddenThrough } = await clearChatHistory()
+      const { hiddenThrough } = await clearChatHistory(everyone)
       clearDialog.current?.close()
       onHistoryCleared(hiddenThrough)
     } catch (error) {
@@ -343,7 +353,8 @@ export default function GroupChat({ user, connected, chatVersion, chatChangeVers
       firstLoaded.current ??= message.id
       lastLoaded.current = Math.max(lastLoaded.current, message.id)
       setMessages((current) => mergeMessages(current, [message], true))
-      setText('')
+      // Conserva lo que se haya escrito mientras se enviaba.
+      setText((current) => current.startsWith(text) ? current.slice(text.length) : current)
       draft.current = null
     } catch (error) {
       if (error.status === 401) onSessionChange(null)
@@ -386,16 +397,21 @@ export default function GroupChat({ user, connected, chatVersion, chatChangeVers
       }}>
         <h2 id="clear-chat-title">¿Vaciar chat?</h2>
         <p>Los mensajes actuales se ocultarán en tu cuenta. Los nuevos seguirán llegando.</p>
+        {user.isAdmin && <p>También puedes eliminarlos para todo el equipo. Esta acción no se puede deshacer.</p>}
         {clearError && <p className="error" role="alert">{clearError}</p>}
         <div className="editor-actions">
           <button type="button" className="button button-quiet" disabled={clearing} onClick={cancelClear} autoFocus>Cancelar</button>
-          <button type="button" className="button button-danger" disabled={!connected || clearing} onClick={clear}>
-            {clearing ? 'Vaciando…' : 'Vaciar chat'}
+          <button type="button" className="button button-danger" disabled={!connected || clearing} onClick={() => clear(false)}>
+            {clearing ? 'Vaciando…' : user.isAdmin ? 'Vaciar para mí' : 'Vaciar chat'}
           </button>
+          {user.isAdmin && (
+            <button type="button" className="button button-danger" disabled={!connected || clearing}
+              onClick={() => clear(true)}>Eliminar para todos</button>
+          )}
         </div>
       </dialog>
       {selectedMessage && <ChatMessageActions message={selectedMessage} own={selectedMessage.authorId === user.id}
-        connected={connected} onChanged={messageChanged} onClose={() => setMessageActions(null)} onSessionChange={onSessionChange} />}
+        canDelete={selectedMessage.authorId === user.id || Boolean(user.isAdmin)} connected={connected} onChanged={messageChanged} onClose={() => setMessageActions(null)} onSessionChange={onSessionChange} />}
       <div className="chat-conversation">
         <div className="chat-history" ref={scrollbox} onScroll={(event) => {
           const box = event.currentTarget
@@ -444,11 +460,13 @@ export default function GroupChat({ user, connected, chatVersion, chatChangeVers
           {sendError && <p className="error" role="alert">{sendError}</p>}
           <div className="chat-input-row">
             <textarea aria-label="Mensaje" placeholder="Escribe un mensaje" rows={1} maxLength={2000}
-              value={text} readOnly={sending} onChange={(event) => {
+              value={text} onChange={(event) => {
                 setText(event.target.value)
                 setSendError('')
               }} />
             <IconButton type="submit" icon="send" label="Enviar mensaje" className="button-main"
+              // Mantiene el foco en el mensaje para que el teclado del teléfono siga abierto.
+              onMouseDown={(event) => event.preventDefault()}
               disabled={sending || !connected || !text.trim()} />
           </div>
         </form>

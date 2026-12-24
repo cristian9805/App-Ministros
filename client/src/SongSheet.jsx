@@ -269,8 +269,9 @@ export default function SongSheet({ song, className = '', showFit = false, toneC
   }, [allowFullscreen])
 
   useEffect(() => {
-    if (fullscreen) return keepScreenAwake()
-  }, [fullscreen])
+    // El músico lee la canción proyectada sin tocar el teléfono, también fuera de la pantalla completa.
+    if (allowFullscreen) return keepScreenAwake()
+  }, [allowFullscreen])
 
   useLayoutEffect(() => {
     if (expanded && !dialog.current.open) {

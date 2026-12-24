@@ -98,6 +98,8 @@ export function createChatStore(db) {
     WHERE id = ? AND author_id = ? AND NOT (${isWelcome}) AND deleted_at IS NULL`);
   const remove = db.prepare(`UPDATE group_chat_messages SET body = '', deleted_at = ?
     WHERE id = ? AND author_id = ? AND NOT (${isWelcome}) AND deleted_at IS NULL`);
+  const removeAny = db.prepare("UPDATE group_chat_messages SET body = '', deleted_at = ? WHERE id = ? AND deleted_at IS NULL");
+  const removeAll = db.prepare("UPDATE group_chat_messages SET body = '', deleted_at = ? WHERE deleted_at IS NULL");
   const findAvatar = db.prepare(`
     SELECT profile_photo AS photo FROM accounts WHERE id = ? AND deleted_at IS NULL
       AND EXISTS (SELECT 1 FROM group_chat_messages WHERE author_id = accounts.id AND NOT (${isWelcome}))
@@ -143,10 +145,14 @@ export function createChatStore(db) {
       const previous = find.get(user.id, clientId, user.id);
       return { message: previous && previous.id > hiddenThrough(user.id) ? previous : null, created: false };
     },
-    change(userId, id, action, body) {
+    // Vacía el chat para todo el equipo.
+    clearAll() { removeAll.run(Date.now()); },
+    // Un administrador puede eliminar cualquier mensaje, incluidas las bienvenidas.
+    change({ id: userId, isAdmin }, id, action, body) {
       const current = findVisible.get(id, hiddenThrough(userId), userId);
       if (!current) return 'missing';
       if (action === 'hide') return hide.run(userId, id).changes ? 'saved' : 'missing';
+      if (action === 'delete' && isAdmin) return removeAny.run(Date.now(), id).changes ? 'saved' : 'missing';
       if (current.authorId !== userId) return 'forbidden';
       const result = action === 'edit' ? edit.run(body, Date.now(), id, userId) : remove.run(Date.now(), id, userId);
       return result.changes ? 'saved' : 'missing';

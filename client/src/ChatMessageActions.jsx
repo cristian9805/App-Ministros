@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { changeChatMessage } from './api.js'
 import { dismissDialog, isDialogBackdropClick } from './motion.js'
 
-export default function ChatMessageActions({ message, own, connected, onChanged, onClose, onSessionChange }) {
+export default function ChatMessageActions({ message, own, canDelete, connected, onChanged, onClose, onSessionChange }) {
   const dialog = useRef(null)
   const [action, setAction] = useState(null)
   const [draft, setDraft] = useState(message.body)
@@ -72,12 +72,14 @@ export default function ChatMessageActions({ message, own, connected, onChanged,
         </>
       ) : (
         <div className="chat-action-options">
-          {own && <>
+          {own && (
             <button type="button" className="button button-quiet" disabled={!connected || pending}
               onClick={() => { setError(''); setAction('edit') }}>Editar</button>
+          )}
+          {canDelete && (
             <button type="button" className="button button-danger" disabled={!connected || pending}
               onClick={() => { setError(''); setAction('delete') }}>Eliminar para todos</button>
-          </>}
+          )}
           <button type="button" className="button button-quiet" disabled={!connected || pending}
             onClick={() => save('hide')}>Eliminar para mí</button>
           <button type="button" className="button button-quiet" disabled={pending} onClick={dismiss}>Cerrar</button>

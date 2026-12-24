@@ -8,6 +8,7 @@ const icons = {
   close: <path d="m6 6 12 12M18 6 6 18" />,
   stop: <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" />,
   edit: <path d="m14 6 4 4M4 20l4-.8L20 7 17 4 4.8 16Z" />,
+  trash: <path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5" />,
   heart: <path d="M12 20.5 4.5 13a4.8 4.8 0 0 1 6.8-6.8l.7.7.7-.7a4.8 4.8 0 0 1 6.8 6.8Z" />,
   plus: <path d="M12 5v14M5 12h14" />,
   refresh: <path d="M20 4v6h-6m6 0a8 8 0 1 0-.9 7" />,

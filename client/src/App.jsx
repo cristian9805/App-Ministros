@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { defaultCountdownSeconds } from '../../shared/projection-countdown.js'
-import { getSession, logout, saveSetlist, sendAction } from './api.js'
+import { deleteSong, getSession, logout, saveSetlist, sendAction } from './api.js'
 import BrandMark from './BrandMark.jsx'
 import CapoSelect from './CapoSelect.jsx'
 import ChoiceGrid from './ChoiceGrid.jsx'
@@ -26,6 +26,7 @@ import { readInstallHandoff, rememberInstallHandoff } from './pwa-install.js'
 import { formatSongKey, toSharpTone } from './song-key.js'
 import { enableGrantedChatNotifications, needsInstalledNotificationSetup, reconcileChatNotifications } from './useChatNotifications.js'
 import { useLiveService } from './useLiveService.js'
+import { useViewHistory } from './useViewHistory.js'
 import './App.css'
 
 // La pantalla de proyección no descarga el editor hasta que el coordinador lo abre.
@@ -49,7 +50,7 @@ function PanelHeader({ title, children }) {
   return <div className="panel-header"><h2>{title}</h2>{children}</div>
 }
 
-function CoordinatorView({ session, snapshot, view, navigate, connected, calendarVersion, disabled, act, changeSetlist, onSessionChange,
+function CoordinatorView({ session, snapshot, view, navigate, connected, calendarVersion, disabled, act, changeSetlist, removeSong, onSessionChange,
   onImportSaved, countdownNotice, countdownSeconds }) {
   const [editor, setEditor] = useState(null)
   const [guitarSelected, setGuitarSelected] = useState(false)
@@ -131,7 +132,7 @@ function CoordinatorView({ session, snapshot, view, navigate, connected, calenda
       )}
       {view === 'list' && (
         <ServiceSetlist service={service} setlist={setlist} repertoire={repertoire} userId={session.user.id} onSessionChange={onSessionChange}
-          disabled={disabled} act={act} changeSetlist={changeSetlist} onImport={() => setEditor({})} onEdit={(id) => setEditor({ id })}
+          disabled={disabled} act={act} changeSetlist={changeSetlist} removeSong={removeSong} onImport={() => setEditor({})} onEdit={(id) => setEditor({ id })}
           countdownSeconds={countdownSeconds} />
       )}
       {view === 'events' && (
@@ -216,10 +217,7 @@ function LiveApp({ session, onSessionChange }) {
     unreadCount, markChatRead } = useLiveService(session.user.id, onSessionChange)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
-  const [view, setView] = useState(() => {
-    const requested = new URLSearchParams(window.location.search).get('view')
-    return ['chat', 'chords', 'members'].includes(requested) ? requested : 'home'
-  })
+  const [view, navigate] = useViewHistory()
   const layout = useRef(null)
   const previousView = useRef(view)
 
@@ -268,16 +266,6 @@ function LiveApp({ session, onSessionChange }) {
     }
   }, [joiningServiceId, onSessionChange])
 
-  function navigate(nextView) {
-    setView(nextView)
-    const url = new URL(window.location.href)
-    if (url.searchParams.has('view') && nextView !== url.searchParams.get('view')) {
-      url.searchParams.delete('view')
-      window.history.replaceState(null, '', url)
-    }
-    window.scrollTo(0, 0)
-  }
-
   async function send(operation) {
     setPending(true)
     setError('')
@@ -303,6 +291,7 @@ function LiveApp({ session, onSessionChange }) {
     setError('')
     try {
       await logout()
+      navigate('home')
       onSessionChange(null)
     } catch (error) {
       setError(error.message)
@@ -362,6 +351,7 @@ function LiveApp({ session, onSessionChange }) {
             disabled={!connected || pending}
             act={act}
             changeSetlist={(value) => send(() => saveSetlist(value))}
+            removeSong={(id) => send(() => deleteSong(id))}
             onSessionChange={onSessionChange}
             onImportSaved={applySetlist}
             countdownNotice={countdownNotice}

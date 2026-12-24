@@ -1206,6 +1206,47 @@ test('sends private chat notifications only to enabled devices and persists thei
   }
 });
 
+test('notifies the rest of the team once about new events and songs', async (t) => {
+  const database = await fixture(t, [['cristian', 'coordinator'], ['ana', 'musician']]);
+  const origin = 'https://ministros.example.test';
+  const deliveries = [];
+  const app = await openApp(database, false, origin, async ({ endpoint }, payload, { TTL }) => {
+    deliveries.push({ device: endpoint.split('/').at(-1), TTL, ...JSON.parse(payload) });
+  });
+  try {
+    const admin = (await app.login('cristian')).cookie;
+    const ana = (await app.login('ana')).cookie;
+    for (const [device, cookie] of [['director', admin], ['ana', ana]]) {
+      const subscription = {
+        endpoint: 'https://fcm.googleapis.com/fcm/send/' + device,
+        keys: { p256dh: createECDH('prime256v1').generateKeys().toString('base64url'), auth: randomBytes(16).toString('base64url') },
+      };
+      assert.equal((await app.request('/api/chat/notifications', { action: 'enable', subscription }, cookie, origin)).status, 200);
+    }
+
+    const event = { name: 'Ensayo general', location: 'Templo', date: '2027-01-08', time: '19:30', reminderMinutes: [] };
+    const created = await app.request('/api/calendar', event, admin, origin);
+    assert.equal(created.status, 201);
+    const { id, revision } = await created.json();
+    const [{ date, ...eventNotice }] = deliveries;
+    assert.deepEqual(eventNotice, { device: 'ana', TTL: 86400, type: 'event', id, name: 'Ensayo general', location: 'Templo' });
+    assert.match(date, /^viernes,? 8 de enero.*7:30/u);
+    assert.equal((await app.request('/api/calendar', event, ana, origin)).status, 403);
+    assert.equal((await app.request(`/api/calendar/${id}`, { ...event, name: 'Ensayo', revision }, admin, origin)).status, 200);
+    assert.equal(deliveries.length, 1);
+
+    const songId = '0b7f3c52-6a0e-4c1d-9a57-2f1f0c9d4e11';
+    const song = { title: 'Canción nueva', artist: 'Grupo', tone: 'G', mode: 'major', capo: 0, source: '[G]Letra de prueba' };
+    // Reintentar o corregir la misma canción no repite el aviso.
+    for (const title of [song.title, song.title, 'Canción corregida']) {
+      assert.equal((await app.request(`/api/repertoire/imports/${songId}`, { ...song, title }, admin, origin)).status, 200);
+    }
+    assert.deepEqual(deliveries.slice(1), [{ device: 'ana', TTL: 86400, type: 'song', id: songId, title: 'Canción nueva', artist: 'Grupo' }]);
+  } finally {
+    await app.close();
+  }
+});
+
 test('edits, hides and removes chat messages with the correct ownership and visibility', async (t) => {
   const database = await fixture(t, [['cristian', 'coordinator'], ['ana', 'musician'], ['daniel', 'musician']]);
   const previous = openDatabase(database);
@@ -1292,6 +1333,7 @@ test('shares a private group chat through live notices and preserves ordered his
     assert.equal((await app.request(endpoint, payload, guest)).status, 403);
     assert.equal((await app.request(endpoint, { ...payload, text: '   ' }, admin)).status, 422);
     assert.equal((await app.request(endpoint + '?before=2&after=1', undefined, ana)).status, 422);
+    assert.equal((await app.request(endpoint + '/clear', { everyone: true }, ana)).status, 403);
 
     const stream = await app.request('/api/events', undefined, ana);
     const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();

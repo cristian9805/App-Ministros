@@ -1,15 +1,19 @@
 const retryInterval = 2_500
 const openingLimit = 5_000
 const silenceLimit = 40_000
+// El servidor envía una señal cada 15 segundos. Más silencio indica que el teléfono suspendió el canal.
+const resumeLimit = 20_000
 
 export function openLiveConnection({ onSnapshot, onDisconnect, listeners }, {
   network = window,
+  page = globalThis.document,
   createSource = () => new EventSource('/api/events'),
 } = {}) {
   let source = null
   let retryTimer
   let silenceTimer
   let nextAttemptAt = null
+  let lastEventAt = 0
 
   function closeSource() {
     clearTimeout(silenceTimer)
@@ -56,7 +60,9 @@ export function openLiveConnection({ onSnapshot, onDisconnect, listeners }, {
 
     function current(handle) {
       return (event) => {
-        if (source === connection) handle(event)
+        if (source !== connection) return
+        lastEventAt = Date.now()
+        handle(event)
       }
     }
 
@@ -76,10 +82,17 @@ export function openLiveConnection({ onSnapshot, onDisconnect, listeners }, {
     for (const [event, handle] of Object.entries(listeners)) connection.addEventListener(event, current(handle))
   }
 
+  // Con la pantalla apagada los temporizadores se detienen. Al volver, comprueba el canal sin esperar.
+  function resume() {
+    if (page.visibilityState === 'visible' && Date.now() - lastEventAt > resumeLimit) connectForRecovery()
+  }
+
+  page?.addEventListener('visibilitychange', resume)
   network.addEventListener('offline', offline)
   network.addEventListener('online', connectForRecovery)
   connect()
   return () => {
+    page?.removeEventListener('visibilitychange', resume)
     network.removeEventListener('offline', offline)
     network.removeEventListener('online', connectForRecovery)
     clearTimeout(retryTimer)

@@ -6,15 +6,19 @@ import { createRepertoireStore } from './repertoire-store.js';
 // Canciones de muestra de las primeras versiones. Solo se traen si alguien las editó.
 const sampleSongs = new Set(['nuevo-dia', 'en-tu-presencia', 'caminamos-en-tu-luz']);
 
-// Añade las canciones de otra base de Ministros sin tocar sus cuentas, mensajes ni eventos.
+// Añade las canciones de otra base de Ministros sin traer sus cuentas, mensajes ni eventos.
+// Si la lista del servicio está vacía, conserva también el orden de la otra base.
 // El archivo se renombra al terminar para que ocurra una sola vez. Devuelve cuántas canciones añadió.
 export function transferSongs(db, { filename, repertoire, validateSong, log = console.log }) {
   if (!existsSync(filename)) return 0;
   const source = openDatabase(filename);
   let songs;
+  let songIds;
   try {
     // Al abrir el repertorio se completan los campos que faltan en una base antigua.
-    songs = createRepertoireStore(source).all();
+    const other = createRepertoireStore(source);
+    songs = other.all();
+    songIds = other.getSetlist().songIds;
   } finally {
     source.close();
   }
@@ -34,6 +38,11 @@ export function transferSongs(db, { filename, repertoire, validateSong, log = co
       }
       repertoire.saveCopy(song.id, valid);
       added++;
+    }
+    const setlist = repertoire.getSetlist();
+    if (!setlist.songIds.length) {
+      const known = songIds.filter((id) => repertoire.get(id));
+      if (known.length) repertoire.updateSetlist(known, setlist.revision);
     }
     db.exec('COMMIT');
   } catch (error) {

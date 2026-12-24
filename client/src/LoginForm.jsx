@@ -32,7 +32,7 @@ export default function LoginForm({ onLogin, onCreateAccount }) {
       <form className="login-form" onSubmit={submit}>
         <label>
           Usuario
-          <input autoComplete="username" name="username" autoCapitalize="none" maxLength={80} required />
+          <input autoComplete="username" name="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={80} required />
         </label>
         <PasswordField label="Contraseña" autoComplete="current-password" name="password" maxLength={128} required />
         {error && <p className="error login-error" role="alert">{error}</p>}

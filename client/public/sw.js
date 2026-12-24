@@ -8,7 +8,20 @@ self.addEventListener('activate', (event) => {
 
 const chatTag = 'ministros-chat'
 const memberTag = 'ministros-member'
+const eventTag = 'ministros-event'
+const songTag = 'ministros-song'
+// Vista que abre cada aviso. Después de los dos puntos, la etiqueta identifica al autor, el evento o la canción.
+const noticeViews = new Map([[chatTag, 'chat'], [memberTag, 'members'], [eventTag, 'events'], [songTag, 'list']])
 let pendingChatNotification = Promise.resolve()
+
+function showNotice(title, options) {
+  return self.registration.showNotification(title, {
+    icon: '/icons/ministros-192.png',
+    badge: '/icons/ministros-notification.png',
+    renotify: true,
+    ...options,
+  })
+}
 
 async function showChatNotification(message) {
   const tag = message.authorId ? `${chatTag}:${message.authorId}` : chatTag
@@ -22,12 +35,9 @@ async function showChatNotification(message) {
     .sort((a, b) => (b.id ?? 0) - (a.id ?? 0))
     .slice(0, 3)
 
-  await self.registration.showNotification(previews[0].author, {
+  await showNotice(previews[0].author, {
     body: previews.map(({ author, body }) => author === previews[0].author ? body : `${author}: ${body}`).join('\n'),
-    icon: '/icons/ministros-192.png',
-    badge: '/icons/ministros-notification.png',
     tag,
-    renotify: true,
     data: { previews },
   })
 }
@@ -40,12 +50,23 @@ self.addEventListener('push', (event) => {
     return
   }
   if (message?.type === 'member') {
-    event.waitUntil(self.registration.showNotification('Nuevo miembro en Ministros', {
+    event.waitUntil(showNotice('Nuevo miembro en Ministros', {
       body: `${message.name} se unió como ${message.position}.`,
-      icon: '/icons/ministros-192.png',
-      badge: '/icons/ministros-notification.png',
       tag: memberTag,
-      renotify: true,
+    }))
+    return
+  }
+  if (message?.type === 'event') {
+    event.waitUntil(showNotice(`Nuevo evento: ${message.name}`, {
+      body: `${message.date}\n${message.location}`,
+      tag: `${eventTag}:${message.id}`,
+    }))
+    return
+  }
+  if (message?.type === 'song') {
+    event.waitUntil(showNotice('Nueva canción en Ministros', {
+      body: [message.title, message.artist].filter(Boolean).join(' · '),
+      tag: `${songTag}:${message.id}`,
     }))
     return
   }
@@ -57,8 +78,7 @@ self.addEventListener('push', (event) => {
 })
 
 self.addEventListener('notificationclick', (event) => {
-  const { tag } = event.notification
-  const view = tag === memberTag ? 'members' : tag === chatTag || tag.startsWith(chatTag + ':') ? 'chat' : null
+  const view = noticeViews.get(event.notification.tag.split(':')[0])
   if (!view) return
   event.notification.close()
   event.waitUntil((async () => {
@@ -67,8 +87,8 @@ self.addEventListener('notificationclick', (event) => {
     for (const client of windows) {
       const url = new URL(client.url)
       if (url.origin !== self.location.origin || !['/', '/index.html'].includes(url.pathname)) continue
-      const chat = await client.navigate(target).catch(() => null)
-      if (chat) return chat.focus()
+      const opened = await client.navigate(target).catch(() => null)
+      if (opened) return opened.focus()
     }
     return self.clients.openWindow(target)
   })())

@@ -61,6 +61,7 @@ export function createRepertoireStore(db) {
   const updateSetlist = db.prepare(`
     UPDATE service_setlist SET song_ids = ?, revision = revision + 1 WHERE id = 1 AND revision = ?
   `);
+  const removeSong = db.prepare('DELETE FROM repertoire WHERE id = ?');
   function writeSetlist(songIds, revision) {
     return updateSetlist.run(JSON.stringify(songIds), revision).changes > 0;
   }
@@ -101,6 +102,21 @@ export function createRepertoireStore(db) {
     },
     update(id, { title, artist = null, externalUrl = null, tone, mode, capo = null, source, revision }) {
       return update.run(title, artist, externalUrl, tone, mode, capo, source, id, revision).changes > 0;
+    },
+    // Elimina la canción y la quita de la lista del servicio. La sincronización lo llama dentro de su transacción.
+    remove(id) {
+      db.exec('SAVEPOINT remove_song');
+      try {
+        const removed = removeSong.run(id).changes > 0;
+        const { song_ids, revision } = findSetlist.get();
+        const songIds = JSON.parse(song_ids);
+        if (songIds.includes(id)) writeSetlist(songIds.filter((songId) => songId !== id), revision);
+        db.exec('RELEASE remove_song');
+        return removed;
+      } catch (error) {
+        db.exec('ROLLBACK TO remove_song; RELEASE remove_song');
+        throw error;
+      }
     },
     getSetlist() {
       const row = findSetlist.get();

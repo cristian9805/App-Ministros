@@ -10,7 +10,7 @@ import SongDetails from './SongDetails.jsx'
 import { useSetlistDrag } from './useSetlistDrag.js'
 
 export default function ServiceSetlist({ service, setlist, repertoire, userId, onSessionChange, disabled, act,
-  changeSetlist, onImport, onEdit, countdownSeconds }) {
+  changeSetlist, removeSong, onImport, onEdit, countdownSeconds }) {
   const [queuedOrder, setQueuedOrder] = useState(null)
   const [removal, setRemoval] = useState(null)
   const [details, setDetails] = useState(null)
@@ -158,6 +158,12 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
     update(songIds.filter((id) => id !== removal.id))
   }
 
+  function confirmDeletion() {
+    if (!canRemove || confirmation.current.hasAttribute('data-dismissing')) return
+    setRemoval(null)
+    removeSong(removal.id)
+  }
+
   function cancelRemoval() {
     dismissDialog(confirmation.current, () => setRemoval(null))
   }
@@ -266,7 +272,7 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
           onClick={() => setShowSaved(true)}>Canciones guardadas ({savedSongs.length})</button>
       )}
       {!drag && <BackToTop label="Volver al inicio de las canciones" />}
-      {showSaved && <SavedSongs songs={savedSongs} disabled={busy} onAdd={(id) => update([...orderedIds, id])}
+      {showSaved && <SavedSongs songs={savedSongs} disabled={busy} onAdd={(id) => update([...orderedIds, id])} onDelete={removeSong}
         onClose={() => setShowSaved(false)} />}
       {details && <SongDetails key={details.id} id={details.id} title={details.title}
         onClose={() => setDetails(null)} onSessionChange={onSessionChange} />}
@@ -293,7 +299,7 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
               onClick={() => {
                 closeSongActions()
                 setRemoval({ id: songActions.id, title: songActions.title })
-              }}>Quitar de la lista</button>
+              }}>Quitar o eliminar</button>
           </div>
         </dialog>
       )}
@@ -301,10 +307,11 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
         <dialog ref={confirmation} className="remove-dialog" aria-labelledby="remove-song-title" aria-describedby="remove-song-message"
           onCancel={(event) => { event.preventDefault(); cancelRemoval() }}>
           <h2 id="remove-song-title">Quitar canción</h2>
-          <p id="remove-song-message">¿Deseas quitar «{removal.title}» de la lista del servicio? Podrás volver a agregarla desde Canciones guardadas.</p>
+          <p id="remove-song-message">¿Deseas quitar «{removal.title}» de la lista del servicio? Podrás volver a agregarla desde Canciones guardadas. Si la eliminas, se borrará para todo el equipo y no se podrá recuperar.</p>
           <div className="editor-actions">
             <button type="button" className="button button-quiet" onClick={cancelRemoval}>Cancelar</button>
-            <button type="button" className="button button-danger" disabled={!canRemove} onClick={confirmRemoval}>Quitar</button>
+            <button type="button" className="button button-quiet" disabled={!canRemove} onClick={confirmRemoval}>Quitar de la lista</button>
+            <button type="button" className="button button-danger" disabled={!canRemove} onClick={confirmDeletion}>Eliminar canción</button>
           </div>
         </dialog>
       )}

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import BrandMark from './BrandMark.jsx'
+import InstallSteps from './InstallSteps.jsx'
 import { clearInstallHandoff, isInstalled, isRunningInstalled, readInstallHandoff, rememberInstallHandoff, requestInstallation,
   subscribeToInstallation } from './pwa-install.js'
 
@@ -10,8 +11,6 @@ export default function RegistrationWelcome({ user, onContinue }) {
   const runningInstalled = useSyncExternalStore(subscribeToInstallation, isRunningInstalled)
   const showInstructions = !runningInstalled && !installing && (installed || handoff === 'requested' || handoff === 'accepted')
   const showInstallButton = !installed && handoff !== 'accepted'
-  const appleMobile = /iPad|iPhone|iPod/u.test(navigator.userAgent) ||
-    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
 
   useLayoutEffect(() => {
     // El formulario puede quedar desplazado al enviar los datos en el teléfono.
@@ -60,9 +59,7 @@ export default function RegistrationWelcome({ user, onContinue }) {
         Cuando termine la instalación, abre <strong>Ministros</strong> desde su icono para continuar.
       </p>}
       {showInstructions && showInstallButton && <p className="welcome-install-help">
-        {appleMobile
-          ? <>En Safari, toca <strong>Compartir → Agregar a inicio</strong>. Activa <strong>Abrir como app web</strong> si aparece.</>
-          : <>Abre el menú del navegador y elige <strong>Instalar app</strong> o <strong>Agregar a pantalla de inicio</strong>.</>}
+        <InstallSteps />
       </p>}
     </section>
   )

@@ -99,55 +99,61 @@ function accountCollection(db) {
       if (previous && previous.passwordHash !== account.passwordHash) revokeAccountSessions(db, id);
     },
     remove: (id) => eraseAccount(db, id),
+    // Sin cuentas nadie podría entrar.
+    recover: true,
   };
 }
 
 function messageCollection(db) {
   // El número de mensaje es propio de cada PC. En la nube lo identifican el autor y el envío.
   const fields = `author_id || '_' || client_id AS id, author_id AS authorId, author_name AS authorName, client_id AS clientId,
-    body, sent_at AS sentAt, edited_at AS editedAt, deleted_at AS deletedAt, (
+    body, sent_at AS sentAt, edited_at AS editedAt, (
       SELECT json_group_array(account_id) FROM (
         SELECT hidden.account_id FROM group_chat_hidden_messages AS hidden
         LEFT JOIN group_chat_history AS history ON history.account_id = hidden.account_id
         WHERE message_id = group_chat_messages.id AND COALESCE(hidden_until, 0) < sent_at ORDER BY hidden.account_id
       )
-    ) AS hiddenFor FROM group_chat_messages`;
+    ) AS hiddenFor FROM group_chat_messages WHERE deleted_at IS NULL`;
   const list = db.prepare(`SELECT ${fields} ORDER BY group_chat_messages.id`);
-  const find = db.prepare(`SELECT ${fields} WHERE author_id = ? AND client_id = ?`);
+  const find = db.prepare(`SELECT ${fields} AND author_id = ? AND client_id = ?`);
   // Los mensajes de una cuenta eliminada siguen en el chat y necesitan la referencia de su autor.
   const keepAuthor = db.prepare(`INSERT OR IGNORE INTO accounts (id, name, role, salt, password_hash, deleted_at)
     VALUES (?, '', 'musician', '', '', ?)`);
   const save = db.prepare(`
-    INSERT INTO group_chat_messages (author_id, author_name, client_id, body, sent_at, edited_at, deleted_at)
-    VALUES (:authorId, :authorName, :clientId, :body, :sentAt, :editedAt, :deletedAt)
-    ON CONFLICT(author_id, client_id) DO UPDATE SET body = excluded.body, edited_at = excluded.edited_at, deleted_at = excluded.deleted_at
+    INSERT INTO group_chat_messages (author_id, author_name, client_id, body, sent_at, edited_at)
+    VALUES (:authorId, :authorName, :clientId, :body, :sentAt, :editedAt)
+    ON CONFLICT(author_id, client_id) DO UPDATE SET body = excluded.body, edited_at = excluded.edited_at, deleted_at = NULL
     RETURNING id
   `);
   const hide = db.prepare(`INSERT OR IGNORE INTO group_chat_hidden_messages (account_id, message_id)
     SELECT id, :message FROM accounts WHERE id IN (SELECT value FROM json_each(:accounts))
       OR id IN (SELECT account_id FROM group_chat_history WHERE hidden_until >= :sentAt)`);
+  const remove = db.prepare(`UPDATE group_chat_messages SET body = '', deleted_at = ?
+    WHERE author_id = ? AND client_id = ? AND deleted_at IS NULL`);
   const fromRow = ({ id, hiddenFor, ...data }) => ({ id, data: { ...data, hiddenFor: JSON.parse(hiddenFor) } });
+  function splitId(id) {
+    const separator = id.lastIndexOf('_');
+    return [id.slice(0, separator), id.slice(separator + 1)];
+  }
 
   return {
     name: 'mensajes',
-    fields: ['authorId', 'authorName', 'clientId', 'body', 'sentAt', 'editedAt', 'deletedAt', 'hiddenFor'],
+    fields: ['authorId', 'authorName', 'clientId', 'body', 'sentAt', 'editedAt', 'hiddenFor'],
     compare: (first, second) => first.data.sentAt - second.data.sentAt,
     list: () => list.all().map(fromRow),
     get(id) {
-      const separator = id.lastIndexOf('_');
-      const row = find.get(id.slice(0, separator), id.slice(separator + 1));
+      const row = find.get(...splitId(id));
       return row && fromRow(row).data;
     },
     read({ id, data }) {
-      const { authorId, authorName, clientId, body, sentAt, editedAt, deletedAt, hiddenFor } = data;
+      const { authorId, authorName, clientId, body, sentAt, editedAt, hiddenFor } = data;
       check(isText(authorId, 80) && isText(clientId, 64) && /^[a-z0-9-]+$/u.test(clientId) && id === `${authorId}_${clientId}` &&
-        isText(authorName, 80) && isText(body, 2000) && isTime(sentAt) && isOptionalTime(editedAt) && isOptionalTime(deletedAt) &&
+        isText(authorName, 80) && isText(body, 2000) && isTime(sentAt) && isOptionalTime(editedAt) &&
         Array.isArray(hiddenFor) && hiddenFor.every((account) => isText(account, 80)));
-      return { authorId, authorName, clientId, body, sentAt, editedAt, deletedAt, hiddenFor };
+      return { authorId, authorName, clientId, body, sentAt, editedAt, hiddenFor };
     },
     merge({ local, incoming }) {
-      const deleted = [incoming, local].find(({ deletedAt }) => deletedAt !== null);
-      const latest = deleted ?? (local.editedAt > incoming.editedAt ? local : incoming);
+      const latest = local.editedAt > incoming.editedAt ? local : incoming;
       return { ...latest, hiddenFor: [...new Set([...local.hiddenFor, ...incoming.hiddenFor])].sort() };
     },
     write(id, { hiddenFor, ...message }) {
@@ -155,6 +161,7 @@ function messageCollection(db) {
       const { id: number } = save.get(message);
       hide.run({ message: number, accounts: JSON.stringify(hiddenFor), sentAt: message.sentAt });
     },
+    remove(id) { remove.run(Date.now(), ...splitId(id)); },
   };
 }
 
@@ -172,40 +179,34 @@ function eventCollection(db) {
       cover_thumbnail = NULL, revision = revision + 1
   `);
   const remove = db.prepare('DELETE FROM calendar_events WHERE id = ?');
-  const tombstone = { deleted: true };
 
   const fromRow = ({ id, reminderMinutes, cover, ...data }) =>
-    ({ id, data: { deleted: false, ...data, reminderMinutes: JSON.parse(reminderMinutes), cover: toBase64(cover) } });
-  function write(id, { deleted, reminderMinutes, cover, ...event }) {
-    if (deleted) remove.run(id);
-    else save.run({ id, ...event, reminderMinutes: JSON.stringify(reminderMinutes), cover: fromBase64(cover) });
+    ({ id, data: { ...data, reminderMinutes: JSON.parse(reminderMinutes), cover: toBase64(cover) } });
+  function write(id, { reminderMinutes, cover, ...event }) {
+    save.run({ id, ...event, reminderMinutes: JSON.stringify(reminderMinutes), cover: fromBase64(cover) });
   }
 
   return {
     name: 'eventos',
-    fields: ['deleted', 'name', 'location', 'startsAt', 'reminderMinutes', 'coverType', 'cover'],
-    tombstone,
+    fields: ['name', 'location', 'startsAt', 'reminderMinutes', 'coverType', 'cover'],
     list: () => list.all().map(fromRow),
     get(id) {
       const row = find.get(id);
       return row && fromRow(row).data;
     },
     read({ id, data }) {
-      const { deleted, name, location, startsAt, reminderMinutes, coverType, cover } = data;
-      check(/^[a-f0-9-]{36}$/u.test(id));
-      if (deleted) return tombstone;
-      check(isText(name, 120) && name && isText(location, 180) && isTime(startsAt) &&
+      const { name, location, startsAt, reminderMinutes, coverType, cover } = data;
+      check(/^[a-f0-9-]{36}$/u.test(id) && isText(name, 120) && name && isText(location, 180) && isTime(startsAt) &&
         Array.isArray(reminderMinutes) && reminderMinutes.every(isTime) && isImage(cover, 256 * 1024) &&
         (cover === null ? coverType === null : ['image/png', 'image/jpeg', 'image/webp'].includes(coverType)));
-      return { deleted: false, name, location, startsAt, reminderMinutes, coverType, cover };
+      return { name, location, startsAt, reminderMinutes, coverType, cover };
     },
     merge({ local, incoming }) {
-      // Un evento editado aquí se conserva aunque se haya eliminado en otra PC.
-      if (incoming.deleted) return local;
       write(randomUUID(), { ...local, name: copyTitle(local.name) });
       return incoming;
     },
     write,
+    remove(id) { remove.run(id); },
   };
 }
 

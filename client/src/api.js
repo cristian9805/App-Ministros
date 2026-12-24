@@ -33,8 +33,8 @@ export function getChatMessages(cursor, signal) {
   return requestJson('/api/chat?' + query, { signal })
 }
 
-export function clearChatHistory() {
-  return post('/api/chat/clear')
+export function clearChatHistory(everyone) {
+  return post('/api/chat/clear', { everyone })
 }
 
 export function sendChatMessage(text, clientId, subscription) {
@@ -99,6 +99,10 @@ export function getSongDetails(id, signal, capo, tone) {
 
 export function saveSong(id, song) {
   return post(`/api/repertoire/songs/${id}`, song)
+}
+
+export function deleteSong(id) {
+  return post(`/api/repertoire/songs/${id}/delete`)
 }
 
 export function importSongDocument(file, format) {

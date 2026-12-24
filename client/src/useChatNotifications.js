@@ -119,9 +119,7 @@ export function useChatNotifications(onSessionChange) {
         }
         setEnabled(false)
         const notices = await (registration.getNotifications?.().catch(() => []) ?? [])
-        for (const notice of notices) {
-          if (notice.tag === 'ministros-chat' || notice.tag.startsWith('ministros-chat:')) notice.close()
-        }
+        for (const notice of notices) notice.close()
         return
       }
       const subscription = await subscribeToNotifications(registration, publicKey)

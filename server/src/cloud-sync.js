@@ -1,9 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 
-const pollInterval = 30_000;
+const pollInterval = 60_000;
 const writeDelay = 1_000;
 const parallelWrites = 10;
+// Lo editado a mano en la consola solo se ve al leer la colección completa. Las colecciones grandes
+// se leen con menos frecuencia para no agotar la cuota diaria de Firestore.
 const fullReadInterval = 10 * 60_000;
+const fullReadTimePerDocument = 40_000;
 // Identifica la última vez que se vaciaron los datos. Una base anterior no vuelve a subirse.
 const resetPath = 'sistema/reinicio';
 
@@ -17,11 +20,12 @@ const resetPath = 'sistema/reinicio';
 //   merge            resuelve un documento que cambió en los dos lugares
 //   write            guarda en SQLite. Devuelve false para reintentar en la próxima consulta
 //   refresh          vuelve a leer toda la colección al abrir la app
-//   remove           borra en SQLite. Si existe, la nube manda: lo que se borra allí se borra aquí, y al revés
-//   tombstone        contenido que marca en la nube un documento eliminado
+//   remove           borra en SQLite. Si existe, lo que se borra en la nube se borra aquí, y al revés.
+//                    Devuelve false si el documento está en uso y hay que esperar
+//   recover          si la colección aparece vacía en la nube, la recupera desde esta copia
 //   compare          orden en que se aplican los documentos
 // Las colecciones se aplican y suben en orden. Las que dependen de otras van después.
-export function createCloudSync(db, { cloud, collections, storage, resetRequest, onReady, onChange, log = console.log, warn = console.error, refreshDelay = 30_000 }) {
+export function createCloudSync(db, { cloud, collections, storage, resetRequest, onReady, onChange, log = console.log, warn = console.error, refreshDelay = 10_000 }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS cloud_links (
       path TEXT PRIMARY KEY,
@@ -101,10 +105,16 @@ export function createCloudSync(db, { cloud, collections, storage, resetRequest,
     const link = findLink.get(path);
     deferred.delete(path);
     if (link?.version === version) return false;
+    if (collection.remove && (document.data.deleted || document.data.deletedAt)) {
+      // Las primeras versiones dejaban una marca. Al no tener contenido local, el documento se borra en la próxima subida.
+      const removed = collection.get(id) && collection.remove(id) !== false;
+      saveLink.run(path, version, '');
+      return Boolean(removed);
+    }
     const incoming = readDocument(collection, document);
     if (!incoming) return false;
 
-    const local = collection.get(id) ?? (link && collection.tombstone);
+    const local = collection.get(id);
     if (link && !local && collection.remove) {
       // Se eliminó aquí mientras otra PC lo editaba. Se conserva la eliminación pendiente.
       saveLink.run(path, version, link.digest);
@@ -112,7 +122,7 @@ export function createCloudSync(db, { cloud, collections, storage, resetRequest,
     }
     const incomingDigest = digest(collection, incoming);
     const localDigest = local && digest(collection, local);
-    const changedHere = local && local !== collection.tombstone && localDigest !== link?.digest;
+    const changedHere = local && localDigest !== link?.digest;
     const next = changedHere && localDigest !== incomingDigest
       ? collection.merge({ id, local, incoming, linked: Boolean(link) }) : incoming;
     const changed = digest(collection, next) !== localDigest;
@@ -126,39 +136,58 @@ export function createCloudSync(db, { cloud, collections, storage, resetRequest,
 
   // Devuelve true si se borró contenido local.
   function applyRemoval(collection, path) {
-    removeLink.run(path);
     const id = path.slice(collection.name.length + 1);
-    if (!collection.remove || !collection.get(id)) return false;
-    collection.remove(id);
-    return true;
+    const existed = Boolean(collection.remove && collection.get(id));
+    // El enlace se conserva mientras el documento siga en uso, para volver a intentarlo.
+    if (existed && collection.remove(id) === false) return false;
+    removeLink.run(path);
+    return existed;
   }
 
   // Una consulta por fecha no muestra lo borrado ni lo editado a mano en la consola.
-  function needsFullRead({ name, remove }) {
-    return !cursors.get(name) || (remove && Date.now() - (fullReads.get(name) ?? 0) >= fullReadInterval);
+  // Contar los documentos cuesta una lectura y revela si falta alguno.
+  async function needsFullRead({ name, remove }) {
+    if (!cursors.get(name)) return true;
+    if (!remove) return false;
+    const known = new Set(listLinks.all(name).map(({ path }) => path));
+    const interval = Math.max(fullReadInterval, known.size * fullReadTimePerDocument);
+    if (Date.now() - (fullReads.get(name) ?? 0) >= interval) return true;
+    for (const path of [...rejected, ...deferred]) if (path.startsWith(`${name}/`)) known.add(path);
+    return await cloud.count(name) !== known.size;
+  }
+
+  // Una base de Firestore recién creada no tiene nada. Si hay otros datos, la colección se vació a propósito.
+  async function wasEmptied({ name, remove, recover }) {
+    if (!remove || recover || !listLinks.all(name).length) return false;
+    for (const other of collections) if (other.name !== name && await cloud.count(other.name)) return true;
+    return false;
   }
 
   async function download() {
     // Se lee en orden inverso: quien subió un documento ya había subido aquellos de los que depende.
     const downloads = [];
-    for (const collection of collections) downloads.unshift({ collection, full: needsFullRead(collection), startedAt: Date.now() });
+    for (const collection of collections) {
+      const startedAt = Date.now();
+      downloads.unshift({ collection, full: await needsFullRead(collection), startedAt });
+    }
     for (const item of downloads) {
       item.documents = await cloud.list(item.collection.name, item.full ? undefined : cursors.get(item.collection.name));
+      if (item.full && !item.documents.length) item.emptied = await wasEmptied(item.collection);
       if (closed) return;
     }
 
     const changed = new Set();
     transaction(() => {
-      for (const { collection, documents, full, startedAt } of downloads.reverse()) {
+      for (const { collection, documents, full, emptied, startedAt } of downloads.reverse()) {
         const { name, compare } = collection;
         const cursor = cursors.get(name);
         if (full) {
           fullReads.set(name, startedAt);
-          // Una colección vacía indica una base nueva o borrada por error: se recupera desde esta copia.
           const existing = new Set(documents.map(({ id }) => `${name}/${id}`));
+          for (const path of rejected) if (path.startsWith(`${name}/`) && !existing.has(path)) rejected.delete(path);
           for (const { path } of listLinks.all(name)) {
             if (existing.has(path)) continue;
-            if (!existing.size) removeLink.run(path);
+            if (!existing.size && !emptied) removeLink.run(path);
             else if (applyRemoval(collection, path)) changed.add(name);
           }
         }
@@ -179,12 +208,12 @@ export function createCloudSync(db, { cloud, collections, storage, resetRequest,
   }
 
   function pendingUploads(collection) {
-    const { name, tombstone, remove } = collection;
+    const { name, remove } = collection;
     const documents = collection.list();
-    if (tombstone || remove) {
+    if (remove) {
       const existing = new Set(documents.map(({ id }) => `${name}/${id}`));
       for (const { path } of listLinks.all(name)) {
-        if (!existing.has(path)) documents.push({ id: path.slice(name.length + 1), data: tombstone });
+        if (!existing.has(path)) documents.push({ id: path.slice(name.length + 1) });
       }
     }
     return documents.flatMap(({ id, data }) => {
@@ -214,7 +243,8 @@ export function createCloudSync(db, { cloud, collections, storage, resetRequest,
         return document ? apply(collection, document) : applyRemoval(collection, path);
       });
       if (changed) onChange(new Set([collection.name]));
-      runAgain = true;
+      // Un documento en uso que se borró en la nube espera a la próxima consulta.
+      if (document || changed) runAgain = true;
     }
   }
 

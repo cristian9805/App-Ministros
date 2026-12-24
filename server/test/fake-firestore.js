@@ -21,6 +21,10 @@ export function createCloud() {
       return [...documents].filter(([path, { updatedAt }]) => path.startsWith(`${collection}/`) && (!since || updatedAt >= since))
         .map(([, document]) => document);
     },
+    async count(collection) {
+      this.check();
+      return [...documents.keys()].filter((path) => path.startsWith(`${collection}/`)).length;
+    },
     async save(path, data, version) {
       this.check();
       if (documents.get(path)?.version !== version) throw new FirestoreError('cambió', 'conflict');

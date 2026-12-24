@@ -33,7 +33,7 @@ export default function RegisterForm({ onRegister, onBack }) {
           <input name="name" autoComplete="name" maxLength={80} required />
         </label>
         <label>Usuario
-          <input name="username" placeholder="Ej. mariana24" autoComplete="username" autoCapitalize="none" spellCheck={false}
+          <input name="username" placeholder="Ej. mariana24" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false}
             minLength={3} maxLength={32} aria-describedby="register-user-help" required />
           <small className="meta" id="register-user-help">De 3 a 32 caracteres. Usa letras, números, puntos, guiones o guiones bajos.</small>
         </label>

@@ -7,7 +7,7 @@ export const copySuffix = ' (otra versión)';
 export const copyTitle = (title) => title.slice(0, titleLimit - copySuffix.length) + copySuffix;
 
 // Canciones y lista del servicio en Firestore. cloud-sync.js explica el contrato de cada colección.
-export function songCollections({ repertoire, validateSong, canUseSetlist }) {
+export function songCollections({ repertoire, validateSong, isSongInUse, canUseSetlist }) {
   const withoutId = ({ id, ...data }) => ({ id, data });
 
   const songs = {
@@ -34,6 +34,8 @@ export function songCollections({ repertoire, validateSong, canUseSetlist }) {
       return incoming;
     },
     write: (id, song) => repertoire.replace(id, song),
+    // Una canción en pantalla se elimina cuando deja de proyectarse.
+    remove: (id) => !isSongInUse(id) && repertoire.remove(id),
   };
 
   const setlist = {

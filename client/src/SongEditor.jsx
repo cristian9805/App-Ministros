@@ -5,6 +5,7 @@ import ChordAlignment from './ChordAlignment.jsx'
 import ChoiceGrid from './ChoiceGrid.jsx'
 import IconButton from './IconButton.jsx'
 import { dismissDialog } from './motion.js'
+import { prepareSongFile, songFileAccept } from './song-file.js'
 import SongSheet from './SongSheet.jsx'
 import { formatSongKey, toSharpTone } from './song-key.js'
 
@@ -74,21 +75,15 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
   function loadDocument(event) {
     const file = event.currentTarget.files[0]
     event.currentTarget.value = ''
-    if (!file) return
-    const extension = file.name.split('.').pop()?.toLowerCase()
-    const format = extension === 'jpeg' ? 'jpg' : extension
-    if (!['docx', 'pdf', 'png', 'jpg'].includes(format) || file.size > 10 * 1024 * 1024) {
-      setError('Selecciona un archivo .docx, PDF, PNG o JPG de hasta 10 MB.')
-      return
-    }
-    return readDocument(file, format)
+    if (file) return readDocument(file)
   }
 
-  async function readDocument(file, format) {
+  async function readDocument(selected) {
     setError('')
     setReading(true)
     setPending(true)
     try {
+      const { file, format } = await prepareSongFile(selected)
       const draft = await importSongDocument(file, format)
       const imported = {
         ...song,
@@ -99,7 +94,7 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
         source: draft.source,
       }
       // Conserva el archivo original en memoria durante la edición para poder releer la imagen.
-      const image = format === 'png' || format === 'jpg' ? { file, format } : null
+      const image = format === 'png' || format === 'jpg' ? file : null
       setDocument({ name: file.name, chordCount: draft.chordCount, notice: draft.importNotice, image })
       setSong(imported)
       setDirty(true)
@@ -202,6 +197,8 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
         const element = event.currentTarget
         if (event.target !== element || !element.isConnected || element.open) return
         element.showModal()
+        // La pregunta pudo abrirse antes y quedaría detrás del editor.
+        discardDialog.current.close()
         requestClose()
       }}
     >
@@ -215,12 +212,12 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
             <>
               <button type="button" className="button button-quiet" disabled={pending}
                 onClick={() => originalFile.current?.click()}>Volver a leer el archivo original</button>
-              <input ref={originalFile} type="file" accept=".docx,.pdf,.png,.jpg,.jpeg"
+              <input ref={originalFile} type="file" accept={songFileAccept}
                 onChange={loadDocument} disabled={pending} hidden />
             </>
           ) : (
             <label>Archivo de la canción
-              <input type="file" accept=".docx,.pdf,.png,.jpg,.jpeg" onChange={loadDocument} disabled={pending} />
+              <input type="file" accept={songFileAccept} onChange={loadDocument} disabled={pending} />
             </label>
           )}
           <div className="import-status">
@@ -228,11 +225,11 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
               {reading ? 'Leyendo el archivo…' : document
                 ? `${document.name} · ${document.chordCount ? `${document.chordCount} acordes detectados` : 'No se detectaron acordes'}`
                 : id ? 'Actualiza la letra y los acordes de esta canción al guardar.'
-                  : 'Word (.docx), PDF, PNG o JPG. Hasta 10 MB y una canción por archivo.'}
+                  : 'Word (.docx), PDF, foto o captura de pantalla. Una canción por archivo.'}
             </p>
             {document?.image && (
               <IconButton icon="refresh" label="Repetir lectura de la imagen seleccionada" disabled={pending}
-                onClick={() => readDocument(document.image.file, document.image.format)} />
+                onClick={() => readDocument(document.image)} />
             )}
           </div>
           {document?.notice && !reading && <p className="meta">{document.notice}</p>}
@@ -279,7 +276,7 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
               </div>
               <span className="meta" id="editor-hint">Escribe los acordes en una fila sobre la letra o entre corchetes,
                 como <code>[G]Canta al [D/F#]Señor</code>.</span>
-              <textarea id="editor-source" name="source" className={aligned ? 'aligned-source' : undefined} wrap={aligned ? 'off' : 'soft'} value={aligned ? song.source.slice(alignedHeader.length) : song.source} onChange={change} maxLength={sourceLimit} rows={8} required aria-describedby="editor-hint" />
+              <textarea id="editor-source" name="source" autoCorrect="off" spellCheck={false} className={aligned ? 'aligned-source' : undefined} wrap={aligned ? 'off' : 'soft'} value={aligned ? song.source.slice(alignedHeader.length) : song.source} onChange={change} maxLength={sourceLimit} rows={8} required aria-describedby="editor-hint" />
             </div>
             {error && <p className="error" role="alert">{error}</p>}
             <div className="editor-actions">
@@ -289,7 +286,7 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
           </fieldset>
           {aligned && editableRows.length > 0 && (
             <ChordAlignment text={song.source.slice(alignedHeader.length)} rows={editableRows}
-              file={document?.image?.file} disabled={pending} onMove={applyChordMove} />
+              file={document?.image} disabled={pending} onMove={applyChordMove} />
           )}
           {preview && <SongSheet song={preview} className="editor-preview" showFit />}
         </form>
