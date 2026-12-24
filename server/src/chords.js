@@ -1,3 +1,9 @@
+// Lectura, transposición y distribución de las letras con acordes. Una canción se guarda en uno de dos formatos:
+// - Con el encabezado «#!columnas», el texto conserva sus espacios y los acordes van en filas sobre la letra.
+// - Sin él, cada acorde va entre corchetes delante de su sílaba, como «[Am]Santo».
+// Una nota ocupa la columna start y length caracteres. chord es el acorde en cifrado, sin transponer.
+
+// Tonos que se aceptan al guardar. sharps, majorKeys y minorKeys dan el nombre de cada semitono.
 const toneNames = ['C', 'C#', 'Db', 'D', 'D#', 'Eb', 'E', 'F', 'F#', 'Gb', 'G', 'G#', 'Ab', 'A', 'A#', 'Bb', 'B'];
 const sharps = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const majorKeys = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
@@ -37,11 +43,13 @@ export function isTone(value) {
   return toneNames.includes(value);
 }
 
+// Número de semitonos desde C, de 0 a 11.
 function semitone(note) {
   const accidental = note.endsWith('#') ? 1 : note.endsWith('b') ? -1 : 0;
   return (natural[note[0]] + accidental + 12) % 12;
 }
 
+// Separa la raíz, el tipo y el bajo. Devuelve null si el texto no es un acorde.
 function parseChord(text) {
   const chord = chordPattern.exec(text.replaceAll('♯', '#').replaceAll('♭', 'b'));
   return chord && qualityPattern.test(chord[2]) ? chord : null;
@@ -51,6 +59,7 @@ function isChord(text) {
   return text === 'N.C.' || Boolean(parseChord(text));
 }
 
+// Convierte «Sol#m» en «G#m» y unifica los signos de sostenido y bemol.
 export function normalizeNoteNotation(token) {
   return token.replaceAll('♯', '#').replaceAll('♭', 'b')
     .replace(/(^|\/)(do|re|mi|fa|sol|la|si)/giu, (_, separator, note) => separator + spanishNotes[note.toLowerCase()]);
@@ -79,6 +88,7 @@ function wordCue(text) {
   return cue && !cue[1].trim().split(/[\s-]+/u).some((word) => isChord(normalizeNoteNotation(word))) ? cue : null;
 }
 
+// Notas de una fila de acordes. Un arreglo vacío indica que la línea es letra o un título.
 function alignedRow(printed, repairOcr = false) {
   const line = openNoteBrackets(printed);
   const notes = readProgression(line, repairOcr);
@@ -91,18 +101,19 @@ function alignedRow(printed, repairOcr = false) {
   return found.length >= minimum && found.every(({ start }) => /[A-G]/u.test(line[start])) ? found : [];
 }
 
+// Lee los acordes que siguen a una repetición o etiqueta. Basta una palabra que no sea acorde para descartar la fila.
 function readProgression(line, repairOcr, labelLength = 0) {
   const repeatLength = repeatPrefix.exec(line)?.[0].length ?? 0;
   const progression = line.slice(repeatLength);
   const bracketed = /^\s*\[([^[\]]*\p{L}[^[\]]*)\]\s*:?\s*/u.exec(progression);
-  // A bracketed label may precede a progression, but [Am] is a chord marker.
+  // Una etiqueta entre corchetes puede preceder a los acordes, pero [Am] es un acorde.
   const prefix = bracketed && !isChord(normalizeNoteNotation(bracketed[1].trim()))
     ? bracketed[0]
     : (namedPrefix.exec(progression) ?? parenthesizedPrefix.exec(progression))?.[0] ?? '';
   const offset = labelLength || repeatLength + prefix.length;
   const notes = [];
   const words = [];
-  // Mask separators for recognition only, keeping the printed offsets and text.
+  // Los separadores se ocultan solo para reconocer los acordes. Las posiciones y el texto no cambian.
   const cue = trailingCue.exec(line.slice(offset)) ?? wordCue(line.slice(offset));
   const tokens = line.slice(offset, cue ? offset + cue.index : undefined)
     .replace(/\/+(?:[xX\u00d7]\d+|\d+[xX\u00d7])(?=\s|[),.;:]|$)|-{2,}|-+(?=[A-G\s)]|$)|[\u2013\u2014]/gu,
@@ -111,11 +122,11 @@ function readProgression(line, repairOcr, labelLength = 0) {
   for (const token of tokens) {
     if (/^(?:[x×]\d+|\d+[x×]|[|/:%.,;()]+|-|\[\?\])$/iu.test(token[0])) continue;
     const notation = token[0];
-    // Keep the punctuation in the printed row while identifying just the chord.
+    // La puntuación sigue en la fila impresa, pero no forma parte del acorde.
     const bare = notation === 'N.C.' ? notation : notation.replace(/[.,;:]+$/u, '');
     let chord = normalizeNoteNotation(bare);
     if (repairOcr && !isChord(chord)) {
-      // Windows OCR can confuse a slash with I or | and a sharp with *.
+      // El OCR de Windows puede confundir una barra con I o | y un sostenido con *.
       chord = chord.replace(/^([A-G][#b]?(?:m|maj7|m7|7)?)[I|/]([A-G])([#*])$/u, '$1/$2#');
     }
     if (!isChord(chord)) return [];
@@ -149,6 +160,7 @@ function alignedLines(source) {
   return source.slice(alignedHeader.length).split(/\r?\n/u).map(expandTabs);
 }
 
+// Columna donde empieza la segunda mitad de una hoja a dos columnas, o null si hay una sola.
 function columnBoundary(lines) {
   // Una separación repetida sugiere una segunda columna solo si parte renglones completos.
   const candidates = new Map();
@@ -182,6 +194,7 @@ function columnBoundary(lines) {
   return null;
 }
 
+// Devuelve una lista de filas por cada línea original para que las dos columnas sigan emparejadas.
 function repairTrailingChords(lines) {
   // Repara una separación anómala entre una letra y un acorde que pertenece a la línea siguiente.
   const rows = lines.map((line) => [line]);
@@ -213,6 +226,7 @@ function prepareAlignedColumns(lines) {
   };
 }
 
+// Une las filas de ambas columnas. Alinea por abajo las líneas que se dividieron.
 function pairColumns(left, right, merge) {
   return left.flatMap((first, row) => {
     const second = right[row];
@@ -222,6 +236,7 @@ function pairColumns(left, right, merge) {
   });
 }
 
+// Pasa los acordes importados a cifrado sin mover sus columnas.
 export function normalizeImportedRows(lines, repairOcr) {
   const { boundary, left, right } = prepareAlignedColumns(lines);
   if (boundary === null) return left.flat().map((line) => normalizeAlignedLine(line, repairOcr));
@@ -232,6 +247,7 @@ export function normalizeImportedRows(lines, repairOcr) {
   });
 }
 
+// Quita la sangría muy amplia de un bloque, que en el teléfono dejaría la letra fuera de la pantalla.
 function removeWideMargins(lines) {
   const result = [...lines];
   for (let start = 0; start < lines.length;) {
@@ -256,6 +272,7 @@ function removeWideMargins(lines) {
   return result;
 }
 
+// Convierte cada línea en texto, notas y, si corresponde, título de sección o canción de un popurrí.
 function parseAlignedRows(lines) {
   // Un acorde entre corchetes se proyecta en una fila separada, encima de la letra.
   const rows = [];
@@ -296,6 +313,7 @@ export function parseAlignedChart(source) {
   return [...parseAlignedRows(left.flat()), ...parseAlignedRows(right?.flat() ?? [])];
 }
 
+// Vuelve a buscar acordes en el texto del editor. Si los hay, lo guarda en el formato de columnas.
 export function rescanSongSource(source, { preserveInline = false } = {}) {
   const aligned = source.startsWith(alignedHeader);
   const lines = (aligned ? source.slice(alignedHeader.length) : source).split(/\r\n?|\n/u).map(expandTabs);
@@ -320,6 +338,7 @@ export function rescanSongSource(source, { preserveInline = false } = {}) {
   return aligned || hasChords ? alignedHeader + rescanned.join('\n') : source;
 }
 
+// La línea solo contiene acordes, sin etiquetas ni separadores.
 function isPlainChordLine(text, notes) {
   if (!notes.length || notes.some(({ length }) => !length)) return false;
   let rest = text;
@@ -331,6 +350,7 @@ export function isChordRow(line) {
   return alignedRow(line).length > 0;
 }
 
+// Filas de acordes que se pueden mover a mano en el editor, con la línea de letra que les corresponde.
 export function editableChordRows(source) {
   if (!source.startsWith(alignedHeader)) return [];
   const lines = source.slice(alignedHeader.length).split(/\r?\n/u);
@@ -386,11 +406,15 @@ export function imageColumnText(rows) {
   }).join('\n');
 }
 
+// Mueve los acordes de source a las posiciones medidas en reference, que es otra lectura de la misma imagen.
+// Empareja las filas por su letra: primero idéntica y después parecida. Las dudosas no se tocan.
+// preserveImageColumns recupera también los espacios de la letra cuando las palabras coinciden una a una.
 export function alignImportedChords(source, reference, { preserveImageColumns = false } = {}) {
   const lyricGlyphs = (text) => Array.from(text.matchAll(/[\p{L}\p{N}]/gu), (match) => ({
     column: match.index,
     key: match[0].toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace('1', 'l'),
   }));
+  // Reúne cada fila de acordes con la letra que tiene debajo.
   const findPairs = (rows) => {
     const pairs = new Map();
     const all = [];
@@ -436,6 +460,7 @@ export function alignImportedChords(source, reference, { preserveImageColumns = 
 
   // Si OCR y Gemini discrepan en alguna letra, empareja solo líneas claramente similares y sin ambigüedad.
   const fuzzyCandidates = [];
+  // Distancia de edición entre dos letras. También relaciona cada carácter de la referencia con el del destino.
   const compareGlyphs = (target, match) => {
     const left = target.key;
     const right = match.key;
@@ -494,6 +519,7 @@ export function alignImportedChords(source, reference, { preserveImageColumns = 
       if (comparison) fuzzyCandidates.push({ target, match, ...comparison });
     }
   }
+  // Conserva la mejor pareja solo si supera con claridad a la segunda.
   const uniqueBest = (edges, key) => {
     const grouped = new Map();
     for (const edge of edges) {
@@ -580,6 +606,7 @@ export function alignImportedChords(source, reference, { preserveImageColumns = 
   return alignedHeader + lines.join('\n');
 }
 
+// Lee el formato con corchetes por secciones. Lanza un error con el número de línea si un corchete está mal.
 export function parseChart(source) {
   const result = [];
   let section;
@@ -625,6 +652,7 @@ export function parseChart(source) {
   return result.filter(({ lines, songPart }) => lines.length || songPart);
 }
 
+// Tono que resulta de subir o bajar los semitonos indicados.
 export function transposeTone(tone, steps, mode) {
   // El módulo mantiene los desplazamientos hacia arriba y hacia abajo dentro de una octava.
   const distance = (steps % 12 + 12) % 12;
@@ -633,8 +661,10 @@ export function transposeTone(tone, steps, mode) {
   return keys[(semitone(tone) + distance) % 12];
 }
 
+// Prepara la canción para la pantalla. targetTone es el tono que suena y shapeTone, el que se toca con el capo.
+// Devuelve layout y, si hace falta, mobileLayout con una sola columna; o sections en el formato con corchetes.
 export function arrangeSong(song, targetTone = song.tone, capo = song.capo ?? 0, shapeTone = transposeTone(targetTone, -capo, song.mode)) {
-  // La partitura se transpone a la forma que se toca. targetTone expresa el sonido después del capo.
+  // La partitura se transpone a la forma que se toca.
   const difference = (semitone(shapeTone) - semitone(song.tone) + 12) % 12;
   const suffix = song.mode === 'minor' ? 'm' : '';
 
@@ -667,6 +697,7 @@ export function arrangeSong(song, targetTone = song.tone, capo = song.capo ?? 0,
     shapeToneLabel: sharps[semitone(shapeTone)] + suffix,
   };
   if (song.source.startsWith(alignedHeader)) {
+    // Un acorde transpuesto puede cambiar de largo. Los espacios se ajustan para que los siguientes no se muevan.
     const arrangeRow = ({ text, notes, heading, songPart }) => {
       const parts = [];
       let offset = 0;
@@ -703,7 +734,7 @@ export function arrangeSong(song, targetTone = song.tone, capo = song.capo ?? 0,
       return { ...details, layout, mobileLayout };
     }
 
-    // Keep the desktop columns aligned even if transposition makes the last chord wider.
+    // Mantiene alineadas las dos columnas aunque un acorde transpuesto ocupe más.
     const arrangedLeft = left.map((lines) => parseAlignedRows(lines).map(arrangeRow));
     const arrangedRight = right.map((lines) => parseAlignedRows(lines).map(arrangeRow));
     const layout = pairColumns(arrangedLeft, arrangedRight, (first, second) => {

@@ -1,3 +1,5 @@
+// Íconos de la app y botón de solo ícono. label es obligatorio: lo leen los lectores de pantalla.
+
 const icons = {
   play: <path d="m8 5 12 7-12 7Z" />,
   project: <><rect x="3" y="4" width="18" height="13" rx="2" /><path d="M12 17v3m-4 0h8m-5-12 4 2.5-4 2.5Z" /></>,

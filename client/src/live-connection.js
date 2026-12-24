@@ -1,9 +1,14 @@
+// Canal de eventos del servidor (SSE) con reconexión propia. EventSource no detecta un canal que quedó abierto
+// sin responder, algo habitual cuando el teléfono se bloquea o cambia de red.
+
+// Plazos en milisegundos: entre reintentos, para la primera respuesta y sin recibir ninguna señal.
 const retryInterval = 2_500
 const openingLimit = 5_000
 const silenceLimit = 40_000
 // El servidor envía una señal cada 15 segundos. Más silencio indica que el teléfono suspendió el canal.
 const resumeLimit = 20_000
 
+// Devuelve una función que cierra el canal. El segundo argumento permite simular la red en las pruebas.
 export function openLiveConnection({ onSnapshot, onDisconnect, listeners }, {
   network = window,
   page = globalThis.document,
@@ -28,6 +33,7 @@ export function openLiveConnection({ onSnapshot, onDisconnect, listeners }, {
     onDisconnect(false)
   }
 
+  // Cierra el canal actual y abre otro cuando se cumple el intervalo desde el último intento.
   function retry() {
     closeSource()
     const hasNetwork = network.navigator.onLine !== false
@@ -58,6 +64,7 @@ export function openLiveConnection({ onSnapshot, onDisconnect, listeners }, {
     let receivedSnapshot = false
     watch(responseLimit)
 
+    // Ignora los eventos de un canal que ya fue reemplazado.
     function current(handle) {
       return (event) => {
         if (source !== connection) return

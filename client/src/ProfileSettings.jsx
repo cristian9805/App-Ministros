@@ -1,3 +1,5 @@
+// Tarjeta de la cuenta: foto, datos y cierre de sesión.
+
 import { useEffect, useId, useRef, useState } from 'react'
 import { getProfile, saveProfilePhoto } from './api.js'
 import { photoFileAccept, prepareProfilePhoto } from './image-thumbnail.js'
@@ -50,6 +52,7 @@ export default function ProfileSettings({ user, invited, onSessionChange, onSign
     return () => controller.abort()
   }, [attempt, onSessionChange])
 
+  // Sin archivo, quita la foto.
   async function updatePhoto(file) {
     setSaving(true)
     setError('')

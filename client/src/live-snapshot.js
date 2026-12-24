@@ -1,3 +1,5 @@
+// Combina el estado que llega del servidor con el que está en pantalla.
+
 export function mergeLiveSnapshot(previous, incoming) {
   const displayed = previous?.service?.song
   const received = incoming.service?.song
@@ -9,6 +11,7 @@ export function mergeLiveSnapshot(previous, incoming) {
     ? { ...incoming, service: { ...incoming.service, song: displayed } }
     : incoming
 
+  // Un guardado puede actualizar la lista antes de que llegue un evento anterior. Conserva la más reciente.
   if (next.setlist && previous?.setlist?.revision > next.setlist.revision) {
     return { ...next, setlist: previous.setlist, repertoire: previous.repertoire }
   }

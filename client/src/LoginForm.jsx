@@ -1,3 +1,5 @@
+// Ingreso con usuario y contraseña.
+
 import { useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { login } from './api.js'

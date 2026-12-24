@@ -1,3 +1,5 @@
+// Compila el cliente antes de abrir el piloto, solo si cambiaron sus archivos.
+
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readdir, rename, rm, stat, utimes } from 'node:fs/promises';

@@ -1,3 +1,7 @@
+/* Estilos de toda la app. Los colores y la letra se definen en index.css.
+   Orden: encabezado, Inicio, Ajustes, barra inferior, partitura, arranque, ingreso, lista de canciones,
+   editor, alineación de acordes, pantalla completa, popurrís y adaptación a teléfonos. */
+
 :root {
   --page-margin: 1.25rem;
   /* En horizontal, la cámara del teléfono ocupa uno de los lados. */
@@ -1090,7 +1094,7 @@ body:has(.song-fullscreen-dialog[open]) { overflow: hidden; }
 .expandable-sheet:is(:fullscreen, .song-sheet-expanded) .medley-heading { scroll-margin-block-start: .35rem; }
 .aligned-sheet { container-type: inline-size; margin-top: .85rem; overflow-x: auto; touch-action: pan-x pan-y; }
 .aligned-chart {
-  /* Fit the widest row, even when the old minimum size would overflow. */
+  /* Ajusta la letra a la fila más ancha, aunque quede por debajo del tamaño habitual. */
   --width-fit: calc((100cqw - 1px) / (var(--chart-columns) * .62));
   font: 700 calc(min(var(--width-fit), var(--chart-max-font, 1.35rem)) * var(--chart-zoom)) / 1.28 "Courier New", monospace;
   font-synthesis: weight;

@@ -4,6 +4,7 @@ import { setlistLimit } from './repertoire-store.js';
 const titleLimit = 120;
 const setlistId = 'servicio';
 export const copySuffix = ' (otra versión)';
+// Añade la marca de copia sin superar el largo máximo de un título.
 export const copyTitle = (title) => title.slice(0, titleLimit - copySuffix.length) + copySuffix;
 
 // Canciones y lista del servicio en Firestore. cloud-sync.js explica el contrato de cada colección.

@@ -1,3 +1,5 @@
+// Ajuste manual de los acordes en el editor: arrastrar, tocar el acorde y luego la letra, o usar las flechas.
+
 import { useEffect, useRef, useState } from 'react'
 import { moveChord } from './chord-alignment.js'
 
@@ -16,6 +18,7 @@ export default function ChordAlignment({ text, rows, file, disabled, onMove }) {
     return () => URL.revokeObjectURL(url)
   }, [file])
 
+  // Coloca el acorde sobre la letra de la columna to. Devuelve true si se movió.
   function place(row, to, from = selected?.start) {
     if (disabled || to < 0 || to >= lines[row.lyricIndex].length) return
     const moved = moveChord(lines[row.index], row.notes, from, to)

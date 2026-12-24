@@ -1,3 +1,6 @@
+// Servicio en vivo: canción en pantalla, tono, capo, cuenta regresiva y asistencia.
+// Pertenece a esta PC y no se sincroniza con Firebase, salvo la duración de la cuenta regresiva.
+
 import { randomUUID } from 'node:crypto';
 import { defaultCountdownSeconds, maxCountdownSeconds, minCountdownSeconds } from '../../shared/projection-countdown.js';
 
@@ -98,6 +101,7 @@ export function createServiceStore(db) {
     join(serviceId, musicianId) {
       return insertAttendance.run(serviceId, musicianId).changes > 0;
     },
+    // Cada canción empieza con su tono y su capo guardados. keepCountdown los restablece en la canción actual.
     selectSong(serviceId, songId, { keepCountdown = false } = {}) {
       db.exec('BEGIN IMMEDIATE');
       try {
@@ -111,6 +115,7 @@ export function createServiceStore(db) {
     getTone(serviceId) {
       return findTone.get(serviceId)?.tone;
     },
+    // Sin un tono, vuelve al guardado en la canción.
     setTone(serviceId, tone) {
       return (tone ? updateTone.run(serviceId, tone) : removeTone.run(serviceId)).changes > 0;
     },

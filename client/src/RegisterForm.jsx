@@ -1,3 +1,5 @@
+// Registro de una cuenta. El servidor valida los datos y da permisos de administrador a la primera.
+
 import { useState } from 'react'
 import { register } from './api.js'
 import MusicalPositionSelect from './MusicalPositionSelect.jsx'

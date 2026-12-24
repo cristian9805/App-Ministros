@@ -1,13 +1,19 @@
+// Calcula más digitaciones de un acorde a partir de una conocida, a lo largo de todo el mástil.
+// Solo acepta posiciones con las mismas notas y el mismo bajo que se puedan tocar con cuatro dedos.
+
+// Afinación estándar en notas MIDI, de la sexta cuerda a la primera.
 const tuning = [40, 45, 50, 55, 59, 64]
 export const lastGuitarFret = 22
 const fretSpan = 3
 const targetPositions = 14
 
+// Cada nota de la octava ocupa un bit. Así se comparan conjuntos de notas sin importar la octava.
 const noteBit = (pitch) => 1 << (pitch % 12)
 const signature = (position) => position.map(({ fret }) => fret ?? 'x').join(',')
 const isOpen = (position) => position.some(({ fret }) => fret === 0)
 const firstFret = (position) => Math.min(...position.filter(({ fret }) => fret > 0).map(({ fret }) => fret))
 
+// Asigna los dedos y la cejilla. Devuelve null si la posición no se puede tocar.
 function fretFingers(frets) {
   const stops = frets.flatMap((fret, string) => fret > 0 ? [{ fret, string }] : [])
     .sort((first, second) => first.fret - second.fret || first.string - second.string)
@@ -33,6 +39,7 @@ function fretFingers(frets) {
   return frets.map((fret, string) => ({ fret, finger: fingers[string] }))
 }
 
+// Prueba las combinaciones de cada grupo de cuatro trastes y las agrupa por zona del mástil.
 function findPositions(reference, seen, optionalNotes) {
   const referencePitches = reference.flatMap(({ fret }, string) => fret === null ? [] : [tuning[string] + fret])
   const wanted = referencePitches.reduce((mask, pitch) => mask | noteBit(pitch), 0)
@@ -63,6 +70,7 @@ function findPositions(reference, seen, optionalNotes) {
         if (!position || seen.has(signature(position))) return
         const fingers = new Set(position.map(({ finger }) => finger).filter(Boolean)).size
         const omission = mask === wanted ? 0 : 2
+        // Un valor menor es mejor: pocos dedos, sin cuerdas saltadas, trastes juntos y más cuerdas sonando.
         const score = fingers * 3 + gaps * 7 + (highest - start) * 2 + (6 - count) + omission + start * .1
         const group = isOpen(position) ? open : regions[Math.floor((start - 1) / 4)]
         group.push({ position, score })
@@ -83,6 +91,7 @@ function findPositions(reference, seen, optionalNotes) {
   return { open, regions }
 }
 
+// Completa la lista hasta 14 digitaciones. Las que tienen cuerdas al aire van primero.
 export function expandGuitarPositions(initial, optionalNotes) {
   const seen = new Set(initial.map(signature))
   const { open, regions } = findPositions(initial.at(-1), seen, optionalNotes)

@@ -1,3 +1,5 @@
+/* Chat del equipo. La vista ocupa el alto disponible y solo se desplaza la conversación. */
+
 body:has(.group-chat) {
   background:
     radial-gradient(ellipse at top left, var(--chat-glow-start), transparent 80%),

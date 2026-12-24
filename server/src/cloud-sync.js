@@ -1,3 +1,6 @@
+// Motor de sincronización entre SQLite y Firestore. No conoce los datos: cada colección describe los suyos
+// en team-sync.js y song-sync.js. Las reglas para quien usa la app están en el README principal.
+
 import { createHash, randomUUID } from 'node:crypto';
 
 const pollInterval = 60_000;

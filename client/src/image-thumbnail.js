@@ -1,3 +1,5 @@
+// Lee fotos en los formatos habituales de los teléfonos y las reduce antes de subirlas.
+
 const photoFileLimit = 20 * 1024 * 1024
 export const photoFileAccept = [
   '.jpg', '.jpeg', '.jpe', '.jfif', '.png', '.webp', '.avif', '.heic', '.heif',
@@ -7,6 +9,7 @@ export const photoFileAccept = [
 const pngHeader = [137, 80, 78, 71, 13, 10, 26, 10]
 const heifBrands = new Set(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs', 'mif1', 'msf1', 'mif2'])
 
+// Reconoce el formato por los primeros bytes, porque el nombre y el tipo del archivo pueden faltar.
 export async function photoFormat(file) {
   const bytes = new Uint8Array(await file.slice(0, 64).arrayBuffer())
   const text = new TextDecoder('latin1').decode(bytes)
@@ -46,6 +49,7 @@ export async function loadPhoto(blob) {
   }
 }
 
+// Devuelve la imagen en base64, sin el prefijo data:.
 function photoData(blob) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
@@ -55,6 +59,7 @@ function photoData(blob) {
   })
 }
 
+// square recorta la foto al centro. preferWebP usa ese formato si el navegador puede generarlo.
 async function prepareThumbnail(file, { maxWidth, maxHeight, byteLimit, quality, square = false, preferWebP = false }) {
   if (file.size > photoFileLimit) throw new Error('Selecciona una foto de hasta 20 MB.')
   const format = await photoFormat(file)

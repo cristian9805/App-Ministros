@@ -1,3 +1,5 @@
+// Estructura de la app: sesión, arranque, encabezado, barra inferior y la vista de cada rol.
+
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { defaultCountdownSeconds } from '../../shared/projection-countdown.js'
 import { deleteSong, getSession, logout, saveSetlist, sendAction } from './api.js'
@@ -33,6 +35,7 @@ import './App.css'
 const SongEditor = lazy(() => import('./SongEditor.jsx'))
 const ChordLibrary = lazy(() => import('./ChordLibrary.jsx'))
 
+// Duración mínima del arranque, de la entrada tras iniciar sesión y límite de espera del servidor.
 const startupMinimumMs = 2000
 const loginEntranceMs = 1100
 const sessionTimeoutMs = 10000
@@ -50,6 +53,7 @@ function PanelHeader({ title, children }) {
   return <div className="panel-header"><h2>{title}</h2>{children}</div>
 }
 
+// Inicio, Canciones y Eventos del coordinador. Inicio alterna entre la proyección y su guitarra personal.
 function CoordinatorView({ session, snapshot, view, navigate, connected, calendarVersion, disabled, act, changeSetlist, removeSong, onSessionChange,
   onImportSaved, countdownNotice, countdownSeconds }) {
   const [editor, setEditor] = useState(null)
@@ -188,6 +192,7 @@ function MusicianView({ session, service, connected, countdownNotice }) {
   )
 }
 
+// Las mismas vistas para el músico, sin controles de edición.
 function MusicianPages({ session, snapshot, view, connected, calendarVersion, onSessionChange, countdownNotice }) {
   const { service, repertoire, setlist } = snapshot
 
@@ -367,6 +372,8 @@ function LiveApp({ session, onSessionChange }) {
   )
 }
 
+// Decide qué mostrar: arranque, ingreso, registro, bienvenida o la app. session es undefined mientras se consulta
+// y null cuando no hay una sesión abierta.
 export default function App() {
   const [session, setSession] = useState(undefined)
   const [startupMs, setStartupMs] = useState(startupMinimumMs)
@@ -495,6 +502,7 @@ export default function App() {
   )
 }
 
+// Un fallo al activar los avisos no debe impedir el ingreso.
 function activateChatNotifications() {
   enableGrantedChatNotifications().catch((error) => {
     console.warn('No se pudieron activar las notificaciones de chat.', error.message)

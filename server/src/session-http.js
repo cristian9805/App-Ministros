@@ -1,3 +1,5 @@
+// Cookie de sesión, dirección del cliente y comprobación del origen de las solicitudes.
+
 const cookieName = 'ministros_session';
 // El servidor decide cuándo vence la sesión. La cookie dura más para no cortarla mientras se usa.
 const cookieSeconds = 30 * 24 * 60 * 60;
@@ -26,6 +28,7 @@ export function sessionCookie(token, secure) {
   return `${cookieName}=${token ?? ''}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Strict${secure ? '; Secure' : ''}`;
 }
 
+// Evita que otra página envíe cambios con la sesión de la persona.
 export function isSameOrigin(request, secure = false, publicOrigin) {
   const origin = request.headers.origin;
   if (!origin) return true;

@@ -1,3 +1,6 @@
+// Instalación de la app en el dispositivo. Chrome y Edge avisan cuándo se puede instalar con un botón.
+// Safari no lo permite y necesita los pasos de InstallSteps.jsx.
+
 const standalone = window.matchMedia('(display-mode: standalone)')
 const listeners = new Set()
 let installPrompt
@@ -7,6 +10,7 @@ function notify() {
   listeners.forEach((listener) => listener())
 }
 
+// Guarda el aviso del navegador para mostrarlo cuando la persona toque Instalar.
 window.addEventListener('beforeinstallprompt', (event) => {
   event.preventDefault()
   installPrompt = event
@@ -42,6 +46,7 @@ export function isInstalled() {
   return installed || isRunningInstalled()
 }
 
+// Paso en que quedó la instalación tras el registro: pending, requested o accepted. Null si no hay ninguna.
 export function readInstallHandoff(userId) {
   if (isRunningInstalled()) return null
   try {
@@ -69,6 +74,7 @@ export function clearInstallHandoff(userId) {
   }
 }
 
+// Devuelve accepted, dismissed o unavailable. El navegador permite usar cada aviso una sola vez.
 export async function requestInstallation() {
   if (!installPrompt) return 'unavailable'
   const event = installPrompt

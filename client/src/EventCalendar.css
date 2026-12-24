@@ -1,3 +1,5 @@
+/* Tarjetas y formulario de eventos. */
+
 .event-calendar { display: grid; gap: 1rem; }
 .event-list {
   display: grid;

@@ -1,3 +1,5 @@
+// Consulta Tailscale y abre o cierra el enlace público (Funnel) del piloto.
+
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';

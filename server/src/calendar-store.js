@@ -1,3 +1,6 @@
+// Eventos del calendario y sus portadas. La columna participant_ids viene de versiones con convocatoria
+// y ya no se usa. cover_thumbnail solo existe en eventos anteriores y tiene prioridad al mostrar la portada.
+
 import { randomUUID } from 'node:crypto';
 
 export const calendarCoverLimit = 128 * 1024;
@@ -16,6 +19,7 @@ function eventFromRow(row) {
   };
 }
 
+// Incluye las portadas pequeñas en la respuesta para mostrarlas sin otra solicitud.
 function withCoverPreview(event, file) {
   if (file?.cover?.length && file.cover.length <= inlineCoverLimit) {
     event.coverPreview = 'data:' + file.cover_type + ';base64,' + Buffer.from(file.cover).toString('base64');
@@ -71,7 +75,7 @@ export function createCalendarStore(db) {
     list(now = Date.now()) {
       const events = list.all().map(eventFromRow);
       const next = events.find((event) => event.startsAt >= now);
-      // Include only a small featured cover in the first calendar response.
+      // Solo el próximo evento, que se muestra destacado, incluye su portada en la lista.
       if (next?.hasCover) {
         withCoverPreview(next, findCover.get(next.id));
       }
@@ -85,6 +89,7 @@ export function createCalendarStore(db) {
         coverType, cover));
       return withCoverPreview(event, { cover, cover_type: coverType });
     },
+    // Devuelve null si el evento ya no existe y conflict si otra persona lo cambió antes.
     update(id, revision, { name, location, startsAt, reminderMinutes, coverType, cover }) {
       const row = update.get({ id, revision, name, location, startsAt, coverType, cover,
         reminders: JSON.stringify(reminderMinutes) });
@@ -92,7 +97,7 @@ export function createCalendarStore(db) {
       return { event: withCoverPreview(eventFromRow(row), row.cover_type ? findCover.get(id) : null) };
     },
     remove(id, revision) {
-      // A retry can succeed if another request already removed the event.
+      // Un reintento también es válido si otra solicitud ya eliminó el evento.
       return remove.run(id, revision).changes > 0 || !exists.get(id);
     },
   };

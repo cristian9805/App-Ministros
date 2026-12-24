@@ -1,3 +1,5 @@
+# Mantiene Ministros abierto en Ubuntu. Los pasos de instalación están en deploy/README.md.
+
 [Unit]
 Description=Ministros de Adoración
 After=network.target
@@ -9,9 +11,12 @@ Group=ministros
 WorkingDirectory=/opt/ministros/server
 ExecStart=/usr/bin/node /opt/ministros/server/index.js
 Environment=NODE_ENV=production
+# En producción, el servidor exige una ruta absoluta distinta de la base de desarrollo.
 Environment=MINISTROS_DATABASE=/var/lib/ministros/ministros.sqlite
+# systemd crea /var/lib/ministros. Es la única carpeta de datos donde el servicio puede escribir.
 StateDirectory=ministros
 StateDirectoryMode=0700
+# Permisos mínimos: sin elevar privilegios, con el sistema en solo lectura y sin acceso a /home.
 UMask=0077
 NoNewPrivileges=true
 ProtectSystem=strict

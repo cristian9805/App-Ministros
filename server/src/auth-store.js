@@ -1,3 +1,6 @@
+// Cuentas, contraseñas y sesiones. Una cuenta eliminada queda vacía y con fecha en deleted_at para conservar
+// la referencia de sus mensajes. invited_members guarda el usuario de ingreso de los miembros del equipo.
+
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 
@@ -11,6 +14,7 @@ const renewalSeconds = 60 * 60;
 // La cuenta que creaban las instalaciones anteriores. Mientras sea administradora, los demás no pueden cambiarla ni eliminarla.
 export const primaryAdministratorId = 'cristian';
 export const isProtected = ({ id, isAdmin }) => id === primaryAdministratorId && Boolean(isAdmin);
+// Reduce el usuario a una sola forma para que mayúsculas y acentos compuestos no creen cuentas distintas.
 export function loginKey(name) {
   return name.normalize('NFKC').trim().toLowerCase();
 }
@@ -30,11 +34,13 @@ export function eraseAccount(db, id) {
   revokeAccountSessions(db, id);
 }
 
+// Cierra la sesión en todos los dispositivos y deja de enviarles notificaciones.
 export function revokeAccountSessions(db, id) {
   db.prepare('DELETE FROM sessions WHERE account_id = ?').run(id);
   db.prepare('DELETE FROM chat_push_devices WHERE user_id = ?').run(id);
 }
 
+// Crea las tablas, añade las columnas que falten en bases anteriores y devuelve las operaciones.
 export function createAuthStore(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS accounts (
@@ -150,6 +156,7 @@ export function createAuthStore(db) {
   `);
   const saveProfilePhoto = db.prepare('UPDATE accounts SET profile_photo = ?, changed_at = ? WHERE id = ? AND deleted_at IS NULL');
 
+  // Devuelve la persona de una sesión vigente y extiende su plazo.
   function getSession(token) {
     if (!token) return undefined;
     const now = Date.now();
@@ -185,6 +192,8 @@ export function createAuthStore(db) {
     hasMusician: (id) => Boolean(findMusician.get(id)),
     teamMembers: () => listMembers.all(),
     manageableMembers: () => listAccounts.all().map((account) => ({ ...account, isAdmin: Boolean(account.isAdmin) })),
+    // Cambia juntos rol, servicio musical y contraseña. Devuelve saved, unauthorized, forbidden o missing.
+    // La contraseña se calcula antes de abrir la transacción, que comprueba otra vez los permisos.
     async changeMemberDetails(token, id, { role, isAdmin, position, password }) {
       const accessChanged = role !== undefined || isAdmin !== undefined;
       let credentials;
@@ -236,6 +245,7 @@ export function createAuthStore(db) {
     hasAccounts: () => Boolean(findAnyAccount.get()),
     leaderName: () => findLeader.get()?.name ?? 'El coordinador',
     usernameFor: (id) => memberLogin.get(id)?.login_name ?? id,
+    // Devuelve null si el usuario ya existe.
     async registerMember({ name, username, position, password }) {
       username = loginKey(username);
       const salt = randomBytes(16).toString('hex');
@@ -259,6 +269,7 @@ export function createAuthStore(db) {
         throw error;
       }
     },
+    // Crea una cuenta con un ID elegido. Solo lo usan las pruebas y los scripts anteriores al registro público.
     async addAccount({ id, name, role, password }) {
       if (findAccount.get(id)) return false;
       // Cada cuenta tiene su propia sal. SQLite guarda la sal y el resultado de scrypt.
@@ -267,6 +278,7 @@ export function createAuthStore(db) {
       const admin = id === primaryAdministratorId;
       return insertAccount.run(id, name, admin ? 'coordinator' : role, salt, key.toString('hex'), Number(admin), '', 0).changes > 0;
     },
+    // Vuelve a leer la cuenta después de scrypt porque pudo cambiar o eliminarse durante el cálculo.
     async authenticate(name, password) {
       const username = loginKey(name);
       const account = findAccount.get(username) ?? findNamedAccount.get(username);

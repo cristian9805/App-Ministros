@@ -1,3 +1,5 @@
+// Vistas de la barra inferior, en el orden en que aparecen. Ajustes y Miembros se abren desde otros lugares.
+
 export const navigationViews = [
   { id: 'home', label: 'Inicio' },
   { id: 'list', label: 'Canciones' },

@@ -1,3 +1,5 @@
+// Selector del servicio musical que comparten el registro y la edición de miembros.
+
 import { musicalPositions } from '../../shared/musical-positions.js'
 
 export default function MusicalPositionSelect({ value, onChange, disabled, required = true, label = 'Servicio musical' }) {

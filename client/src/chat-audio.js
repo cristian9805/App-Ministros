@@ -1,3 +1,6 @@
+// Sonido breve de un mensaje nuevo mientras el chat está abierto.
+
+// El navegador solo permite el sonido después de un toque o una tecla. Reutiliza el contexto recibido.
 export function unlockChatAudio(context) {
   const session = navigator.audioSession
   if (!context && session && 'type' in session) {

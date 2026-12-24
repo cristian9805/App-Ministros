@@ -1,3 +1,5 @@
+/* Biblioteca de acordes, diagramas de guitarra y teclado de piano. */
+
 .chord-library, .chord-library-search { display: grid; gap: 1rem; align-content: start; }
 .chord-library-results {
   display: grid;

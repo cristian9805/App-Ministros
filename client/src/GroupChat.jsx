@@ -1,3 +1,5 @@
+// Chat del equipo: carga por páginas, mensajes sin leer, envío y opciones de cada mensaje.
+
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { clearChatHistory, getChatMessages, sendChatMessage } from './api.js'
 import { playChatSound, unlockChatAudio } from './chat-audio.js'
@@ -11,6 +13,7 @@ import './GroupChat.css'
 const date = new Intl.DateTimeFormat('es-CR', { timeZone: 'America/Costa_Rica', dateStyle: 'long' })
 const time = new Intl.DateTimeFormat('es-CR', { timeZone: 'America/Costa_Rica', timeStyle: 'short' })
 
+// Une mensajes sin repetirlos y los ordena por número. animate marca los que acaban de llegar.
 function mergeMessages(current, incoming, animate = false) {
   if (!incoming.length) return current
   const byId = new Map(current.map((message) => [message.id, message]))
@@ -103,6 +106,8 @@ export default function GroupChat({ user, connected, chatVersion, chatChangeVers
   const menuButton = useRef(null)
   const clearDialog = useRef(null)
   const audio = useRef(null)
+  // latest es el último mensaje consultado. firstLoaded y lastLoaded delimitan lo que ya está en pantalla.
+  // follow mantiene la vista al final y prepend conserva la posición al cargar mensajes anteriores.
   const latest = useRef(null)
   const firstLoaded = useRef(null)
   const lastLoaded = useRef(0)
@@ -200,6 +205,7 @@ export default function GroupChat({ user, connected, chatVersion, chatChangeVers
     return () => controller.abort()
   }, [attempt, chatChangeVersion, connected, loadingOlder, onSessionChange, sending])
 
+  // Marca como leído hasta el último mensaje recibido que se ve en la pantalla.
   const markVisibleMessages = useCallback(() => {
     if (document.visibilityState !== 'visible') return
     const rows = messageList.current.children
@@ -303,6 +309,7 @@ export default function GroupChat({ user, connected, chatVersion, chatChangeVers
     if (!clearing) dismissDialog(clearDialog.current)
   }
 
+  // Muestra el cambio al instante y vuelve a consultar los mensajes cargados.
   function messageChanged(id, action, body) {
     const editedAt = Date.now()
     setMessages((current) => action === 'edit'

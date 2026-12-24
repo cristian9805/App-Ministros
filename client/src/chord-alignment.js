@@ -1,3 +1,4 @@
+// Mueve un acorde a otra columna de su fila sin desplazar los demás. Devuelve null si se superpone con otro.
 export function moveChord(line, notes, from, to) {
   const current = notes.find(({ start }) => start === from)
   if (!current || !Number.isInteger(to) || to < 0) return null

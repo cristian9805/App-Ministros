@@ -1,3 +1,5 @@
+// Biblioteca de acordes: primero se elige la nota raíz y después la variante.
+
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import ChordDialog, { ChordInstrumentSwitch } from './ChordDialog.jsx'
 import { findGuitarChordRoot, guitarChordRoots, searchGuitarChords } from './guitar-chords.js'

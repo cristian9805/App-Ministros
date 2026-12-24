@@ -1,3 +1,5 @@
+// Partitura personal del coordinador, con su propio tono y capo. No cambia lo que ve el equipo.
+
 import { useEffect, useState } from 'react'
 import { getSongDetails } from './api.js'
 import CapoSelect from './CapoSelect.jsx'
@@ -61,6 +63,7 @@ export default function GuitarSongSheet({ projectedSong, userId, tones, onSessio
     return () => controller.abort()
   }, [capo, capoKey, id, onSessionChange, request, tone, toneKey])
 
+  // Parte del último ajuste que se cargó bien. Si la solicitud falla, no se guarda en el dispositivo.
   function changeArrangement(changes) {
     const next = { ...(loaded?.settings ?? request), ...changes }
     setError('')

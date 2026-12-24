@@ -1,3 +1,8 @@
+// Importación de canciones desde Word, PDF o una imagen. Devuelve un borrador que la persona revisa y guarda.
+// Word y PDF se leen con read-song-document.ps1. Las imágenes usan Gemini, si hay clave, y el OCR de Windows.
+// Gemini aporta el texto y la imagen, la posición de los acordes: image-alignment.js la mide en los píxeles y,
+// si no es posible, se toma del OCR.
+
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -18,6 +23,7 @@ const metadataLine = /^\s*(t[ií]tulo|artista|int[eé]rprete|cantante|agrupaci[o
 const chartSection = /^\s*\[?(?:intro(?:ducci[oó]n)?|vers[oe]|estrofa|pre[ -]?coro|coro|puente|interludio|outro)\b[\s\]:()\dx×]*$/iu;
 const introLine = /^\s*(?:intro(?:ducci[oó]n)?\s*:|\[intro\])/iu;
 const pageControls = /^(?:principal(?: +m[aá]s)?|cifra club|la cuerda|lacuerda\.net|guardar|compartir|imprimir)$/iu;
+// Los primeros bytes confirman el formato. La extensión del archivo no basta.
 const readers = {
   docx: (file) => file.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04])),
   pdf: (file) => file.subarray(0, 1024).includes('%PDF-'),
@@ -29,6 +35,7 @@ export function supportsSongDocument(format) {
   return Object.hasOwn(readers, format);
 }
 
+// Lee una línea como «Tono: Sol menor» o «Key: F#m».
 function readKey(line) {
   const key = keyLine.exec(line);
   if (!key) return null;
@@ -72,10 +79,11 @@ export function makeImportDraft(text, metadata = {}, { repairOcr = false } = {})
   return { source, title, artist, tone: key?.tone ?? null, mode: key?.mode ?? 'major', chordCount };
 }
 
+// Primer renglón de la canción en una captura: el del tono o el del compás que lo precede. 0 si no se reconoce.
 export function imageChartStart(lines) {
   const start = lines.findIndex(readKey);
-  // The printed key separates the page header from the chart. Preserve an existing
-  // song section before that line and leave images without a reliable key untouched.
+  // El tono impreso separa el encabezado de la página de la canción. Se conserva una
+  // sección anterior a esa línea y no se recortan las imágenes sin un tono fiable.
   if (start <= 0 || start >= lines.length / 2) return 0;
   const preamble = lines.slice(0, start);
   if (preamble.some((line) => chartSection.test(line) || introLine.test(line))) return 0;
@@ -83,6 +91,7 @@ export function imageChartStart(lines) {
   return previous >= 0 && /^\s*(?:comp[aá]s|time signature)\s*[:=]/iu.test(preamble[previous]) ? previous : start;
 }
 
+// Busca el título y el artista en los renglones anteriores a la canción.
 export function imageHeader(lines) {
   const chartStart = imageChartStart(lines);
   const beginning = lines.findIndex((line) => line.trim());
@@ -110,10 +119,11 @@ export function imageHeader(lines) {
     if (name(first)) metadata.title ||= cleanMetadata(first);
     if (metadata.title && name(second) && second.toLowerCase() !== metadata.title.toLowerCase()) metadata.artist ||= cleanMetadata(second);
   }
-  // Discard the page header when the chart has a clear opening below it.
+  // Descarta el encabezado de la página si debajo hay un comienzo claro de la canción.
   return { metadata, start: chartStart || (plausibleHeader && metadata.title && intro === headerEnd ? intro : 0) };
 }
 
+// Devuelve null si la lectura está vacía, es demasiado larga o perdió los saltos de línea.
 export function makeGeminiDraft(scan) {
   const lines = scan.chart.split('\n');
   const left = lines.slice(imageChartStart(lines)).join('\n');
@@ -124,7 +134,7 @@ export function makeGeminiDraft(scan) {
   const draft = makeImportDraft(text, scan);
   if (!draft.source || draft.source.length > sourceLimit + alignedHeader.length) return null;
 
-  // Counting the body rows excludes metadata and blank lines that can mask a flattened chart.
+  // Solo cuentan los renglones con texto. Los datos y las líneas en blanco podrían ocultar una hoja sin saltos.
   const bodyRows = draft.source.slice(alignedHeader.length).split('\n').filter((line) => line.trim());
   return bodyRows.length === 1 && bodyRows[0].length > 120 ? null : draft;
 }
@@ -133,6 +143,7 @@ function uncertain(draft) {
   return draft.source.includes('[?]') ? ' [?] indica un fragmento ilegible en la imagen.' : '';
 }
 
+// Lee la imagen una o dos veces y elige el mejor borrador. aligned indica si los acordes se midieron en la imagen.
 export async function readGeminiDraft(file, format, apiKey, imagePixels) {
   // Ambos intentos comparten el presupuesto. Si el primero sirve, el segundo coteja ese borrador con la imagen.
   const budget = AbortSignal.timeout(50_000);
@@ -165,6 +176,7 @@ export async function readGeminiDraft(file, format, apiKey, imagePixels) {
   return { draft, aligned, notice: notice + uncertain(draft) };
 }
 
+// Punto de entrada de la importación. Usa una carpeta temporal que se borra siempre al terminar.
 export async function readSongDocument(file, format) {
   if (process.platform !== 'win32') throw new Error('La importación de archivos requiere el servidor Ministros en Windows.');
   if (!supportsSongDocument(format) || !readers[format](file)) {
@@ -263,6 +275,7 @@ export async function readSongDocument(file, format) {
   }
 }
 
+// La variable de entorno tiene prioridad sobre server/.env. El archivo se lee en cada importación.
 async function geminiKey() {
   const serverKey = process.env.GEMINI_API_KEY?.trim();
   if (serverKey) return serverKey;

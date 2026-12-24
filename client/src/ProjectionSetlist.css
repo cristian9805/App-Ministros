@@ -1,3 +1,5 @@
+/* Lista de canciones dentro de la pantalla completa. */
+
 .song-sheet-expanded:has(> .projection-setlist-handle) { position: relative; }
 
 .button.projection-setlist-handle {

@@ -1,3 +1,5 @@
+// Entrada del cliente: aplica el tema, vigila el teclado del teléfono, muestra la app y registra sw.js.
+
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'

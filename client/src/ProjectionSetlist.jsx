@@ -1,3 +1,5 @@
+// Panel lateral para cambiar de canción sin salir de la pantalla completa.
+
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import IconButton, { Icon } from './IconButton.jsx'
 import { isDialogBackdropClick } from './motion.js'
@@ -43,6 +45,7 @@ export default function ProjectionSetlist({ songIds, repertoire, activeSongId, d
     setOpen(true)
   }
 
+  // La pestaña del borde se puede tocar o arrastrar hacia el centro.
   function startSwipe(event) {
     if (!event.isPrimary || event.button !== 0) return
     pointerStart.current = { id: event.pointerId, x: event.clientX, y: event.clientY }
@@ -77,6 +80,7 @@ export default function ProjectionSetlist({ songIds, repertoire, activeSongId, d
     setActionSongId(songId)
   }
 
+  // Mantener pulsada una canción muestra la opción de proyectarla con cuenta regresiva.
   function startSongPress(event, songId) {
     if (!event.isPrimary || event.button !== 0) return
     cancelSongPress()

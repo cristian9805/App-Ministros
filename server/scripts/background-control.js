@@ -16,6 +16,7 @@ export function stopRunning(address) {
   });
 }
 
+// Atiende el canal local. Cualquier dato recibido pide cerrar la app.
 export function listenForStop(address, onStop) {
   return new Promise((resolve, reject) => {
     const server = createServer((socket) => {

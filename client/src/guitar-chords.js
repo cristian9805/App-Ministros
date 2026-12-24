@@ -1,3 +1,5 @@
+// Biblioteca de acordes de guitarra: digitaciones, búsqueda por símbolo y búsqueda por nombre.
+
 import { expandGuitarPositions, lastGuitarFret } from './guitar-voicings.js'
 import { toSharpTone } from './song-key.js'
 
@@ -37,6 +39,7 @@ const qualities = [
   ['7#9', 'Séptima con novena sostenida', '0x0103/101214'],
 ]
 
+// Digitaciones abiertas propias de cada acorde. Se muestran antes que las formas con cejilla.
 const openForms = {
   C: ['x32010/032010', 'x32013/032014', 'x35050/012030'],
   Cm: ['x3101x/031020'],
@@ -136,6 +139,7 @@ const inversions = [
   ['A', 'm', 10, '302210/413321'],
 ]
 
+// Convierte «022100/023100» en una posición por cuerda, desplazada offset trastes.
 function shape(code, offset = 0) {
   const [frets, fingers] = code.split('/')
   return Array.from(frets, (fret, string) => {
@@ -145,6 +149,7 @@ function shape(code, offset = 0) {
   })
 }
 
+// Añade la misma forma una octava más arriba si cabe en el mástil.
 function transportedPositions(code, offset) {
   const positions = [shape(code, offset)]
   const octave = shape(code, offset + 12)
@@ -152,6 +157,7 @@ function transportedPositions(code, offset) {
   return positions
 }
 
+// Las digitaciones adicionales se calculan la primera vez que se abre el acorde.
 function createChord(root, symbol, name, shapes, optionalNotes = []) {
   const seen = new Set()
   const positions = shapes.filter((strings) => {
@@ -169,6 +175,7 @@ function createChord(root, symbol, name, shapes, optionalNotes = []) {
   }
 }
 
+// Ignora tildes, espacios y mayúsculas, salvo la M de séptima mayor.
 function searchKey(value) {
   return value.normalize('NFD').replace(/\p{M}/gu, '').replaceAll('♯', '#').replaceAll('♭', 'b')
     .replace(/^([A-G][#b]?)M7/u, '$1maj7').toLowerCase().replace(/\s+/gu, '')
@@ -204,6 +211,7 @@ const alternateQualities = {
   '°': 'dim', '°7': 'dim7', 'ø': 'm7b5', 'ø7': 'm7b5', '+': 'aug',
 }
 
+// Encuentra el acorde de una partitura, aunque use bemoles u otra escritura, como «Dbmin7».
 export function findGuitarChord(symbol) {
   const match = /^([A-G][#b]?)([^/]*)(?:\/([A-G][#b]?))?$/u.exec(
     symbol.trim().replaceAll('♯', '#').replaceAll('♭', 'b'),
@@ -220,6 +228,7 @@ export function findGuitarChordRoot(query) {
   return guitarChordRoots.find(({ symbol, flat }) => searchKey(symbol) === term || flat && searchKey(flat) === term)?.symbol
 }
 
+// Las coincidencias exactas aparecen primero.
 export function searchGuitarChords(query, root) {
   const available = root ? guitarChords.filter((chord) => chord.root === root) : guitarChords
   const term = searchKey(query.trim())

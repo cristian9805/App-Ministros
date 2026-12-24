@@ -1,3 +1,5 @@
+// Visor de una canción: letra y acordes alineados, zoom, popurrís y pantalla completa.
+
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import ChordDialog from './ChordDialog.jsx'
 import { findGuitarChord } from './guitar-chords.js'
@@ -11,8 +13,10 @@ const minimumZoom = 60
 const maximumZoom = 200
 const fullSheetClip = 'inset(0% 0% 0% 0% round 0px)'
 const medleyColors = ['#d97706', '#266fe0', '#23865b', '#a949c1', '#d44765', '#008794', '#87663d']
+// El teléfono usa mobileLayout, que muestra una sola columna.
 const mobileScreen = window.matchMedia('(max-width: 767px), (hover: none) and (pointer: coarse)')
 
+// El servidor ya valida el enlace. Aquí solo se elige el ícono de la plataforma.
 function SongExternalLink({ href }) {
   if (!href) return null
   let platform
@@ -53,6 +57,7 @@ function isMobileScreen() {
   return mobileScreen.matches
 }
 
+// Encuentra qué elemento se desplaza: la página, un diálogo o la hoja en pantalla completa.
 function medleyScrollContainer(sheet) {
   for (let element = sheet; element && element !== document.body; element = element.parentElement) {
     if (element.scrollHeight > element.clientHeight && /^(auto|scroll)$/.test(getComputedStyle(element).overflowY)) {
@@ -63,6 +68,7 @@ function medleyScrollContainer(sheet) {
   return document.scrollingElement
 }
 
+// Posición de la hoja en la pantalla. La animación de ampliar empieza desde ahí.
 function sheetOrigin(element) {
   const { top, right, bottom, left } = element.getBoundingClientRect()
   const { clientWidth: width, clientHeight: height } = document.documentElement
@@ -96,6 +102,7 @@ function legacyLayout(sections) {
   return rows
 }
 
+// layout es una lista de filas. Cada fila tiene fragmentos de texto o acordes y su ancho en columnas.
 function AlignedChart({ layout, capo, zoom, onZoom }) {
   const viewport = useRef(null)
   const medleyScroll = useRef(null)
@@ -133,6 +140,7 @@ function AlignedChart({ layout, capo, zoom, onZoom }) {
 
   useEffect(() => () => medleyScroll.current?.(), [])
 
+  // Desplaza la hoja hasta una canción del popurrí. Cualquier gesto de la persona detiene la animación.
   function scrollToMedleySong(id) {
     medleyScroll.current?.()
     const heading = document.getElementById(id)
@@ -242,6 +250,7 @@ function AlignedChart({ layout, capo, zoom, onZoom }) {
   )
 }
 
+// allowFullscreen identifica la proyección en vivo. toneControl reemplaza las etiquetas de tono y capo.
 export default function SongSheet({ song, className = '', showFit = false, toneControl, allowFullscreen = false,
   reconnecting = false, fullscreenTools, countdownNotice }) {
   const [zoom, setZoom] = useState(defaultZoom)
@@ -284,6 +293,7 @@ export default function SongSheet({ song, className = '', showFit = false, toneC
     }
   }, [expanded])
 
+  // Algunos navegadores, como el de iPhone, no permiten la pantalla completa. En ese caso la hoja se amplía dentro de un diálogo.
   async function toggleFullscreen() {
     const element = sheet.current
     if (expanded || document.fullscreenElement === element) {

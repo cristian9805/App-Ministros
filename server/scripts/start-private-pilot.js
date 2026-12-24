@@ -1,3 +1,6 @@
+// Abre la app del piloto con su propia base, el cliente compilado y Firebase, si hay una llave.
+// Recibe la dirección HTTPS de Tailscale. run-background.js lo ejecuta como proceso hijo.
+
 import { existsSync, rmSync } from 'node:fs';
 import { access } from 'node:fs/promises';
 import { dirname, join } from 'node:path';

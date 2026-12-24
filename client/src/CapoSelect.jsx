@@ -4,6 +4,7 @@ const frets = Array.from({ length: 12 }, (_, index) => ({ value: index + 1, labe
 const noCapo = { value: 0, label: 'Sin capo', wide: true }
 const reset = { value: 'reset', label: 'Restablecer', wide: true, description: 'Recuperar el tono y capo guardados' }
 
+// Con onReset muestra Restablecer, para los ajustes en vivo. Sin él permite elegir Sin capo, para el editor.
 export default function CapoSelect({ label = 'Capo', value = 0, savedCapo = 0, disabled, onChange, onReset, resetDescription = reset.description }) {
   // Si la canción se guardó con capo, el 0 permite quitarlo durante la proyección.
   const options = onReset

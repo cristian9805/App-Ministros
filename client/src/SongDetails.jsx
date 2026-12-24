@@ -1,3 +1,5 @@
+// Vista rápida de una canción de la lista con su tono y capo guardados.
+
 import { useEffect, useRef, useState } from 'react'
 import { getSongDetails } from './api.js'
 import { dismissDialog, isDialogBackdropClick } from './motion.js'

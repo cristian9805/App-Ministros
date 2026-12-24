@@ -1,3 +1,5 @@
+// Teclado con las notas del acorde. Muestra solo las teclas necesarias, más una a cada lado.
+
 import { isBlackPianoKey, pianoChordNotes } from './piano-chords.js'
 
 const whiteWidth = 30

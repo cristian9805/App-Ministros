@@ -1,3 +1,6 @@
+// Entrada del servidor para desarrollo y para el despliegue en Ubuntu.
+// No sincroniza con Firebase: eso lo hace el piloto, en scripts/start-private-pilot.js.
+
 import { createApp } from './src/app.js';
 import { configuredDatabase } from './src/database.js';
 

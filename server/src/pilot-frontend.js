@@ -1,3 +1,6 @@
+// Entrega el cliente compilado en el piloto. En desarrollo lo hace Vite y en Ubuntu, Nginx.
+// Los archivos de assets llevan un hash en el nombre y se guardan un año. Los demás se consultan siempre.
+
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 

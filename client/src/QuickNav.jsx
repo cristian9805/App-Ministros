@@ -1,3 +1,5 @@
+// Barra inferior con el indicador de la vista abierta y los mensajes sin leer.
+
 import { useLayoutEffect, useRef } from 'react'
 import { Icon } from './IconButton.jsx'
 import { motionAllowed } from './motion.js'

@@ -1,3 +1,5 @@
+// Ajustes: perfil, instalación, notificaciones, tema, cuenta regresiva y miembros, según los permisos.
+
 import { useState, useSyncExternalStore } from 'react'
 import { maxCountdownSeconds, minCountdownSeconds } from '../../shared/projection-countdown.js'
 import { saveCountdownSeconds } from './api.js'

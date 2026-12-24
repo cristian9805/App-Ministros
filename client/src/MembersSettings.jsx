@@ -1,3 +1,5 @@
+// Lista de miembros y ventana de edición. El servidor indica qué puede cambiar cada persona (campos can*).
+
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { getMembers, updateMember } from './api.js'
 import IconButton from './IconButton.jsx'
@@ -18,6 +20,7 @@ function MemberEditor({ member, user, onClose, onSaved, onSessionChange }) {
   const [deleteError, setDeleteError] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // Solo se envía lo que cambió.
   const changes = {
     ...(member.canChangeAccess && role !== member.role && { role }),
     ...(member.canChangeAccess && user.isAdmin && isAdmin !== member.isAdmin && { isAdmin }),

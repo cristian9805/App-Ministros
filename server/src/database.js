@@ -1,3 +1,5 @@
+// Ubicación, apertura, respaldo y vaciado de las bases SQLite. Cada módulo *-store.js crea sus propias tablas.
+
 import { mkdirSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -7,6 +9,7 @@ export const defaultDatabase = fileURLToPath(new URL('../data/ministros.sqlite',
 // Las cuentas y el servicio del piloto por Internet se guardan en su propio archivo.
 export const privatePilotDatabase = fileURLToPath(new URL('../data/piloto-privado.sqlite', import.meta.url));
 
+// En producción exige una ruta propia para no usar por error la base de desarrollo.
 export function configuredDatabase(env = process.env) {
   const database = env.MINISTROS_DATABASE || defaultDatabase;
   if (env.NODE_ENV === 'production' &&

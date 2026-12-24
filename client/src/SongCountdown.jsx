@@ -1,3 +1,6 @@
+// Aviso de la próxima canción. until usa el reloj interno de la página, no la hora del teléfono.
+// El servidor hace el cambio de canción. Este contador solo lo anuncia.
+
 import { useEffect, useState } from 'react'
 import IconButton from './IconButton.jsx'
 import { formatSongKey } from './song-key.js'

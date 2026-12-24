@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react'
 import { dismissDialog, isDialogBackdropClick } from './motion.js'
 
+// Botón que abre una ventana de opciones. groups las divide en pestañas, como Mayor y Menor.
 export default function ChoiceGrid({ label, title, value, valueLabel, options, groups, disabled, allowReselect = false, onChange }) {
   const dialog = useRef(null)
   const id = useId()

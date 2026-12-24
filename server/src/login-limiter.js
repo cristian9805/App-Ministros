@@ -9,6 +9,7 @@ export function createLoginLimiter({ perDevice = 10, perUser = 100, concurrent =
 
   const deviceKey = (username, address) => JSON.stringify([username, address]);
 
+  // Los intentos se cuentan por minuto y se olvidan al empezar el siguiente.
   function blocked(username, address) {
     const now = Date.now();
     if (now - windowStart >= windowMs) {

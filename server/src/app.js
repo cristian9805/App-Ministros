@@ -1,3 +1,6 @@
+// API HTTP de Ministros: valida las solicitudes, comprueba los permisos y avisa de los cambios a los dispositivos.
+// Los datos se guardan en los módulos *-store.js. Las rutas y los avisos están descritos en server/README.md.
+
 import { createServer } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { musicalPositions } from '../../shared/musical-positions.js';
@@ -19,7 +22,7 @@ import { songCollections } from './song-sync.js';
 import { teamCollections } from './team-sync.js';
 import { maxCountdownSeconds, minCountdownSeconds } from '../../shared/projection-countdown.js';
 
-// Allow for JSON escaping of each UTF-16 unit plus the song metadata.
+// JSON puede ocupar hasta seis bytes por cada carácter de la letra. Se suma un margen para los demás datos.
 const songRequestLimit = sourceLimit * 6 + 4096;
 const encodedCoverLimit = Math.ceil(calendarCoverLimit / 3) * 4;
 const calendarCoverLimitLabel = `${calendarCoverLimit / 1024} KiB`;
@@ -31,6 +34,7 @@ const songLinkHosts = new Set([
   'open.spotify.com', 'spotify.link', 'youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be',
 ]);
 
+// Error previsto: su mensaje se muestra a la persona. Cualquier otro se registra y responde con un texto general.
 class RequestError extends Error {
   constructor(status, message) {
     super(message);
@@ -46,6 +50,7 @@ function sendJson(response, status, value) {
   response.end(JSON.stringify(value));
 }
 
+// El navegador conserva la imagen, pero consulta en cada uso si cambió y si la sesión sigue activa.
 function sendPrivateImage(request, response, image, type) {
   const etag = '"' + createHash('sha256').update(image).digest('base64url') + '"';
   const cacheHeaders = { 'Cache-Control': 'private, no-cache', ETag: etag, Vary: 'Cookie' };
@@ -61,6 +66,7 @@ function sendPrivateImage(request, response, image, type) {
   }).end(image);
 }
 
+// Termina de leer una solicitud demasiado grande, sin guardarla, para poder responder con el motivo.
 async function readBody(request, maxBytes) {
   const chunks = [];
   let size = 0;
@@ -92,6 +98,7 @@ function validateCapo(capo) {
   }
 }
 
+// Sin el campo devuelve undefined y se conserva el enlace guardado. Un texto vacío lo elimina.
 function validateSongLink(value) {
   if (value === undefined) return undefined;
   if (typeof value !== 'string' || value.length > 2048) {
@@ -111,6 +118,7 @@ function validateSongLink(value) {
   return url.href;
 }
 
+// El cliente envía un JPEG ya reducido. Null elimina la foto.
 function decodeProfilePhoto(photo) {
   if (photo === null) return null;
   if (typeof photo === 'string' && photo.length <= encodedProfilePhotoLimit) {
@@ -122,6 +130,7 @@ function decodeProfilePhoto(photo) {
   throw new RequestError(422, 'Selecciona una foto de perfil válida de hasta 32 KB una vez optimizada.');
 }
 
+// Devuelve el evento listo para guardar. Sin una portada nueva, cover queda en null y se conserva la anterior.
 function validateCalendarEvent({ name, location, date, time, reminderMinutes, cover: photo }) {
   const validText = (value, limit) => typeof value === 'string' && value.trim() &&
     value.length <= limit && !/[\r\n]/u.test(value);
@@ -162,6 +171,8 @@ function validateCalendarEvent({ name, location, date, time, reminderMinutes, co
   return { ...event, cover, coverType };
 }
 
+// Revisa una canción antes de verla, guardarla o sincronizarla. rescan vuelve a buscar los acordes en el texto
+// y preserveInline deja entre corchetes los que ya estaban así.
 function validateSong(data, { rescan = false, preserveInline = false } = {}) {
   const { title, artist, tone, mode, capo, source: draft } = data ?? {};
   const externalUrl = validateSongLink(data?.externalUrl);
@@ -191,7 +202,8 @@ function validateSong(data, { rescan = false, preserveInline = false } = {}) {
   }
 }
 
-// Recibe una ruta de SQLite para poder ejecutar las pruebas con una base aislada.
+// Crea el servidor sin ponerlo a escuchar. Las pruebas pasan su propia base y un envío de notificaciones simulado.
+// cloud activa Firebase, serveFrontend entrega la app compilada y songsFile es una base de la que se traen canciones.
 export function createApp({ database, secureCookies = false, publicOrigin, serveFrontend, deliverChatPush, cloud, resetRequest, songsFile, reportProblem } = {}) {
   const db = openDatabase(database);
   const store = createServiceStore(db);
@@ -200,11 +212,13 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   const calendar = createCalendarStore(db);
   const chat = createChatStore(db);
   const chatPush = createChatPush(db, deliverChatPush);
+  // Cada canal de eventos abierto y el token de su sesión.
   const connections = new Map();
   let pendingImports = 0;
   const pilotMusicianIds = new Set(musicians.map(({ id }) => id));
   const loginLimiter = createLoginLimiter();
   let pendingRegistrations = 0;
+  // La canción proyectada ya transpuesta. Se reutiliza mientras no cambien el tono, el capo ni su contenido.
   let projectedChart;
   let countdownTimer;
   // Sin una llave de Firebase, los datos se guardan solo en SQLite.
@@ -233,11 +247,13 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     warn: reportProblem,
   });
 
+  // Una canción en pantalla o en cuenta regresiva no se puede eliminar.
   function isSongInUse(id) {
     const active = store.getActive();
     return active?.songId === id || active?.countdown?.songId === id;
   }
 
+  // Trae una sola vez las canciones del archivo songsFile. Con Firebase, espera a conocer los datos de la nube.
   function bringSongs() {
     if (!songsFile) return;
     try {
@@ -251,6 +267,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     return pilotMusicianIds.has(id) || auth.isMember(id);
   }
 
+  // Músicos que ve el coordinador: los de las instalaciones anteriores y los registrados.
   function teamRoster() {
     const pilotMusicians = musicians.filter(({ id }) => auth.hasMusician(id))
       .map((member) => ({ ...member, role: auth.positionFor(member.id) || member.role }));
@@ -259,6 +276,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       .map((member) => ({ ...member, name: firstName(member.name) }));
   }
 
+  // Un servicio creado desde un evento, en versiones anteriores, solo admite a sus convocados.
   function canJoinService(service, userId) {
     return isInvited(userId) && (!service?.event || service.event.participantIds.includes(userId));
   }
@@ -267,6 +285,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     return user && (user.role === 'coordinator' || isInvited(user.id));
   }
 
+  // Avisa de un mensaje nuevo. El autor recibe 0 para que su propio mensaje no cuente como pendiente.
   function notifyChat({ id, authorId }) {
     // El aviso viaja por el canal existente. El historial se consulta solo dentro de Chat.
     for (const [response, token] of connections) {
@@ -277,6 +296,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
 
   const chatChangeNotice = 'event: chat-change\ndata: changed\n\n';
 
+  // Pide volver a leer el chat tras editar, ocultar o eliminar. Con accountId, solo a los dispositivos de esa cuenta.
   function notifyChatChange(accountId) {
     for (const [response, token] of connections) {
       const user = auth.getSession(token);
@@ -294,7 +314,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     }
   }
 
-  // El coordinador recibe la asistencia general. El músico ve su ingreso y, al unirse, la canción activa.
+  // Estado del servicio con la canción transpuesta. Es el mismo para todos. stateEvent() lo adapta a cada persona.
   function snapshot() {
     const service = store.getActive();
     const countdownSeconds = store.getCountdownSeconds();
@@ -319,6 +339,8 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     return { service, song: projectedChart, countdownSeconds };
   }
 
+  // El coordinador recibe la asistencia general. El músico ve su ingreso y, al unirse, la canción activa.
+  // La cuenta regresiva viaja como tiempo restante porque el reloj de cada teléfono puede diferir.
   function stateEvent({ service: active, song, countdownSeconds }, user, catalog) {
     let service = null;
     if (active && user.role === 'coordinator') {
@@ -342,12 +364,14 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     else response.write(message);
   }
 
+  // Actualiza el rol, el servicio musical y los permisos sin volver a iniciar sesión.
   function accessEvent(user) {
     return `event: account-access\ndata: ${JSON.stringify(bootstrap(user))}\n\n`;
   }
 
   const heartbeatEvent = 'event: heartbeat\ndata: alive\n\n';
 
+  // Envía el estado actual a cada dispositivo, o solo la señal de que el canal sigue abierto.
   function publish(heartbeat = false) {
     let state;
     let catalog;
@@ -367,6 +391,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     }
   }
 
+  // Los tres avisos dejan el chat al día: desde dónde es visible, el último mensaje recibido y volver a leer.
   function chatStatusEvents({ id }) {
     return `event: chat-history\ndata: ${chat.hiddenThrough(id)}\n\nevent: chat\ndata: ${chat.latestIncomingId(id)}\n\n${chatChangeNotice}`;
   }
@@ -383,6 +408,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     publish();
   }
 
+  // Proyecta la canción programada al llegar su hora. El plazo está en SQLite y continúa tras reiniciar el servidor.
   function runCountdown() {
     clearTimeout(countdownTimer);
     const active = store.getActive();
@@ -398,6 +424,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     publish();
   }
 
+  // Abre el canal de eventos (SSE) de un dispositivo.
   function subscribe(response, user, token) {
     response.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
@@ -417,6 +444,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     return { repertoire: repertoire.list(), setlist: repertoire.getSetlist() };
   }
 
+  // El coordinador ve todo el repertorio. El músico, solo las canciones de la lista del servicio.
   function sharedCatalog() {
     const coordinator = coordinatorCatalog();
     const songIds = new Set(coordinator.setlist.songIds);
@@ -452,6 +480,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     }
   }
 
+  // Cambia de sesión en el mismo dispositivo sin perder su suscripción a las notificaciones.
   function openSession(response, user, previousToken) {
     const token = auth.createSession(user.id);
     chatPush.renewSession(previousToken, token, user.id);
@@ -459,6 +488,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     response.setHeader('Set-Cookie', sessionCookie(token, secureCookies));
   }
 
+  // Los servicios de notificaciones exigen un contacto del remitente: una dirección https: o mailto:.
   function pushContact(request) {
     const contact = URL.parse(process.env.MINISTROS_PUSH_CONTACT ?? publicOrigin ?? request.headers.origin ?? '');
     if (!contact || !['https:', 'mailto:'].includes(contact.protocol) || contact.hostname === 'localhost') {
@@ -499,6 +529,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     }
   }
 
+  // Cierra también los canales abiertos con esa sesión, por ejemplo en otras pestañas.
   function endSession(token) {
     if (!token) return;
     chatPush.signOut(token);
@@ -511,6 +542,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     }
   }
 
+  // Lo que la app necesita saber de la persona al abrirse o cuando cambian sus permisos.
   function bootstrap(user) {
     const isCoordinator = user.role === 'coordinator';
     const invited = !isCoordinator && isInvited(user.id);
@@ -519,6 +551,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       musicians: isCoordinator ? teamRoster() : [], tones: isCoordinator ? tones : [] };
   }
 
+  // Lista los miembros o aplica un cambio. auth-store.js vuelve a comprobar los permisos al guardar.
   async function manageMembers(request, response, token, action) {
     const user = auth.getSession(token);
     if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
@@ -596,6 +629,8 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     }
   }
 
+  // Vista previa de una canción, orden de la lista del servicio o edición de una canción guardada.
+  // Las revisiones evitan sobrescribir un cambio hecho en otro dispositivo.
   async function writeRepertoire(request, token, route, id) {
     const body = await readJson(request, songRequestLimit);
     requireCoordinator(token);
@@ -630,6 +665,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     return null;
   }
 
+  // Convierte un Word, PDF o imagen en un borrador para el editor. No guarda la canción.
   async function importDocument(request, token, format) {
     if (!supportsSongDocument(format)) {
       throw new RequestError(415, 'Selecciona un archivo Word (.docx), PDF, PNG o JPG.');
@@ -679,6 +715,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     return { id, ...coordinatorCatalog() };
   }
 
+  // Órdenes del servicio en vivo. Los músicos solo pueden unirse. El resto corresponde al coordinador.
   async function handleAction(request, action, token) {
     const body = await readJson(request);
     const user = auth.getSession(token);
@@ -1037,7 +1074,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     }
   });
 
-  // Los comentarios SSE mantienen el canal activo durante las pausas sin actualizar la pantalla.
+  // El latido evita que un proxy cierre el canal en las pausas. El cliente se reconecta si deja de recibirlo.
   const heartbeat = setInterval(() => publish(true), 15_000).unref();
   runCountdown();
   if (cloudSync) cloudSync.sync();

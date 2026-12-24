@@ -1,4 +1,8 @@
+// Mensajes del chat del equipo. Un mensaje eliminado conserva su fila sin texto para que un reintento no lo publique otra vez.
+// Cada persona puede ocultar mensajes o vaciar su historial sin afectar a los demás.
+
 const pageSize = 60;
+// Mensajes ya leídos que se muestran antes del primero pendiente.
 const contextSize = 8;
 // Este identificador está reservado al servidor. Los mensajes normales usan un ID hexadecimal.
 const welcomeClientId = 'registration-welcome';
@@ -9,6 +13,7 @@ const fields = `id, CASE WHEN ${isWelcome} THEN NULL ELSE author_id END AS autho
     SELECT 1 FROM accounts WHERE accounts.id = group_chat_messages.author_id
       AND deleted_at IS NULL AND profile_photo IS NOT NULL
   ) END AS hasAvatar`;
+// Condiciones que comparten las consultas: recibido por la persona y visible para ella.
 const incoming = `(author_id <> ? OR ${isWelcome})`;
 const visible = `deleted_at IS NULL AND NOT EXISTS (
   SELECT 1 FROM group_chat_hidden_messages
@@ -111,6 +116,7 @@ export function createChatStore(db) {
 
   const hiddenThrough = (userId) => findHistory.get(userId)?.hidden_through ?? 0;
 
+  // Una página de mensajes, del más antiguo al más reciente: los últimos, los anteriores a uno o los posteriores.
   function list(userId, floor, { before, after }) {
     const rows = after !== undefined ? newer.all(Math.max(floor, after), userId, pageSize + 1)
       : before !== undefined ? older.all(floor, before, userId, pageSize + 1) : latest.all(floor, userId, pageSize + 1);
@@ -127,6 +133,7 @@ export function createChatStore(db) {
     latestIncomingId: (userId) => latestIncoming.get(hiddenThrough(userId), userId, userId)?.id ?? 0,
     unreadCount: (userId, readId) => unread.get(Math.max(hiddenThrough(userId), readId), userId, userId).count,
     list: (userId, cursor) => list(userId, hiddenThrough(userId), cursor),
+    // Primera lectura al entrar al chat. Empieza en lo pendiente o, si no hay nada, en los últimos mensajes.
     open(userId, readId) {
       const floor = hiddenThrough(userId);
       const { firstId, count } = unread.get(Math.max(floor, readId), userId, userId);
@@ -139,6 +146,7 @@ export function createChatStore(db) {
       const { messages, hasMore } = list(userId, floor, {});
       return { messages, hasMore: false, firstUnreadId: null, unreadCount: 0, hasOlder: hasMore };
     },
+    // clientId identifica cada envío, de modo que un reintento devuelve el mensaje ya guardado.
     send(user, clientId, body) {
       const message = insert.get(user.id, user.name, clientId, body, Date.now());
       if (message) return { message, created: true };

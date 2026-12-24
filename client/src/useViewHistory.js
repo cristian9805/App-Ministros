@@ -1,3 +1,5 @@
+// Vista abierta y botón Atrás. Los avisos abren una vista concreta con el parámetro ?view= de la dirección.
+
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 const views = new Set(['home', 'list', 'events', 'chat', 'chords', 'settings', 'members'])

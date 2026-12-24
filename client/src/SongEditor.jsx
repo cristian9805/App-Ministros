@@ -1,3 +1,5 @@
+// Editor de canciones: escribir, importar un archivo, revisar la vista previa y guardar.
+
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { getSong, importSongDocument, previewSong, saveNewSong, saveSong } from './api.js'
 import CapoSelect from './CapoSelect.jsx'
@@ -9,6 +11,7 @@ import { prepareSongFile, songFileAccept } from './song-file.js'
 import SongSheet from './SongSheet.jsx'
 import { formatSongKey, toSharpTone } from './song-key.js'
 
+// El formato con columnas y sus límites se definen en server/src/chords.js y song-import.js.
 const alignedHeader = '#!columnas\n'
 const sourceLimit = 48_000
 const modes = [['major', 'Mayor'], ['minor', 'Menor']]
@@ -50,6 +53,7 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
     editorScroll.current = null
   }, [sourceExpanded])
 
+  // Pregunta antes de cerrar si hay cambios sin guardar.
   function requestClose() {
     if (pending) return
     if (!dirty) onClose()
@@ -133,6 +137,7 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
     setEditableRows(result.editableRows ?? [])
   }
 
+  // Aplica al texto un acorde movido a mano, sin volver a consultar al servidor.
   function applyChordMove(index, moved) {
     const lines = song.source.slice(alignedHeader.length).split(/\r?\n/u)
     lines[index] = moved.line

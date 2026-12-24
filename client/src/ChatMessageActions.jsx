@@ -1,3 +1,5 @@
+// Opciones de un mensaje: editar, eliminar para todos o eliminar solo para la cuenta.
+
 import { useLayoutEffect, useRef, useState } from 'react'
 import { changeChatMessage } from './api.js'
 import { dismissDialog, isDialogBackdropClick } from './motion.js'

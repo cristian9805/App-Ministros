@@ -1,3 +1,6 @@
+// Proceso principal del piloto en Windows: instala paquetes, compila, abre la app y publica el enlace.
+// Vigila la app y la vuelve a abrir si se cae. Con «detener», cierra la app y el enlace público.
+
 import { execFile, spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';

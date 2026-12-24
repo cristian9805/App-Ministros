@@ -1,3 +1,5 @@
+// Ventana de un acorde con sus digitaciones de guitarra o sus teclas de piano.
+
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import IconButton from './IconButton.jsx'
 import { lastGuitarFret } from './guitar-voicings.js'
@@ -6,10 +8,12 @@ import PianoChord from './PianoChord.jsx'
 import './ChordLibrary.css'
 
 const fretLines = [0, 1, 2, 3, 4]
+// Medidas del dibujo: columna de cada cuerda y altura de cada traste.
 const stringX = (index) => 32.5 + index * 27
 const fretY = (index) => 12 + index * 37
 const markerY = 222
 
+// Dibuja cinco trastes. El número de la izquierda indica el primero cuando no empieza en la cejuela.
 function ChordDiagram({ symbol, position, capo }) {
   const fretted = position.filter(({ fret }) => fret > 0).map(({ fret }) => fret)
   const firstFret = Math.max(...fretted) > 5 ? Math.min(...fretted) : 1
@@ -64,6 +68,7 @@ function ChordDiagram({ symbol, position, capo }) {
   )
 }
 
+// El capo sube toda la digitación. Se descartan las que quedarían fuera del mástil.
 function ChordPositions({ chord, symbol, titleId, capo }) {
   const [positionIndex, setPositionIndex] = useState(0)
   const positions = capo ? chord.positions.filter((position) =>

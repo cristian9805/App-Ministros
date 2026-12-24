@@ -1,3 +1,5 @@
+// Animaciones compartidas de cierre. Con Reducir movimiento activado, todo cambia al instante.
+
 export function motionAllowed() {
   return window.matchMedia('(prefers-reduced-motion: no-preference)').matches
 }
@@ -9,6 +11,7 @@ export function isDialogBackdropClick(event) {
   return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom
 }
 
+// Anima la salida y después ejecuta close. data-dismissing evita que otro toque repita la acción.
 export function dismissWithMotion(element, keyframes, close) {
   if (element?.hasAttribute('data-dismissing')) return
   if (!motionAllowed() || !element?.animate) {

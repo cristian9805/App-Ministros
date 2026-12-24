@@ -1,3 +1,5 @@
+// Notificaciones Web Push del dispositivo. El navegador guarda una suscripción y el servidor la asocia a la cuenta.
+
 import { useEffect, useState } from 'react'
 import { getChatNotificationKey, updateChatNotifications } from './api.js'
 import { isRunningInstalled } from './pwa-install.js'
@@ -7,6 +9,7 @@ function supportsChatNotifications() {
     'PushManager' in window && 'Notification' in window
 }
 
+// Pide permiso si falta y crea la suscripción. La renueva si el servidor cambió su clave.
 async function subscribeToNotifications(registration, publicKey) {
   const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission()
   if (permission !== 'granted') {
@@ -27,10 +30,12 @@ async function subscribeToNotifications(registration, publicKey) {
   return subscription
 }
 
+// En la app instalada, el permiso se pide en la pantalla de arranque si la persona aún no ha respondido.
 export function needsInstalledNotificationSetup() {
   return isRunningInstalled() && supportsChatNotifications() && Notification.permission === 'default'
 }
 
+// Activa los avisos sin preguntar cuando el permiso ya está concedido.
 export async function enableGrantedChatNotifications() {
   if (!isRunningInstalled() || !supportsChatNotifications() || Notification.permission !== 'granted') return
   const { registration, publicKey } = await loadNotificationDevice()
@@ -38,6 +43,7 @@ export async function enableGrantedChatNotifications() {
   await updateChatNotifications({ action: 'enable', subscription: subscription.toJSON() })
 }
 
+// Al ingresar, retira la suscripción de otra cuenta que usó este dispositivo y cierra los avisos de mensajes propios.
 export async function reconcileChatNotifications(userId, signal) {
   if (!supportsChatNotifications()) return
   const registration = await navigator.serviceWorker.getRegistration()
@@ -64,6 +70,7 @@ async function loadNotificationDevice(signal) {
   return { registration: ready, publicKey }
 }
 
+// Identifica el dispositivo al enviar un mensaje para que quien escribe no reciba su propio aviso.
 export async function getChatSendingSubscription() {
   if (!supportsChatNotifications()) return null
   try {
@@ -76,6 +83,7 @@ export async function getChatSendingSubscription() {
   }
 }
 
+// Estado del interruptor de Ajustes.
 export function useChatNotifications(onSessionChange) {
   const [device, setDevice] = useState(null)
   const [enabled, setEnabled] = useState(false)

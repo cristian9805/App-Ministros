@@ -1,3 +1,6 @@
+// Notificaciones Web Push: el chat, los miembros, los eventos y las canciones nuevas.
+// Las claves se crean una vez por instalación. Cada suscripción pertenece a un dispositivo y a su sesión.
+
 import { createHash, ECDH } from 'node:crypto';
 import webPush from 'web-push';
 
@@ -13,6 +16,7 @@ function endpointUrl(value) {
   return url.href;
 }
 
+// Comprueba que la clave del navegador sea un punto válido de la curva P-256.
 function publicKeyValid(value) {
   if (typeof value !== 'string' || !/^[\w-]{87}$/u.test(value)) return false;
   try {
@@ -23,6 +27,7 @@ function publicKeyValid(value) {
   }
 }
 
+// Devuelve solo los campos necesarios de la suscripción, o null si no es válida.
 export function validPushSubscription({ endpoint, keys } = {}) {
   const url = endpointUrl(endpoint);
   if (!url || !publicKeyValid(keys?.p256dh) || typeof keys?.auth !== 'string' || !/^[\w-]{22}$/u.test(keys.auth)) return null;
@@ -40,6 +45,7 @@ const eventDate = new Intl.DateTimeFormat('es-CR', {
 
 const sessionHash = (token) => createHash('sha256').update(token).digest('hex');
 
+// Recorta por caracteres completos para no partir un emoji.
 function notificationPreview(text, limit) {
   const characters = [...text];
   return characters.length > limit ? characters.slice(0, limit).join('').trimEnd() + '…' : text;
@@ -85,6 +91,7 @@ export function createChatPush(db, deliver = webPush.sendNotification) {
   `);
   let closed = false;
 
+  // Envía a cada dispositivo por separado. Elimina la suscripción si el navegador la dio de baja (404 o 410).
   async function send(devices, message, lifetime = chatLifetime) {
     const payload = JSON.stringify(message);
     await Promise.all(devices.map(async (device) => {
@@ -123,12 +130,14 @@ export function createChatPush(db, deliver = webPush.sendNotification) {
     signOut(token) {
       removeSession.run(sessionHash(token));
     },
+    // Mantiene la suscripción del dispositivo cuando la misma persona vuelve a ingresar.
     renewSession(previousToken, token, userId) {
       if (previousToken) renewSession.run(sessionHash(token), sessionHash(previousToken), userId);
     },
     close() {
       closed = true;
     },
+    // El ingreso de un miembro solo se anuncia a los coordinadores.
     notifyMember(name, position) {
       return send(coordinators.all(), { type: 'member', name, position });
     },

@@ -1,3 +1,5 @@
+// Estado en vivo de la app: servicio, lista de canciones, conexión, avisos del calendario y mensajes sin leer.
+
 import { useCallback, useEffect, useState } from 'react'
 import { getChatMessages, getSession } from './api.js'
 import { openLiveConnection } from './live-connection.js'
@@ -16,6 +18,7 @@ function readChatCursor(key) {
   }
 }
 
+// Los contadores *Version cambian con cada aviso para que Chat y Eventos vuelvan a consultar sus datos.
 export function useLiveService(userId, onSessionChange) {
   const [snapshot, setSnapshot] = useState(null)
   const [connected, setConnected] = useState(false)
@@ -26,6 +29,7 @@ export function useLiveService(userId, onSessionChange) {
   const [chatHistoryFloor, setChatHistoryFloor] = useState(0)
   const readKey = 'ministros.chat.read.' + userId
   const [savedReadId, setReadId] = useState(() => readChatCursor(readKey))
+  // El último mensaje leído se guarda por cuenta en el dispositivo. Vaciar el chat también cuenta como leer.
   const readId = Math.max(savedReadId, chatHistoryFloor)
   const [unreadCount, setUnreadCount] = useState(0)
   const hasUnread = latestIncomingId > readId
@@ -126,6 +130,7 @@ export function useLiveService(userId, onSessionChange) {
       }
     }
 
+    // Solo cambia la sesión si algo es distinto, para no volver a dibujar toda la app en cada reconexión.
     function receiveAccess(event) {
       const next = JSON.parse(event.data)
       onSessionChange((current) => current && (current.user.id !== next.user.id ||

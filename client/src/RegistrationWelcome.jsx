@@ -1,3 +1,5 @@
+// Bienvenida después del registro, con la opción de instalar la app o seguir en el navegador.
+
 import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import BrandMark from './BrandMark.jsx'
 import InstallSteps from './InstallSteps.jsx'

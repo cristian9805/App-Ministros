@@ -1,3 +1,6 @@
+// Copia un evento al calendario del teléfono: un archivo .ics para Apple o un enlace de Google Calendar.
+
+// Los eventos no tienen hora de finalización. En el calendario ocupan una hora.
 const eventDuration = 60 * 60_000
 const encoder = new TextEncoder()
 
@@ -10,6 +13,7 @@ export function detectCalendarPlatform(device) {
   return 'other'
 }
 
+// Fecha en UTC con el formato 20261224T180000Z.
 function calendarDate(timestamp) {
   return new Date(timestamp).toISOString().replace(/[-:]|\.\d{3}/gu, '')
 }
@@ -69,6 +73,7 @@ export function googleCalendarUrl(event, reminderLabels) {
   return url.href
 }
 
+// Usa el menú de compartir si admite archivos. Si no, descarga el archivo.
 export async function openCalendarFile(event) {
   const file = new File([calendarFileContent(event)], 'evento-ministros.ics', { type: 'text/calendar' })
   const shareData = { files: [file] }

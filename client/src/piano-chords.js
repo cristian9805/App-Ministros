@@ -1,3 +1,5 @@
+// Notas de cada acorde para el teclado de piano. Las alturas usan números MIDI: 60 es el do central.
+
 const pitchClasses = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
 const letters = ['C', 'D', 'E', 'F', 'G', 'A', 'B']
 const naturalPitches = [0, 2, 4, 5, 7, 9, 11]
@@ -36,6 +38,7 @@ const formulas = {
   '7#9': [[1, 0], [3, 4], [5, 7], [7, 10], [9, 15]],
 }
 
+// Escribe la nota según su grado. Por ejemplo, la tercera menor de C es E♭ y no D♯.
 function noteName(root, degree, pitch) {
   const letterIndex = letters.indexOf(root[0]) + degree - 1
   const letter = letterIndex % 7

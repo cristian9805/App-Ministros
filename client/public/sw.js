@@ -1,3 +1,7 @@
+// Service worker: permite instalar la app, muestra las notificaciones y abre la vista que corresponde al tocarlas.
+// No guarda la app para usarla sin conexión. Solo muestra una página de aviso si el servidor no responde.
+
+// Una versión nueva reemplaza a la anterior sin esperar a que se cierren las ventanas.
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting())
 })
@@ -23,6 +27,7 @@ function showNotice(title, options) {
   })
 }
 
+// Agrupa hasta tres mensajes recientes de la misma persona en un solo aviso.
 async function showChatNotification(message) {
   const tag = message.authorId ? `${chatTag}:${message.authorId}` : chatTag
   const [previous] = await (self.registration.getNotifications?.({ tag }).catch(() => []) ?? [])
@@ -83,6 +88,7 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close()
   event.waitUntil((async () => {
     const target = new URL('/?view=' + view, self.location.origin).href
+    // Reutiliza una ventana abierta de Ministros antes de abrir otra.
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
     for (const client of windows) {
       const url = new URL(client.url)

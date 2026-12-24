@@ -1,3 +1,5 @@
+// Calendario del equipo. El coordinador crea y edita eventos. Todos pueden copiarlos a su calendario.
+
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createCalendarEvent, deleteCalendarEvent, getCalendar, updateCalendarEvent } from './api.js'
 import { detectCalendarPlatform, googleCalendarUrl, openCalendarFile } from './calendar-export.js'
@@ -18,6 +20,7 @@ function searchable(text) {
   return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 }
 
+// La portada se reduce en el teléfono antes de enviarla. Sin una foto nueva se conserva la anterior.
 function EventForm({ original, onClose, onSave, onDelete }) {
   const dialog = useRef(null)
   const cancelDeleteButton = useRef(null)
@@ -136,6 +139,7 @@ function EventForm({ original, onClose, onSave, onDelete }) {
   )
 }
 
+// Muestra solo el calendario del teléfono. En otros equipos permite elegir entre Apple y Google.
 function CalendarAction({ event, reminderLabels }) {
   const buttonLabel = 'Agregar a mi calendario'
   const apple = (

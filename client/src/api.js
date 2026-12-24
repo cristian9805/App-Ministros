@@ -1,3 +1,6 @@
+// Solicitudes a la API del servidor. Las rutas y sus permisos están descritos en server/README.md.
+// Con error.status 401, cada pantalla cierra la sesión llamando a onSessionChange(null).
+
 async function requestJson(url, options) {
   // Conserva el estado HTTP para distinguir sesión vencida, errores de validación y conflictos.
   const response = await fetch(url, options)
@@ -28,6 +31,7 @@ export function register(details) {
   return post('/api/register', details)
 }
 
+// cursor es uno de estos campos: before, after, unreadAfter o countAfter. Sin él llegan los últimos mensajes.
 export function getChatMessages(cursor, signal) {
   const query = new URLSearchParams(cursor)
   return requestJson('/api/chat?' + query, { signal })
@@ -41,6 +45,7 @@ export function sendChatMessage(text, clientId, subscription) {
   return post('/api/chat', { text, clientId, subscription })
 }
 
+// action es edit, hide (eliminar para mí) o delete (eliminar para todos).
 export function changeChatMessage(id, action, text) {
   return post(`/api/chat/messages/${id}/${action}`, { text })
 }
@@ -49,6 +54,7 @@ export function getChatNotificationKey(signal) {
   return requestJson('/api/chat/notifications', { signal })
 }
 
+// settings.action es enable, reconcile, status o disable.
 export function updateChatNotifications(settings, signal) {
   return post('/api/chat/notifications', settings, signal)
 }
@@ -73,6 +79,7 @@ export function getMembers(signal) {
   return requestJson('/api/members', { signal })
 }
 
+// action es update o delete. El servidor también admite access, position y password.
 export function updateMember(action, id, details) {
   return post(`/api/members/${action}`, { id, ...details })
 }
@@ -81,6 +88,7 @@ export function saveCountdownSeconds(seconds) {
   return post('/api/settings/countdown', { seconds })
 }
 
+// Órdenes del servicio en vivo: start, join, song, countdown, cancel-countdown, tone, capo, reset-song y end.
 export function sendAction(action, body, signal) {
   return post(`/api/service/${action}`, body, signal)
 }
@@ -89,6 +97,7 @@ export function getSong(id, signal) {
   return requestJson(`/api/repertoire/songs/${id}`, { signal })
 }
 
+// Canción de la lista ya transpuesta. A diferencia de getSong, también la pueden pedir los músicos.
 export function getSongDetails(id, signal, capo, tone) {
   const params = new URLSearchParams()
   if (capo != null) params.set('capo', capo)
@@ -113,10 +122,12 @@ export function importSongDocument(file, format) {
   })
 }
 
+// El editor crea el ID, de modo que repetir un guardado no duplica la canción.
 export function saveNewSong(id, song) {
   return post(`/api/repertoire/imports/${id}`, song)
 }
 
+// rescan vuelve a buscar los acordes en el texto y devuelve la fuente corregida.
 export function previewSong(song, rescan = false) {
   return post('/api/repertoire/preview', rescan ? { ...song, rescan } : song)
 }

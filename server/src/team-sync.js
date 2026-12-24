@@ -1,3 +1,5 @@
+// Cuentas, mensajes, eventos y ajustes en Firestore. cloud-sync.js explica el contrato de cada colección.
+
 import { randomUUID } from 'node:crypto';
 import { maxCountdownSeconds, minCountdownSeconds } from '../../shared/projection-countdown.js';
 import { eraseAccount, loginKey, revokeAccountSessions } from './auth-store.js';

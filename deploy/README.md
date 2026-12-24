@@ -2,7 +2,7 @@
 
 La configuración está preparada para Ubuntu, Node.js 24, Nginx y systemd. Nginx sirve React y pasa las solicitudes de la API al puerto 3001 de la interfaz local. La aplicación usa una base SQLite independiente del piloto de Windows.
 
-La importación de archivos requiere el servidor de Windows.
+La importación de archivos requiere el servidor de Windows. Esta instalación tampoco se conecta con Firebase: sus datos se guardan solo en su base SQLite. Las variables de entorno están en [server/README.md](../server/README.md).
 
 ## Preparación del servidor
 

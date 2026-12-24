@@ -1,3 +1,5 @@
+// Mantiene la pantalla encendida hasta llamar a la función que devuelve.
+// El sistema libera el bloqueo al ocultar la app, por eso se solicita de nuevo al volver.
 export function keepScreenAwake() {
   const wakeLock = navigator.wakeLock
   if (!wakeLock) return

@@ -1,3 +1,5 @@
+// Lista del servicio: búsqueda, favoritas, orden y proyección. Sin onEdit es de solo lectura, para los músicos.
+
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import BackToTop from './BackToTop.jsx'
 import IconButton from './IconButton.jsx'
@@ -62,6 +64,7 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
     return changeSetlist({ songIds: ids, revision: setlist.revision })
   }
 
+  // Muestra el nuevo orden de inmediato y lo revierte si el servidor lo rechaza.
   async function move(from, to) {
     if (from === to || from < 0 || from >= sectionIds.length || to < 0 || to >= sectionIds.length) return
     const reordered = [...sectionIds]
@@ -118,6 +121,7 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
     }
   }
 
+  // Mantener pulsada una canción durante medio segundo abre sus opciones.
   function rememberPress(event) {
     if (!event.isPrimary || event.button !== 0) return
     suppressPreview.current = false

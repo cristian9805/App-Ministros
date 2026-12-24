@@ -1,3 +1,8 @@
+# Lector local de canciones que ejecuta song-import.js. Escribe el resultado en la salida estándar.
+# Word se lee del XML. PDF e imágenes usan el OCR de Windows y conservan las columnas con espacios.
+# -Geometry devuelve JSON con la posición en pixeles de cada palabra de una imagen.
+# -PixelsPath guarda los pixeles en un archivo y devuelve solo el ancho y el alto, sin usar el OCR.
+
 param(
     [Parameter(Mandatory = $true)][string]$Path,
     [Parameter(Mandatory = $true)][string]$Format,
@@ -27,7 +32,7 @@ function Read-WordDocument {
             $namespaces = [System.Xml.XmlNamespaceManager]::new($document.NameTable)
             $namespaces.AddNamespace('w', $document.DocumentElement.NamespaceURI)
             $namespaces.AddNamespace('mc', 'http://schemas.openxmlformats.org/markup-compatibility/2006')
-            # Read each text box once when Word provides both modern and fallback markup.
+            # Word puede guardar un cuadro de texto dos veces, en formato moderno y compatible. Se lee una sola vez.
             $hiddenCopy = 'ancestor::mc:Fallback[parent::mc:AlternateContent/mc:Choice[.//w:t]] or ancestor::mc:Choice[preceding-sibling::mc:Choice[.//w:t]]'
             foreach ($paragraph in $document.SelectNodes("/w:document/w:body//w:p[not($hiddenCopy)]", $namespaces)) {
                 $text = [System.Text.StringBuilder]::new()
@@ -60,6 +65,7 @@ function Wait-WinRt($operation, [Type]$resultType) {
     $task.GetAwaiter().GetResult()
 }
 
+# Devuelve cuatro bytes por pixel, en el orden azul, verde, rojo y alfa.
 function Get-BitmapPixels($bitmap) {
     $width = $bitmap.PixelWidth
     $height = $bitmap.PixelHeight
@@ -71,6 +77,8 @@ function Get-BitmapPixels($bitmap) {
     return ,$pixels
 }
 
+# El OCR suele fallar con acordes cortos impresos en color. Aquí se buscan por su color y se leen uno a uno:
+# primero se comparan con formas conocidas y, si no hay coincidencia, se pasan al OCR en un recorte ampliado.
 function Read-ColoredChordRows($bitmap) {
     $width = $bitmap.PixelWidth
     $height = $bitmap.PixelHeight
@@ -118,6 +126,7 @@ function Read-ColoredChordRows($bitmap) {
     }
 }
 
+# Reconoce una imagen o una página de PDF y reconstruye sus renglones según la posición de cada palabra.
 function Read-ImageStream($stream) {
     $decoder = Wait-WinRt ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
     $width = $decoder.OrientedPixelWidth
@@ -142,6 +151,7 @@ function Read-ImageStream($stream) {
         $result = Wait-WinRt ($script:ocr.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
         $words = @($result.Lines | ForEach-Object { $_.Words })
         if ($Format -ne 'pdf') {
+            # Los acordes leídos por color sustituyen a las palabras del OCR que ocupan el mismo lugar.
             $colored = @(Read-ColoredChordRows $bitmap)
             if ($colored.Count) {
                 $words = @($words | Where-Object {
@@ -201,6 +211,7 @@ function Read-ImageStream($stream) {
     }
 }
 
+# Carga los componentes de Windows Runtime y procesa la imagen, o cada página del PDF.
 function Read-ScannedDocument {
     Add-Type -AssemblyName System.Runtime.WindowsRuntime
     $null = [Windows.Storage.Streams.InMemoryRandomAccessStream, Windows.Storage.Streams, ContentType=WindowsRuntime]

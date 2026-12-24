@@ -1,3 +1,6 @@
+// Reconoce acordes impresos en color, como los de Cifra Club. Lo compila read-song-document.ps1 con Add-Type.
+// Los pixeles llegan en orden azul, verde, rojo y alfa. Las posiciones se devuelven en pares de inicio y fin.
+
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -6,6 +9,7 @@ using System.IO;
 
 public static class ChordImageRows
 {
+    // Dibujo de un acorde reducido a una cuadrícula de 32 × 24, con su proporción de ancho y alto.
     private sealed class Pattern
     {
         public string Label;
@@ -15,6 +19,7 @@ public static class ChordImageRows
 
     private static readonly Lazy<List<Pattern>> Patterns = new Lazy<List<Pattern>>(MakePatterns);
 
+    // Rojo, naranja o azul bien definidos. Descarta el negro y el gris de la letra.
     private static bool IsColored(byte[] pixels, int offset)
     {
         int blue = pixels[offset];
@@ -24,6 +29,7 @@ public static class ChordImageRows
             blue >= green + 35 && blue >= red + 45;
     }
 
+    // Franjas horizontales con color. Une las que están a tres pixeles o menos, como un sostenido y su nota.
     public static int[] Find(byte[] pixels, int width, int height)
     {
         var rows = new List<int>();
@@ -57,6 +63,7 @@ public static class ChordImageRows
         return rows.ToArray();
     }
 
+    // Separa una franja en palabras donde hay un hueco de al menos media altura.
     public static int[] FindWords(byte[] pixels, int width, int top, int bottom)
     {
         var words = new List<int>();
@@ -78,6 +85,7 @@ public static class ChordImageRows
         return words.ToArray();
     }
 
+    // Recorta el espacio vacío alrededor del dibujo y lo lleva a la cuadrícula. Null si no hay tinta.
     private static Pattern Describe(string label, int width, int height, Func<int, int, bool> ink)
     {
         int left = width, right = 0, top = height, bottom = 0;
@@ -100,6 +108,7 @@ public static class ChordImageRows
         return new Pattern { Label = label, Shape = shape, Ratio = (double)(right - left) / (bottom - top) };
     }
 
+    // Dibuja los acordes más comunes con varias letras y tamaños para compararlos con la imagen.
     private static List<Pattern> MakePatterns()
     {
         var result = new List<Pattern>();
@@ -127,6 +136,7 @@ public static class ChordImageRows
         return result;
     }
 
+    // Devuelve el acorde más parecido solo si coincide en un 60 % y supera con claridad al segundo.
     public static string Match(byte[] pixels, int width, int top, int bottom, int left, int right)
     {
         Pattern word = Describe(null, right - left, bottom - top,
@@ -161,6 +171,8 @@ public static class ChordImageRows
         return first >= .60 && first - second >= .045 ? best : null;
     }
 
+    // Prepara la imagen de un acorde desconocido para el OCR, que lee mal los textos muy cortos. Lo amplía en negro
+    // y lo escribe entre corchetes, con las palabras «Tono» y «Canta» a los lados para dar contexto.
     public static byte[] Crop(byte[] pixels, int width, int top, int bottom, int left, int right)
     {
         int scale = Math.Max(1, Math.Min(4, 40 / (bottom - top)));

@@ -1,6 +1,9 @@
+// Reordena la lista del servicio con el dedo o el ratón.
+
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { motionAllowed } from './motion.js'
 
+// Durante el gesto solo se desplazan las filas. El orden cambia al soltar, con una llamada a move.
 export function useSetlistDrag({ revision, disabled, move }) {
   const list = useRef(null)
   const gesture = useRef(null)
@@ -44,6 +47,7 @@ export function useSetlistDrag({ revision, disabled, move }) {
     setDrag({ index, target: index, slotHeight, offset: 0 })
   }
 
+  // Calcula la posición de destino según el centro de la fila arrastrada.
   function track() {
     const active = gesture.current
     if (!active) return
@@ -61,6 +65,7 @@ export function useSetlistDrag({ revision, disabled, move }) {
     }
   }
 
+  // Desplaza la página mientras el dedo está cerca del borde superior o inferior.
   function scrollAtEdge() {
     const active = gesture.current
     if (!active) return
@@ -102,6 +107,7 @@ export function useSetlistDrag({ revision, disabled, move }) {
     }
   }
 
+  // Distancia que se mueve cada fila para abrir espacio a la que se arrastra.
   function offsetAt(index) {
     if (!drag) return 0
     if (index === drag.index) return drag.offset

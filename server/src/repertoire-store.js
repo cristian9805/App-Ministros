@@ -1,3 +1,6 @@
+// Canciones guardadas y lista del servicio. La lista es una sola fila con los ID en orden.
+// revision aumenta con cada cambio y permite rechazar una edición hecha sobre una versión anterior.
+
 export const setlistLimit = 50;
 
 export function createRepertoireStore(db) {
@@ -100,6 +103,7 @@ export function createRepertoireStore(db) {
         throw error;
       }
     },
+    // Los campos opcionales que no llegan conservan su valor. Devuelve false si la revisión ya cambió.
     update(id, { title, artist = null, externalUrl = null, tone, mode, capo = null, source, revision }) {
       return update.run(title, artist, externalUrl, tone, mode, capo, source, id, revision).changes > 0;
     },

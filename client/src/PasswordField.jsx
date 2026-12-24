@@ -1,3 +1,5 @@
+// Campo de contraseña con el botón para mostrar u ocultar lo escrito.
+
 import { useId, useState } from 'react'
 import IconButton from './IconButton.jsx'
 

@@ -1,3 +1,5 @@
+// Pantalla de arranque. También pide el permiso de notificaciones en la app instalada.
+
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import BrandMark from './BrandMark.jsx'
 import { motionAllowed } from './motion.js'

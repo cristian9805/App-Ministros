@@ -1,3 +1,5 @@
+// Búsqueda de canciones por título, artista y tonalidad. No distingue tildes ni mayúsculas.
+
 import { formatSongKey } from './song-key.js'
 
 function searchText(value) {
@@ -8,6 +10,7 @@ export function songSearchTerms(query) {
   return searchText(query).trim().split(/\s+/u).filter(Boolean)
 }
 
+// Cada término debe aparecer en el título o el artista, en cualquier orden.
 export function filterSongIds(ids, songsById, terms, key = '') {
   if (!terms.length && !key) return ids
   return ids.filter((id) => {
