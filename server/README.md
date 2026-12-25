@@ -113,6 +113,7 @@ Excepto `start`, las órdenes incluyen `serviceId`, para que una pestaña antigu
 | `POST /api/chat` | Equipo | Envía un mensaje. `clientId` evita duplicarlo si se reintenta |
 | `POST /api/chat/messages/:id/edit`, `/hide`, `/delete` | Equipo | Edita, oculta para la cuenta o elimina para todos. Un administrador puede eliminar cualquier mensaje |
 | `POST /api/chat/clear` | Equipo | Oculta el historial para la cuenta. Con `everyone`, un administrador lo elimina para todos |
+| `POST /api/chat/lifetime` | Administrador | Duración de los mensajes temporales en `days`: 1, 7, 14, 30, 180 o 365. Con 0 se desactivan. Borra enseguida los vencidos |
 | `GET /api/chat/avatars/:id` | Equipo | Foto del autor de un mensaje |
 | `GET`, `POST /api/chat/notifications` | Equipo | Clave pública y suscripción del dispositivo: `enable`, `reconcile`, `status` o `disable` |
 
@@ -126,7 +127,7 @@ Excepto `start`, las órdenes incluyen `serviceId`, para que una pestaña antigu
 | `heartbeat` | Señal cada 15 segundos. Su ausencia indica un canal cortado |
 | `account-access` | Datos y permisos de la cuenta |
 | `chat` | Número del último mensaje recibido |
-| `chat-change` | Se editó, ocultó o eliminó un mensaje. La app vuelve a leer los que muestra |
+| `chat-change` | Se editó, ocultó, eliminó o venció un mensaje. La app vuelve a leer los que muestra |
 | `chat-history` | Último mensaje oculto al vaciar el chat |
 | `song-part` | El coordinador tocó el punto de una parte del popurrí. La app se desplaza a ella, salvo en el dispositivo que lo envió |
 | `calendar` | Cambiaron los eventos. La app los vuelve a consultar |
@@ -144,7 +145,8 @@ Cada módulo crea sus tablas al abrir la app y añade las columnas que falten en
 | `calendar_events` | calendar-store.js | `eventos` |
 | `group_chat_messages` | chat-store.js | `mensajes` |
 | `group_chat_hidden_messages`, `group_chat_history` | chat-store.js | Dentro de `mensajes` y `usuarios` |
-| `projection_settings` | service-store.js | `ajustes` |
+| `projection_settings` | service-store.js | `ajustes/general` |
+| `chat_settings` | chat-store.js | `ajustes/mensajes-temporales` |
 | `services`, `service_attendance`, `service_tones` | service-store.js | No |
 | `chat_push_identity`, `chat_push_devices` | chat-push.js | No |
 | `cloud_links`, `cloud_state` | cloud-sync.js | No. Recuerdan qué se sincronizó |

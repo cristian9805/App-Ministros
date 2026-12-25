@@ -1,8 +1,10 @@
 // Chat del equipo: carga por páginas, mensajes sin leer, envío y opciones de cada mensaje.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { chatLifetimes } from '../../shared/chat-lifetime.js'
 import { clearChatHistory, getChatMessages, sendChatMessage } from './api.js'
 import { playChatSound, unlockChatAudio } from './chat-audio.js'
+import ChatLifetime from './ChatLifetime.jsx'
 import ChatMessageActions from './ChatMessageActions.jsx'
 import IconButton from './IconButton.jsx'
 import { dismissDialog, isDialogBackdropClick } from './motion.js'
@@ -86,7 +88,7 @@ function ChatBubble({ message, own, onActions }) {
   )
 }
 
-export default function GroupChat({ user, connected, chatVersion, chatChangeVersion, readId, onSessionChange, onRead, onHistoryCleared }) {
+export default function GroupChat({ user, connected, chatVersion, chatChangeVersion, readId, lifetimeDays, onSessionChange, onRead, onHistoryCleared }) {
   const [messages, setMessages] = useState([])
   const [ready, setReady] = useState(false)
   const [hasOlder, setHasOlder] = useState(false)
@@ -100,6 +102,7 @@ export default function GroupChat({ user, connected, chatVersion, chatChangeVers
   const [unreadStart, setUnreadStart] = useState(null)
   const [clearing, setClearing] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [lifetimeOpen, setLifetimeOpen] = useState(false)
   const [clearError, setClearError] = useState('')
   const [messageActions, setMessageActions] = useState(null)
   const menu = useRef(null)
@@ -371,6 +374,7 @@ export default function GroupChat({ user, connected, chatVersion, chatChangeVers
     }
   }
 
+  const lifetime = chatLifetimes.find(({ days }) => days === lifetimeDays)
   const selectedMessage = messageActions === null ? null : messages.find(({ id }) => id === messageActions)
 
   return (
@@ -385,6 +389,14 @@ export default function GroupChat({ user, connected, chatVersion, chatChangeVers
           <IconButton ref={menuButton} icon="grip" label="Opciones del chat" className="button-gold"
             aria-expanded={menuOpen} aria-controls="chat-menu-panel" onClick={() => setMenuOpen((open) => !open)} />
           <div className="chat-menu-panel" id="chat-menu-panel" hidden={!menuOpen}>
+            {user.isAdmin && (
+              <button type="button" className="button button-quiet" disabled={!connected}
+                onClick={() => {
+                  setMenuOpen(false)
+                  menuButton.current.focus({ preventScroll: true })
+                  setLifetimeOpen(true)
+                }}>Mensajes temporales</button>
+            )}
             <button type="button" className="button button-quiet"
               disabled={!connected || !ready || sending || (!messages.length && !hasOlder)}
               onClick={() => {
@@ -417,6 +429,8 @@ export default function GroupChat({ user, connected, chatVersion, chatChangeVers
           )}
         </div>
       </dialog>
+      {lifetimeOpen && <ChatLifetime days={lifetimeDays} connected={connected}
+        onClose={() => setLifetimeOpen(false)} onSessionChange={onSessionChange} />}
       {selectedMessage && <ChatMessageActions message={selectedMessage} own={selectedMessage.authorId === user.id}
         canDelete={selectedMessage.authorId === user.id || Boolean(user.isAdmin)} connected={connected} onChanged={messageChanged} onClose={() => setMessageActions(null)} onSessionChange={onSessionChange} />}
       <div className="chat-conversation">
@@ -425,6 +439,7 @@ export default function GroupChat({ user, connected, chatVersion, chatChangeVers
           follow.current = box.scrollHeight - box.scrollTop - box.clientHeight < 48
           markVisibleMessages()
         }}>
+          {lifetime && <p className="chat-status meta">Los mensajes se eliminan después de {lifetime.label}.</p>}
           {olderError && <p className="chat-status" role="alert">{olderError}</p>}
           {hasOlder && (
             <button type="button" className="button button-quiet chat-older" onClick={loadOlder} disabled={loadingOlder || !connected}>

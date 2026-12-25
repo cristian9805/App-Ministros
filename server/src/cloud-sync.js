@@ -381,7 +381,7 @@ export function createCloudSync(db, { cloud, collections, storage, resetRequest,
     // Devuelve si se pudo comparar esta base con la nube.
     async connect() {
       await sync();
-      return connected;
+      return connected && !closed;
     },
     // Un cambio que llega durante una vuelta se sube en la siguiente.
     notify,

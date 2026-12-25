@@ -1,6 +1,7 @@
 // Cuentas, mensajes, eventos y ajustes en Firestore. cloud-sync.js explica el contrato de cada colección.
 
 import { randomUUID } from 'node:crypto';
+import { isChatLifetime } from '../../shared/chat-lifetime.js';
 import { maxCountdownSeconds, minCountdownSeconds } from '../../shared/projection-countdown.js';
 import { eraseAccount, loginKey, revokeAccountSessions } from './auth-store.js';
 import { copyTitle } from './song-sync.js';
@@ -213,27 +214,44 @@ function eventCollection(db) {
 }
 
 function settingsCollection(db) {
-  const settingsId = 'general';
-  const find = db.prepare('SELECT countdown_seconds AS countdownSeconds FROM projection_settings WHERE id = 1');
-  const save = db.prepare(`INSERT INTO projection_settings (id, countdown_seconds) VALUES (1, ?)
-    ON CONFLICT(id) DO UPDATE SET countdown_seconds = excluded.countdown_seconds`);
+  // Cada ajuste tiene su documento, para que cambiar uno no reemplace el otro.
+  const settings = {
+    general: {
+      find: db.prepare('SELECT countdown_seconds AS countdownSeconds FROM projection_settings WHERE id = 1'),
+      save: db.prepare(`INSERT INTO projection_settings (id, countdown_seconds) VALUES (1, :countdownSeconds)
+        ON CONFLICT(id) DO UPDATE SET countdown_seconds = excluded.countdown_seconds`),
+      read({ countdownSeconds }) {
+        check(Number.isInteger(countdownSeconds) &&
+          countdownSeconds >= minCountdownSeconds && countdownSeconds <= maxCountdownSeconds);
+        return { countdownSeconds };
+      },
+    },
+    'mensajes-temporales': {
+      find: db.prepare('SELECT lifetime_days AS lifetimeDays FROM chat_settings WHERE id = 1'),
+      save: db.prepare(`INSERT INTO chat_settings (id, lifetime_days) VALUES (1, :lifetimeDays)
+        ON CONFLICT(id) DO UPDATE SET lifetime_days = excluded.lifetime_days`),
+      read({ lifetimeDays }) {
+        check(isChatLifetime(lifetimeDays));
+        return { lifetimeDays };
+      },
+    },
+  };
 
   return {
     name: 'ajustes',
-    fields: ['countdownSeconds'],
+    fields: ['countdownSeconds', 'lifetimeDays'],
     refresh: true,
-    list() {
+    list: () => Object.entries(settings).flatMap(([id, { find }]) => {
       const data = find.get();
-      return data ? [{ id: settingsId, data }] : [];
-    },
-    get: () => find.get(),
-    read({ id, data: { countdownSeconds } }) {
-      check(id === settingsId && Number.isInteger(countdownSeconds) &&
-        countdownSeconds >= minCountdownSeconds && countdownSeconds <= maxCountdownSeconds);
-      return { countdownSeconds };
+      return data ? [{ id, data }] : [];
+    }),
+    get: (id) => settings[id].find.get(),
+    read({ id, data }) {
+      check(Object.hasOwn(settings, id));
+      return settings[id].read(data);
     },
     merge: ({ incoming }) => incoming,
-    write: (id, { countdownSeconds }) => { save.run(countdownSeconds); },
+    write: (id, data) => { settings[id].save.run(data); },
   };
 }
 

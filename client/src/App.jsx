@@ -352,7 +352,7 @@ function LiveApp({ session, onSessionChange }) {
           <><PageHeading title="Sin convocatoria" /><p className="panel waiting">Tu cuenta no está convocada para este servicio.</p></>
         ) : view === 'chat' ? (
           <GroupChat key={chatHistoryFloor} user={session.user} connected={connected} chatVersion={chatVersion} chatChangeVersion={chatChangeVersion}
-            readId={chatReadId} onHistoryCleared={applyChatHistoryFloor}
+            readId={chatReadId} lifetimeDays={snapshot?.chatLifetimeDays ?? 0} onHistoryCleared={applyChatHistoryFloor}
             onSessionChange={onSessionChange} onRead={markChatRead} />
         ) : view === 'chords' ? (
           <Suspense fallback={<p className="meta" role="status">Cargando biblioteca de acordes.</p>}>

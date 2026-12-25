@@ -231,6 +231,42 @@ test('an administrator can delete any message or the whole chat', async (t) => {
   assert.deepEqual(home.read(ana.id), []);
 });
 
+test('expired messages leave both computers and the cloud, and the duration is shared', async (t) => {
+  const cloud = createCloud();
+  const home = await createComputer(t, cloud, 'casa');
+  const ana = await home.register('ana');
+  const [old, recent] = [home.say(ana, 'viejo'), home.say(ana, 'reciente')];
+  home.chat.change({ id: primaryAdministratorId }, old.id, 'hide');
+  home.service.setCountdownSeconds(25);
+  const age = (id, days) => home.db.prepare('UPDATE group_chat_messages SET sent_at = sent_at - ? WHERE id = ?').run(days * 86_400_000, id);
+  age(old.id, 8);
+  age(recent.id, 6);
+  const server = await createComputer(t, cloud, 'inicial');
+  await exchange(home, server);
+  const messages = () => [...cloud.documents.values()].filter(({ data }) => data.body).map(({ data }) => data.body);
+  assert.ok(messages().includes('viejo'));
+
+  assert.equal(home.chat.removeExpired(), false);
+  home.chat.setLifetimeDays(7);
+  assert.equal(home.chat.removeExpired(), true);
+  assert.equal(home.chat.removeExpired(), false);
+  await exchange(home, server);
+  assert.ok(!messages().includes('viejo') && messages().includes('reciente'));
+  for (const computer of [home, server]) {
+    assert.ok(!computer.read(ana.id).includes('viejo') && computer.read(ana.id).includes('reciente'));
+    assert.equal(computer.chat.lifetimeDays(), 7);
+    assert.equal(computer.service.getCountdownSeconds(), 25);
+  }
+
+  // Al desactivarlos también se comparte. Un valor desconocido en la nube no cambia el plazo.
+  server.chat.setLifetimeDays(0);
+  await exchange(server, home);
+  assert.equal(home.chat.lifetimeDays(), 0);
+  cloud.put('ajustes/mensajes-temporales', { lifetimeDays: 2 });
+  await exchange(home);
+  assert.equal(home.chat.lifetimeDays(), 0);
+});
+
 test('roles edited in the Firebase console apply when the app is reloaded', async (t) => {
   const cloud = createCloud();
   const home = await createComputer(t, cloud, 'casa');
