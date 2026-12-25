@@ -2,8 +2,10 @@
 // Cada persona puede ocultar mensajes o vaciar su historial sin afectar a los demás.
 // Con los mensajes temporales activos, los vencidos se borran por completo, también su fila.
 
+import { dayMinutes } from '../../shared/chat-lifetime.js';
+
 const pageSize = 60;
-const dayMs = 24 * 60 * 60 * 1000;
+const minuteMs = 60 * 1000;
 // Mensajes ya leídos que se muestran antes del primero pendiente.
 const contextSize = 8;
 // Este identificador está reservado al servidor. Los mensajes normales usan un ID hexadecimal.
@@ -47,7 +49,7 @@ export function createChatStore(db) {
     ) STRICT;
     CREATE TABLE IF NOT EXISTS chat_settings (
       id INTEGER PRIMARY KEY CHECK (id = 1),
-      lifetime_days INTEGER NOT NULL
+      lifetime_minutes INTEGER NOT NULL
     ) STRICT;
     -- El registro ya fijó el límite del historial al insertar la cuenta.
     -- La bienvenida queda dentro de la misma transacción que crea el perfil.
@@ -66,6 +68,16 @@ export function createChatStore(db) {
   const columns = new Set(db.prepare('PRAGMA table_info(group_chat_messages)').all().map(({ name }) => name));
   for (const column of ['edited_at', 'deleted_at']) {
     if (!columns.has(column)) db.exec(`ALTER TABLE group_chat_messages ADD COLUMN ${column} INTEGER`);
+  }
+  // La primera versión guardaba el plazo en días.
+  if (db.prepare('PRAGMA table_info(chat_settings)').all().some(({ name }) => name === 'lifetime_days')) {
+    // En una sola transacción: un corte a la mitad dejaría 7 días convertidos en 7 minutos.
+    db.exec(`
+      BEGIN;
+      ALTER TABLE chat_settings RENAME COLUMN lifetime_days TO lifetime_minutes;
+      UPDATE chat_settings SET lifetime_minutes = lifetime_minutes * ${dayMinutes};
+      COMMIT;
+    `);
   }
   // El número de mensaje es propio de esta base. La fecha permite aplicar el mismo límite en otra PC.
   if (!db.prepare('PRAGMA table_info(group_chat_history)').all().some(({ name }) => name === 'hidden_until')) {
@@ -111,11 +123,12 @@ export function createChatStore(db) {
     WHERE id = ? AND author_id = ? AND NOT (${isWelcome}) AND deleted_at IS NULL`);
   const removeAny = db.prepare("UPDATE group_chat_messages SET body = '', deleted_at = ? WHERE id = ? AND deleted_at IS NULL");
   const removeAll = db.prepare("UPDATE group_chat_messages SET body = '', deleted_at = ? WHERE deleted_at IS NULL");
-  const findLifetime = db.prepare('SELECT lifetime_days AS days FROM chat_settings WHERE id = 1');
-  const saveLifetime = db.prepare(`INSERT INTO chat_settings (id, lifetime_days) VALUES (1, ?)
-    ON CONFLICT(id) DO UPDATE SET lifetime_days = excluded.lifetime_days`);
+  const findLifetime = db.prepare('SELECT lifetime_minutes AS minutes FROM chat_settings WHERE id = 1');
+  const saveLifetime = db.prepare(`INSERT INTO chat_settings (id, lifetime_minutes) VALUES (1, ?)
+    ON CONFLICT(id) DO UPDATE SET lifetime_minutes = excluded.lifetime_minutes`);
   const deleteExpiredHidden = db.prepare(`DELETE FROM group_chat_hidden_messages
     WHERE message_id IN (SELECT id FROM group_chat_messages WHERE sent_at < ?)`);
+  const findExpired = db.prepare('SELECT 1 FROM group_chat_messages WHERE sent_at < ? LIMIT 1');
   const deleteExpired = db.prepare('DELETE FROM group_chat_messages WHERE sent_at < ?');
   const findAvatar = db.prepare(`
     SELECT profile_photo AS photo FROM accounts WHERE id = ? AND deleted_at IS NULL
@@ -126,7 +139,9 @@ export function createChatStore(db) {
     VALUES (?, ?, ?, ?, ?) ON CONFLICT(author_id, client_id) DO NOTHING RETURNING ${fields}
   `);
 
-  const lifetimeDays = () => findLifetime.get()?.days ?? 0;
+  const lifetimeMinutes = () => findLifetime.get()?.minutes ?? 0;
+  // Los mensajes anteriores a esta fecha ya vencieron.
+  const expiryLimit = () => lifetimeMinutes() && Date.now() - lifetimeMinutes() * minuteMs;
   const hiddenThrough = (userId) => findHistory.get(userId)?.hidden_through ?? 0;
 
   // Una página de mensajes, del más antiguo al más reciente: los últimos, los anteriores a uno o los posteriores.
@@ -168,14 +183,14 @@ export function createChatStore(db) {
     },
     // Vacía el chat para todo el equipo.
     clearAll() { removeAll.run(Date.now()); },
-    // Duración de los mensajes temporales. 0 si están desactivados.
-    lifetimeDays,
-    setLifetimeDays(days) { saveLifetime.run(days); },
+    // Duración de los mensajes temporales, en minutos. 0 si están desactivados.
+    lifetimeMinutes,
+    setLifetimeMinutes(minutes) { saveLifetime.run(minutes); },
+    hasExpired: () => Boolean(findExpired.get(expiryLimit())),
     // Devuelve true si se borró algún mensaje. El sincronizador borra después sus documentos de Firebase.
     removeExpired() {
-      const days = lifetimeDays();
-      if (!days) return false;
-      const limit = Date.now() - days * dayMs;
+      const limit = expiryLimit();
+      if (!limit) return false;
       db.exec('BEGIN IMMEDIATE');
       try {
         // Las referencias de quienes los ocultaron van primero.

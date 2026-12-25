@@ -41,9 +41,9 @@ export function clearChatHistory(everyone) {
   return post('/api/chat/clear', { everyone })
 }
 
-// days es uno de los plazos de shared/chat-lifetime.js, o 0 para desactivar los mensajes temporales.
-export function saveChatLifetime(days) {
-  return post('/api/chat/lifetime', { days })
+// minutes es uno de los plazos de shared/chat-lifetime.js, o 0 para desactivar los mensajes temporales.
+export function saveChatLifetime(minutes) {
+  return post('/api/chat/lifetime', { minutes })
 }
 
 export function sendChatMessage(text, clientId, subscription) {

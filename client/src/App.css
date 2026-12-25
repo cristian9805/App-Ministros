@@ -94,6 +94,22 @@
 .page-heading h1 { font-size: clamp(1.7rem, 6vw, 2.5rem); line-height: 1.15; overflow-wrap: anywhere; }
 .page-heading-actions { display: flex; align-items: center; justify-content: flex-end; }
 .layout > .page-heading { margin-bottom: 1rem; }
+/* Canciones y Eventos dejan a la vista el título y sus botones. La cuenta regresiva, si está activa, queda encima. */
+.pinned-heading {
+  --pinned-top: calc(max(.5rem, env(safe-area-inset-top, 0px)) + var(--countdown-space, 0px));
+  position: sticky;
+  z-index: 2;
+  top: var(--pinned-top);
+  display: grid;
+  gap: .5rem;
+}
+.pinned-heading[data-pinned] {
+  /* Lleva el fondo hasta los bordes de la pantalla sin ensanchar la página y termina en una sombra. */
+  border-image: linear-gradient(var(--surface) calc(100% - 10px), var(--surface-shadow) calc(100% - 10px), transparent)
+    fill 0 / 0 / var(--pinned-top) 100vw 1rem;
+}
+/* Al recorrer la página con el teclado, el elemento enfocado no queda debajo del título. */
+:root:has(.pinned-heading) { scroll-padding-top: calc(8rem + env(safe-area-inset-top, 0px) + var(--countdown-space, 0px)); }
 .musician-layout { max-width: 820px; }
 .user-identity {
   display: grid;
@@ -790,7 +806,7 @@ body:has(.member-editor-dialog[open]) { overflow: hidden; }
 :root[data-theme="light"] :is(.choice-grid-content .choice-grid-original.button, .badge.setlist-tone, .button-gold) {
   background: var(--light-tone-surface);
 }
-.setlist-panel { display: grid; gap: 1rem; }
+.setlist-panel { display: flex; flex-direction: column; gap: 1rem; }
 .setlist-empty { color: var(--muted); }
 .back-to-top {
   position: fixed;
@@ -849,6 +865,19 @@ body:has(.member-editor-dialog[open]) { overflow: hidden; }
 .setlist-song-search { display: grid; gap: .5rem; }
 .setlist-search-row { display: flex; align-items: center; gap: .5rem; }
 .setlist-search-row input { flex: 1; min-width: 0; }
+.setlist-order { position: relative; }
+.setlist-order select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  border: 0;
+  background: var(--surface-raised);
+  color: var(--text);
+  font: inherit;
+  opacity: 0;
+  cursor: pointer;
+}
+.setlist-order:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 3px; }
 .setlist-key-filter:not([hidden]) { display: flex; align-items: center; gap: .65rem; color: var(--muted); }
 .setlist-search input, .setlist-key-filter select {
   width: 100%;
@@ -1192,6 +1221,9 @@ button.aligned-chord:is(:hover, :focus-visible) { text-decoration: underline; }
 /* Con el teléfono en horizontal, las barras dejan más alto para la canción. */
 @media (max-height: 440px) {
   .topbar-inner { min-height: 48px; }
+  .pinned-heading { display: flex; align-items: center; }
+  .pinned-heading > .page-heading { display: contents; }
+  .pinned-heading .page-heading-actions { order: 1; margin-inline-start: auto; }
   .quick-nav { padding-top: .1rem; }
   .quick-nav button { grid-auto-flow: column; justify-content: center; align-items: center; gap: .4rem; min-height: 44px; }
   .quick-nav-unread { right: -5px; }

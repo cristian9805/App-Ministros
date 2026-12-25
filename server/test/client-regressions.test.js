@@ -8,7 +8,7 @@ import { openLiveConnection } from '../../client/src/live-connection.js';
 import { mergeLiveSnapshot } from '../../client/src/live-snapshot.js';
 import { isBlackPianoKey, pianoChordNotes } from '../../client/src/piano-chords.js';
 import { formatSongKey, toSharpTone } from '../../client/src/song-key.js';
-import { filterSongIds, songSearchTerms } from '../../client/src/song-search.js';
+import { filterSongIds, songOrders, songSearchTerms, sortSongIds } from '../../client/src/song-search.js';
 
 test('guitar diagrams play the advertised notes in standard tuning', () => {
   const tuning = [40, 45, 50, 55, 59, 64];
@@ -264,6 +264,27 @@ test('finds songs by title and artist without changing the service order', () =>
   assert.deepEqual(search('canto'), ['canto']);
   assert.deepEqual(search('día canto'), []);
   assert.deepEqual(search('   '), order);
+});
+
+test('sorts songs by date, title and artist without changing the service order', () => {
+  const songs = new Map([
+    ['zion', { title: 'Zion', artist: 'Ágape', addedAt: 2 }],
+    ['arbol', { title: 'Árbol', artist: '', addedAt: 1700000000000 }],
+    ['bondad', { title: 'bondad', artist: 'Bethel', addedAt: 1 }],
+    ['cristo', { title: 'Cristo', artist: 'Ágape', addedAt: 1700000000001 }],
+  ]);
+  const ids = [...songs.keys()];
+  const expected = {
+    service: ids,
+    newest: ['cristo', 'arbol', 'zion', 'bondad'],
+    oldest: ['bondad', 'zion', 'arbol', 'cristo'],
+    title: ['arbol', 'bondad', 'cristo', 'zion'],
+    'title-desc': ['zion', 'cristo', 'bondad', 'arbol'],
+    artist: ['cristo', 'zion', 'bondad', 'arbol'],
+  };
+  assert.deepEqual(songOrders.map(({ value }) => value), Object.keys(expected));
+  for (const [order, sorted] of Object.entries(expected)) assert.deepEqual(sortSongIds(ids, songs, order), sorted, order);
+  assert.deepEqual(ids, ['zion', 'arbol', 'bondad', 'cristo']);
 });
 
 test('selects the sharp equivalent for saved flats and preserves the song mode in labels', () => {

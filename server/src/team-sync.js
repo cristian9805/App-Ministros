@@ -1,7 +1,7 @@
 // Cuentas, mensajes, eventos y ajustes en Firestore. cloud-sync.js explica el contrato de cada colección.
 
 import { randomUUID } from 'node:crypto';
-import { isChatLifetime } from '../../shared/chat-lifetime.js';
+import { dayMinutes, isChatLifetime } from '../../shared/chat-lifetime.js';
 import { maxCountdownSeconds, minCountdownSeconds } from '../../shared/projection-countdown.js';
 import { eraseAccount, loginKey, revokeAccountSessions } from './auth-store.js';
 import { copyTitle } from './song-sync.js';
@@ -227,19 +227,20 @@ function settingsCollection(db) {
       },
     },
     'mensajes-temporales': {
-      find: db.prepare('SELECT lifetime_days AS lifetimeDays FROM chat_settings WHERE id = 1'),
-      save: db.prepare(`INSERT INTO chat_settings (id, lifetime_days) VALUES (1, :lifetimeDays)
-        ON CONFLICT(id) DO UPDATE SET lifetime_days = excluded.lifetime_days`),
-      read({ lifetimeDays }) {
-        check(isChatLifetime(lifetimeDays));
-        return { lifetimeDays };
+      find: db.prepare('SELECT lifetime_minutes AS lifetimeMinutes FROM chat_settings WHERE id = 1'),
+      save: db.prepare(`INSERT INTO chat_settings (id, lifetime_minutes) VALUES (1, :lifetimeMinutes)
+        ON CONFLICT(id) DO UPDATE SET lifetime_minutes = excluded.lifetime_minutes`),
+      // La primera versión guardaba el plazo en días.
+      read({ lifetimeDays, lifetimeMinutes = lifetimeDays * dayMinutes }) {
+        check(isChatLifetime(lifetimeMinutes));
+        return { lifetimeMinutes };
       },
     },
   };
 
   return {
     name: 'ajustes',
-    fields: ['countdownSeconds', 'lifetimeDays'],
+    fields: ['countdownSeconds', 'lifetimeMinutes'],
     refresh: true,
     list: () => Object.entries(settings).flatMap(([id, { find }]) => {
       const data = find.get();

@@ -2,11 +2,11 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import BackToTop from './BackToTop.jsx'
-import IconButton from './IconButton.jsx'
+import IconButton, { Icon } from './IconButton.jsx'
 import { dismissDialog, isDialogBackdropClick, motionAllowed } from './motion.js'
-import PageHeading from './PageHeading.jsx'
+import PinnedHeading from './PinnedHeading.jsx'
 import { formatSongKey } from './song-key.js'
-import { filterSongIds, songSearchTerms } from './song-search.js'
+import { filterSongIds, songOrders, songSearchTerms, sortSongIds } from './song-search.js'
 import SavedSongs from './SavedSongs.jsx'
 import SongDetails from './SongDetails.jsx'
 import { useSetlistDrag } from './useSetlistDrag.js'
@@ -33,6 +33,16 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
     }
     return new Set()
   })
+  const orderKey = `ministros.songs.order.${userId}`
+  const [order, setOrder] = useState(() => {
+    try {
+      const saved = localStorage.getItem(orderKey)
+      if (songOrders.some(({ value }) => value === saved)) return saved
+    } catch {
+      // Sin almacenamiento se muestra el orden del servicio.
+    }
+    return 'service'
+  })
   const confirmation = useRef(null)
   const actionsDialog = useRef(null)
   const press = useRef(null)
@@ -57,7 +67,9 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
   const sectionIds = favoritesOnly ? favoriteSongIds : songIds
   const terms = songSearchTerms(query)
   const filtering = terms.length > 0 || Boolean(keyFilter)
-  const visibleIds = filterSongIds(sectionIds, songsById, terms, keyFilter)
+  const visibleIds = sortSongIds(filterSongIds(sectionIds, songsById, terms, keyFilter), songsById, order)
+  // Las posiciones solo se pueden mover cuando se ve la lista completa en el orden del servicio.
+  const canReorder = !readOnly && !filtering && order === 'service'
 
   function update(ids) {
     // El servidor valida esta revisión antes de escribir para proteger el orden compartido.
@@ -79,7 +91,7 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
 
   const { list, drag, start, follow, finish, offsetAt } = useSetlistDrag({
     revision: setlist.revision,
-    disabled: readOnly || disabled || filtering || Boolean(optimisticOrder), move,
+    disabled: !canReorder || disabled || Boolean(optimisticOrder), move,
   })
   const busy = disabled || Boolean(drag || optimisticOrder)
   const canUseActions = songActions && !busy && songIds.includes(songActions.id)
@@ -98,6 +110,22 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
     dialog.showModal()
     return () => dialog.close()
   }, [songActions])
+
+  // Los botones siguen a la vista al bajar. La otra lista se muestra desde el inicio.
+  function showSection(favorites) {
+    if (favorites === favoritesOnly) return
+    setFavoritesOnly(favorites)
+    window.scrollTo(0, 0)
+  }
+
+  function changeOrder(value) {
+    setOrder(value)
+    try {
+      localStorage.setItem(orderKey, value)
+    } catch {
+      // El orden elegido se conserva durante la vista si el almacenamiento está bloqueado.
+    }
+  }
 
   function toggleFavorite(id, icon) {
     const updated = new Set(favorites)
@@ -174,27 +202,33 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
 
   return (
     <section className="setlist-panel" aria-labelledby="setlist-title">
-      <PageHeading id="setlist-title" title="Canciones">
-        {!readOnly &&
-          <IconButton icon="plus" label="Añadir canción" className="button-main" disabled={busy} onClick={onImport} />
-        }
-      </PageHeading>
-      <div className="view-switch" role="group" aria-label="Filtrar canciones" data-secondary={favoritesOnly}>
-        <button type="button" className="view-switch-option" aria-pressed={!favoritesOnly} onClick={() => setFavoritesOnly(false)}>
-          Todas <span className="setlist-filter-count">{songIds.length}</span>
-        </button>
-        <button type="button" className="view-switch-option" aria-pressed={favoritesOnly} onClick={() => setFavoritesOnly(true)}>
-          Favoritas <span className="setlist-filter-count">{favoriteSongIds.length}</span>
-        </button>
-      </div>
+      <PinnedHeading id="setlist-title" title="Canciones" action={!readOnly &&
+        <IconButton icon="plus" label="Añadir canción" className="button-main" disabled={busy} onClick={onImport} />}>
+        <div className="view-switch" role="group" aria-label="Filtrar canciones" data-secondary={favoritesOnly}>
+          <button type="button" className="view-switch-option" aria-pressed={!favoritesOnly} onClick={() => showSection(false)}>
+            Todas <span className="setlist-filter-count">{songIds.length}</span>
+          </button>
+          <button type="button" className="view-switch-option" aria-pressed={favoritesOnly} onClick={() => showSection(true)}>
+            Favoritas <span className="setlist-filter-count">{favoriteSongIds.length}</span>
+          </button>
+        </div>
+      </PinnedHeading>
       <div className="setlist-search setlist-song-search" role="search" aria-label="Buscar canciones">
         <div className="setlist-search-row">
-          <input type="search" aria-label="Canción, cantante o agrupación" placeholder="Canción, cantante o agrupación"
+          <input type="search" aria-label="Canción, cantante o agrupación" placeholder="Canción o artista"
             value={query} onChange={(event) => setQuery(event.target.value)} disabled={Boolean(drag)} />
           {keyFilter && !showKeyFilter && <span className="badge setlist-tone" aria-hidden="true">{keyFilter}</span>}
           <IconButton icon="filter" label={keyFilter ? `Filtrar por tonalidad, activa: ${keyFilter}` : 'Filtrar por tonalidad'}
             className={keyFilter ? 'button-main' : 'button-quiet'} aria-expanded={showKeyFilter} aria-controls={keyFilterId}
             disabled={Boolean(drag)} onClick={() => setShowKeyFilter((open) => !open)} />
+          {/* El selector cubre el ícono sin verse. Al tocarlo se abre la lista propia del dispositivo. */}
+          <span className={`button icon-button setlist-order ${order === 'service' ? 'button-quiet' : 'button-main'}`}>
+            <Icon name="sort" />
+            <select aria-label="Ordenar canciones" title={`Ordenar: ${songOrders.find(({ value }) => value === order).label}`}
+              value={order} onChange={(event) => changeOrder(event.target.value)} disabled={Boolean(drag)}>
+              {songOrders.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </span>
         </div>
         <label className="setlist-key-filter" id={keyFilterId} hidden={!showKeyFilter}>
           Tonalidad
@@ -249,7 +283,7 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
                       aria-pressed={favorites.has(id)} onClick={(event) => toggleFavorite(id, event.currentTarget.querySelector('svg'))} />
                     {!readOnly && <>
                       <IconButton icon="project" label={`Proyectar ${song.title}`} disabled={busy || !service || selected} onClick={() => act('song', { songId: id })} />
-                      {!filtering && <IconButton icon="grip" label={`Reordenar ${song.title}`} className="button-quiet setlist-grip"
+                      {canReorder && <IconButton icon="grip" label={`Reordenar ${song.title}`} className="button-quiet setlist-grip"
                         disabled={disabled || Boolean(optimisticOrder) || sectionIds.length < 2}
                         aria-keyshortcuts="ArrowUp ArrowDown"
                         onPointerDown={(event) => start(event, index)} onPointerMove={follow}

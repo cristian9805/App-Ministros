@@ -1,4 +1,4 @@
-// Búsqueda de canciones por título, artista y tonalidad. No distingue tildes ni mayúsculas.
+// Búsqueda y orden de canciones. No distingue tildes ni mayúsculas.
 
 import { formatSongKey } from './song-key.js'
 
@@ -20,4 +20,24 @@ export function filterSongIds(ids, songsById, terms, key = '') {
     const text = searchText(`${title} ${artist ?? ''}`)
     return terms.every((term) => text.includes(term))
   })
+}
+
+const byText = new Intl.Collator('es', { numeric: true, sensitivity: 'base' }).compare
+const byTitle = (first, second) => byText(first.title, second.title)
+
+// service es el orden compartido de la lista. Los demás solo cambian cómo la ve cada persona.
+export const songOrders = [
+  { value: 'service', label: 'Orden del servicio' },
+  { value: 'newest', label: 'Más recientes', compare: (first, second) => second.addedAt - first.addedAt },
+  { value: 'oldest', label: 'Más antiguas', compare: (first, second) => first.addedAt - second.addedAt },
+  { value: 'title', label: 'Título A-Z', compare: byTitle },
+  { value: 'title-desc', label: 'Título Z-A', compare: (first, second) => byTitle(second, first) },
+  // Las canciones sin artista quedan al final.
+  { value: 'artist', label: 'Artista A-Z', compare: (first, second) => !first.artist - !second.artist
+    || byText(first.artist, second.artist) || byTitle(first, second) },
+]
+
+export function sortSongIds(ids, songsById, order) {
+  const compare = songOrders.find(({ value }) => value === order)?.compare
+  return compare ? [...ids].sort((first, second) => compare(songsById.get(first), songsById.get(second))) : ids
 }

@@ -5,15 +5,15 @@ import { chatLifetimes } from '../../shared/chat-lifetime.js'
 import { saveChatLifetime } from './api.js'
 import { dismissDialog, isDialogBackdropClick } from './motion.js'
 
-const options = [{ days: 0, label: 'Desactivados' }, ...chatLifetimes]
+const options = [{ minutes: 0, label: 'Desactivados' }, ...chatLifetimes]
 
-export default function ChatLifetime({ days, connected, onClose, onSessionChange }) {
+export default function ChatLifetime({ minutes, connected, onClose, onSessionChange }) {
   const dialog = useRef(null)
-  const [selected, setSelected] = useState(days)
+  const [selected, setSelected] = useState(minutes)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   // Activar el borrado o acortar el plazo elimina mensajes que hoy se conservan.
-  const deletesNow = selected > 0 && (days === 0 || selected < days)
+  const deletesNow = selected > 0 && (minutes === 0 || selected < minutes)
 
   useLayoutEffect(() => {
     const element = dialog.current
@@ -53,19 +53,19 @@ export default function ChatLifetime({ days, connected, onClose, onSessionChange
       <h2 id="chat-lifetime-title">Mensajes temporales</h2>
       <p>Los mensajes se eliminan para todo el equipo, también de Firebase, al cumplir el tiempo que elijas.</p>
       <div className="choice-grid-content chat-lifetime-options" role="group" aria-labelledby="chat-lifetime-title">
-        {options.map(({ days: option, label }) => (
+        {options.map(({ minutes: option, label }) => (
           <button key={option} type="button" className="button button-quiet" aria-pressed={selected === option}
             disabled={pending} onClick={() => { setSelected(option); setError('') }}>{label}</button>
         ))}
       </div>
       {deletesNow && (
-        <p role="status">Al guardar se eliminarán los mensajes que ya tengan más de {options.find((option) => option.days === selected).label}. No se podrán recuperar.</p>
+        <p role="status">Al guardar se eliminarán los mensajes que ya tengan más de {options.find((option) => option.minutes === selected).label}. No se podrán recuperar.</p>
       )}
       {error && <p className="error" role="alert">{error}</p>}
       <div className="editor-actions">
         <button type="button" className="button button-quiet" disabled={pending} onClick={dismiss}>Cancelar</button>
         <button type="button" className={`button ${deletesNow ? 'button-danger' : 'button-main'}`}
-          disabled={!connected || pending || selected === days} onClick={save}>{pending ? 'Guardando…' : 'Guardar'}</button>
+          disabled={!connected || pending || selected === minutes} onClick={save}>{pending ? 'Guardando…' : 'Guardar'}</button>
       </div>
     </dialog>
   )

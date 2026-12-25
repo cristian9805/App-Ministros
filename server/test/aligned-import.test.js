@@ -234,6 +234,22 @@ test('recognizes eight medley headings in the written order and keeps their chor
   assert.ok(layout.some(({ parts }) => parts.some(({ text, chord }) => chord && text === 'B7')));
 });
 
+test('accepts medley headings with or without a colon and keeps labeled chord rows', () => {
+  const headings = ['[Cancion 1] Exaltate señor', '[Cancion 2]:Levantte Señor', '[Canción 3:] Tercera', '[CANCION 4]   A ti la gloria'];
+  const titles = ['Exaltate señor', 'Levantte Señor', 'Tercera', 'A ti la gloria'];
+  const aligned = headings.map((heading) => heading + '\nD   A\nUna estrofa').join('\n\n');
+  const inline = headings.map((heading) => heading + '\n[D]Una estrofa').join('\n\n');
+  const parts = (rows) => rows.filter(({ songPart }) => songPart).map(({ songPart }) => songPart);
+  const expected = titles.map((title, index) => ({ number: String(index + 1), title }));
+  const rescanned = rescanSongSource(aligned, { preserveInline: true });
+  assert.deepEqual(parts(arrangeSong({ tone: 'D', mode: 'major', source: rescanned }).layout), expected);
+  assert.deepEqual(parts(arrangeSong({ tone: 'D', mode: 'major', source: inline }).sections), expected);
+
+  const { layout } = arrangeSong({ tone: 'D', mode: 'major', source: '#!columnas\n[Cancion 1] D  A  Bm\nUna estrofa' });
+  assert.deepEqual(parts(layout), []);
+  assert.deepEqual(layout[0].parts.filter(({ chord }) => chord).map(({ text }) => text), ['D', 'A', 'Bm']);
+});
+
 test('keeps a medley heading before an ordinary section in a bracketed chart', () => {
   const source = '[Cancion 1]: Resplandece\n{Coro}\n[D]Una estrofa\n[Canción 9]: Otra canción\n[Em]Segunda parte';
   const { sections } = arrangeSong({ tone: 'D', mode: 'major', source });
@@ -340,7 +356,7 @@ test('recognizes progressions after section labels anywhere in a saved or import
     const original = arrangeSong(song).layout;
     assert.equal(textOf(original.at(-1)), rows.at(-1));
     const changed = arrangeSong(song, 'D').layout;
-    assert.equal(textOf(changed[3]), rows[3]);
+    assert.equal(textOf(changed[3]), song === draft ? '[Coro]   A ti te doy gloria' : rows[3]);
     assert.equal(textOf(changed[4]), 'Bm');
     assert.equal(textOf(changed[5]), 'Canta hoy');
     assert.deepEqual(changed.at(-1).parts.filter(({ chord }) => chord).map(({ text }) => text),
@@ -386,8 +402,9 @@ test('keeps both columns readable when a right-hand row starts two spaces early'
   const draft = makeImportDraft(['Tono: C', ...rows].join('\n'));
   assert.equal(draft.chordCount, 5);
   const { layout, mobileLayout } = arrangeSong(draft);
-  assert.deepEqual(layout.map(textOf), rows);
-  assert.deepEqual(mobileLayout.map((row) => textOf(row).trim()), [...left, '', ...right]);
+  // «Refrán» se importa como «Coro» sin mover la columna derecha.
+  assert.deepEqual(layout.map(textOf), rows.map((row) => row.replace('[Refrán]', '[Coro]  ')));
+  assert.deepEqual(mobileLayout.map((row) => textOf(row).trim()), [...left.slice(0, -1), '[Coro]', '', ...right]);
   assert.deepEqual(arrangeSong(draft, 'D').mobileLayout.at(-1).parts.filter(({ chord }) => chord)
     .map(({ text }) => text), ['D', 'G6']);
 });
@@ -570,6 +587,25 @@ test('reads unlabeled image headings and keeps secondary credits out of the song
   assert.deepEqual(imageHeader(['G     A', 'Canta hoy', 'Intro:']), { metadata: {}, start: 0 });
 });
 
+test('renames imported section labels to the names the team uses without moving chords', () => {
+  const read = (text) => makeImportDraft(text).source.slice(alignedHeader.length);
+  for (const [printed, expected] of [
+    ['[Estribillo]', '[Coro]'], ['Estribillo', 'Coro'], ['ESTRIBILLO 2:', 'Coro 2:'], ['[Estribillo] (x2)', '[Coro] (x2)'],
+    ['(Refrán)', '(Coro)'], ['[Refrão]', '[Coro]'], ['[Chorus]', '[Coro]'], ['{estribillo}', '{Coro}'],
+    ['[Pre-Estribillo]', '[Pre-Coro]'], ['pre coro', 'Pre-Coro'], ['PRECORO:', 'Pre-Coro:'],
+    ['[Introducción]', '[Intro]'], ['[Verse 1]', '[Verso 1]'], ['[Bridge]', '[Puente]'], ['[primera parte]', '[Primera Parte]'],
+    ['(Repetir estribillo)', '(Repetir Coro)'], ['[Último Estribillo]', '[Último Coro]'], ['Estribillo final', 'Coro final'],
+    ['[Estribillo]  C  G', '[Coro]        C  G'], ['Estribillo: C  G', 'Coro:       C  G'], ['Precoro  C  G', 'Pre-Coro C  G'],
+  ]) assert.equal(read(printed + '\nCanta conmigo hoy').split('\n')[0], expected);
+  for (const lyric of ['Canto el estribillo de tu amor', 'Solo tú eres santo', 'Eres   solo   mío', 'Coro de ángeles', 'Al final (coro)']) {
+    assert.equal(read(lyric), lyric);
+  }
+  const { source, chordCount } = makeImportDraft('[Estribillo]\nAm       F\nCantamos juntos');
+  assert.equal(source, alignedHeader + '[Coro]\nAm       F\nCantamos juntos');
+  assert.equal(chordCount, 2);
+  assert.equal(imageHeader(['Estribillo', 'Tono: C']).metadata.title, undefined);
+});
+
 test('migrates existing songs and saves artist edits without losing legacy data', () => {
   const db = openDatabase(':memory:');
   try {
@@ -612,6 +648,46 @@ test('keeps sung syllables as lyrics while reading Spanish chord rows', () => {
     ['Sol', 'G'], ['la re7', 'A  D7'], ['Intro: do re', 'Intro: C  D'], ['A A A', 'A A A']];
   for (const [row, expected] of rows) {
     assert.equal(makeImportDraft(row + '\nCanta hoy').source, alignedHeader + expected + '\nCanta hoy');
+  }
+});
+
+test('reads chord rows with a trailing name, a description or a separate repeat count', () => {
+  const read = (line) => {
+    const { layout } = arrangeSong({ id: 1, title: 'Etiquetas', source: alignedHeader + line, tone: 'C', capo: 0, mode: 'major' });
+    assert.equal(layout[0].parts.map(({ text }) => text).join('').trimEnd(), line.trimEnd());
+    return layout[0].parts.filter(({ chord }) => chord).map(({ text }) => text).join(' ');
+  };
+  assert.equal(read('( C#  D#  Fm  Cm) Instrumental'), 'C# D# Fm Cm');
+  assert.equal(read('C  G  Am [Solo]'), 'C G Am');
+  assert.equal(read('C  G  Piano'), 'C G');
+  assert.equal(read('Intro (Final) X4 Am Am'), 'Am Am');
+  assert.equal(read(' G D A Bm7 3 X'), 'G D A Bm7');
+  assert.equal(read('(Figura del teclado antes del coro: F# A E C#)'), 'F# A E C#');
+  for (const lyric of ['A mi solo', 'A Mi Solo', 'A final', 'Solo Instrumental', 'Tu amor es el final', 'Y el Señor nos dijo a todos: A Dios']) {
+    assert.equal(read(lyric), '', lyric);
+  }
+});
+
+test('reads chords joined by duration dots in new and saved songs without turning lyrics into chords', () => {
+  const row = 'A#.... C/E - F....F/E';
+  const song = (source, tone = 'F') => arrangeSong({ id: 1, title: 'Puntos', source, tone: 'F', capo: 0, mode: 'major' }, tone);
+  const found = (layout) => layout[0].parts.filter(({ chord }) => chord).map(({ text }) => text);
+  const printed = (layout) => layout[0].parts.map(({ text }) => text).join('');
+  const saved = song(alignedHeader + row).layout;
+  assert.deepEqual(found(saved), ['A#', 'C/E', 'F', 'F/E']);
+  assert.equal(printed(saved), row);
+  assert.deepEqual(found(song(alignedHeader + row, 'G').layout), ['C', 'D/F#', 'G', 'G/F#']);
+  assert.equal(rescanSongSource(row), alignedHeader + row);
+  assert.deepEqual(found(song(alignedHeader + 'Intro: Sib…Do/Mi..Fa').layout), ['A#', 'C/E', 'F']);
+  const labeled = song(alignedHeader + 'Solo de Guitarra 2:  ' + row).layout;
+  assert.deepEqual(found(labeled), ['A#', 'C/E', 'F', 'F/E']);
+  assert.equal(printed(labeled), 'Solo de Guitarra 2:  ' + row);
+  const single = '[Intro] Dm.E. F. A#  N.C.';
+  assert.deepEqual(found(song(alignedHeader + single).layout), ['Dm', 'E', 'F', 'A#', 'N.C.']);
+  assert.equal(printed(song(alignedHeader + single).layout), single);
+  assert.deepEqual(found(song(alignedHeader + '   Gm   C   Dm.E. F. A#', 'G').layout), ['Am', 'D', 'Em', 'F#', 'G', 'C']);
+  for (const lyric of ['La.la.la', 'Amén.Dios', 'La...la...la', 'A...Dios', 'Santo....Santo', 'Ven...a mi', 'Solo de Dios: A El', 'Hijo de la Luz A Dios']) {
+    assert.deepEqual(found(song(alignedHeader + lyric).layout), [], lyric);
   }
 });
 

@@ -20,10 +20,12 @@ export function songCollections({ repertoire, validateSong, isSongInUse, canUseS
       const song = repertoire.get(id);
       return song && withoutId(song).data;
     },
-    read({ id, data }) {
+    read({ id, data, createdAt }) {
       if (!/^[a-z0-9-]{1,64}$/u.test(id)) throw new Error('El identificador no es válido.');
       const { title, artist = '', externalUrl = '', tone, mode, capo = 0, source, revision } = data;
-      return { ...validateSong({ title, artist, externalUrl, tone, mode, capo, source }), revision };
+      // La fecha en que Firestore creó el documento indica cuándo se agregó. No es un campo y no se vuelve a subir.
+      const addedAt = Date.parse(createdAt) || Date.now();
+      return { ...validateSong({ title, artist, externalUrl, tone, mode, capo, source }), revision, addedAt };
     },
     merge({ local, incoming, linked }) {
       // En la primera conexión, una canción que nunca se editó cede ante la editada.

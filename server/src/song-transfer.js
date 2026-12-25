@@ -14,10 +14,12 @@ export function transferSongs(db, { filename, repertoire, validateSong, log = co
   const source = openDatabase(filename);
   let songs;
   let songIds;
+  let addedAt;
   try {
     // Al abrir el repertorio se completan los campos que faltan en una base antigua.
     const other = createRepertoireStore(source);
     songs = other.all();
+    addedAt = new Map(other.list().map((song) => [song.id, song.addedAt]));
     songIds = other.getSetlist().songIds;
   } finally {
     source.close();
@@ -36,7 +38,7 @@ export function transferSongs(db, { filename, repertoire, validateSong, log = co
         skipped.push(song.title);
         continue;
       }
-      repertoire.saveCopy(song.id, valid);
+      repertoire.saveCopy(song.id, { ...valid, addedAt: addedAt.get(song.id) });
       added++;
     }
     const setlist = repertoire.getSetlist();

@@ -69,6 +69,37 @@ test('existing songs and the organized list reach a computer with a new database
   assert.equal(cloud.documents.get('canciones/canto-1').version, before);
 });
 
+test('the date a song was added survives edits, syncing and older databases', async (t) => {
+  const old = openDatabase(':memory:');
+  t.after(() => old.close());
+  old.exec(`CREATE TABLE repertoire (id TEXT PRIMARY KEY, title TEXT NOT NULL, tone TEXT NOT NULL, mode TEXT NOT NULL,
+    source TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1) STRICT;
+    INSERT INTO repertoire (id, title, tone, mode, source) VALUES ('b', 'B', 'G', 'major', ''), ('a', 'A', 'G', 'major', '')`);
+  const migrated = createRepertoireStore(old);
+  migrated.importSong('nueva', song('Nueva'));
+  const dates = (repertoire) => new Map(repertoire.list().map(({ id, addedAt }) => [id, addedAt]));
+  assert.equal(dates(migrated).get('b'), 1);
+  assert.equal(dates(migrated).get('a'), 2);
+  assert.ok(dates(migrated).get('nueva') > 1_700_000_000_000);
+
+  const cloud = createCloud();
+  const server = createComputer(t, cloud);
+  const home = createComputer(t, cloud);
+  server.repertoire.importSong('canto-1', song('Canto'));
+  const added = dates(server.repertoire).get('canto-1');
+  await server.sync();
+  await home.sync();
+  const { createdAt, data } = cloud.documents.get('canciones/canto-1');
+  assert.equal(dates(home.repertoire).get('canto-1'), Date.parse(createdAt));
+  assert.ok(!Object.hasOwn(data, 'addedAt'));
+  home.edit('canto-1', { title: 'Canto editado' });
+  await home.sync();
+  await server.sync();
+  assert.equal(server.repertoire.get('canto-1').title, 'Canto editado');
+  assert.equal(dates(server.repertoire).get('canto-1'), added);
+  assert.equal(dates(home.repertoire).get('canto-1'), Date.parse(createdAt));
+});
+
 test('edits made offline are uploaded when the connection returns', async (t) => {
   const cloud = createCloud();
   const server = createComputer(t, cloud);

@@ -70,7 +70,9 @@ export function useSetlistDrag({ revision, disabled, move }) {
     const active = gesture.current
     if (!active) return
     const margin = 64
-    const speed = active.pointerY < margin ? Math.max(-18, (active.pointerY - margin) / 4)
+    // El título fijo tapa el comienzo de la pantalla.
+    const top = margin + Math.max(0, list.current.parentElement.querySelector('.pinned-heading').getBoundingClientRect().bottom)
+    const speed = active.pointerY < top ? Math.max(-18, (active.pointerY - top) / 4)
       : Math.min(18, Math.max(0, (active.pointerY - window.innerHeight + margin) / 4))
     const previousScroll = window.scrollY
     if (speed) window.scrollBy({ top: speed, behavior: 'instant' })

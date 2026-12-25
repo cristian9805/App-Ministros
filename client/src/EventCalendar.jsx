@@ -6,7 +6,7 @@ import { detectCalendarPlatform, googleCalendarUrl, openCalendarFile } from './c
 import { photoFileAccept, prepareEventCover } from './image-thumbnail.js'
 import IconButton from './IconButton.jsx'
 import { dismissDialog } from './motion.js'
-import PageHeading from './PageHeading.jsx'
+import PinnedHeading from './PinnedHeading.jsx'
 import './EventCalendar.css'
 
 const reminderOptions = new Map([[15, '15 minutos antes'], [30, '30 minutos antes'],
@@ -260,11 +260,8 @@ export default function EventCalendar({ canManage = false, version, onSessionCha
 
   return (
     <section className="event-calendar" aria-labelledby="calendar-title">
-      <PageHeading id="calendar-title" title="Eventos">
-        {canManage && (
-          <IconButton icon="plus" label="Añadir evento" className="button-main" disabled={!events} onClick={() => setEditor({})} />
-        )}
-      </PageHeading>
+      <PinnedHeading id="calendar-title" title="Eventos" action={canManage &&
+        <IconButton icon="plus" label="Añadir evento" className="button-main" disabled={!events} onClick={() => setEditor({})} />} />
       <div className="setlist-search">
         <input type="search" aria-label="Buscar eventos" value={query} placeholder="Buscar por nombre o ubicación"
           onChange={(event) => setQuery(event.target.value)} />

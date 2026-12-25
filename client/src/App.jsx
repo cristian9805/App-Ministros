@@ -209,6 +209,17 @@ function MusicianPages({ session, snapshot, view, connected, calendarVersion, on
   return <MusicianView session={session} service={service} connected={connected} countdownNotice={countdownNotice} onSongPart={onSongPart} />
 }
 
+// El título fijo de Canciones y Eventos baja lo que ocupa la cuenta regresiva.
+function reserveCountdownSpace(notice) {
+  const { style } = document.documentElement
+  const observer = new ResizeObserver(() => style.setProperty('--countdown-space', `${notice.offsetHeight + 8}px`))
+  observer.observe(notice)
+  return () => {
+    observer.disconnect()
+    style.removeProperty('--countdown-space')
+  }
+}
+
 function Header({ children, showBrandName = true }) {
   return (
     <header className="topbar">
@@ -342,7 +353,7 @@ function LiveApp({ session, onSessionChange }) {
       </Header>
       <main ref={layout} className={`layout${canNavigate ? ' layout-with-nav' : ''}${isCoordinator ? '' : ' musician-layout'}`}>
         {homePage && <PageHeading title="Inicio" />}
-        {countdownNotice && <div className="song-countdown-global">{countdownNotice}</div>}
+        {countdownNotice && <div ref={reserveCountdownSpace} className="song-countdown-global">{countdownNotice}</div>}
         {error && <p className="error" role="alert">{error}</p>}
         {settingsOpen ? (
           <Settings user={session.user} invited={session.invited} openMembers={view === 'members'} onSessionChange={onSessionChange}
@@ -352,7 +363,7 @@ function LiveApp({ session, onSessionChange }) {
           <><PageHeading title="Sin convocatoria" /><p className="panel waiting">Tu cuenta no está convocada para este servicio.</p></>
         ) : view === 'chat' ? (
           <GroupChat key={chatHistoryFloor} user={session.user} connected={connected} chatVersion={chatVersion} chatChangeVersion={chatChangeVersion}
-            readId={chatReadId} lifetimeDays={snapshot?.chatLifetimeDays ?? 0} onHistoryCleared={applyChatHistoryFloor}
+            readId={chatReadId} lifetimeMinutes={snapshot?.chatLifetimeMinutes ?? 0} onHistoryCleared={applyChatHistoryFloor}
             onSessionChange={onSessionChange} onRead={markChatRead} />
         ) : view === 'chords' ? (
           <Suspense fallback={<p className="meta" role="status">Cargando biblioteca de acordes.</p>}>

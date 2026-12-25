@@ -113,7 +113,7 @@ Excepto `start`, las órdenes incluyen `serviceId`, para que una pestaña antigu
 | `POST /api/chat` | Equipo | Envía un mensaje. `clientId` evita duplicarlo si se reintenta |
 | `POST /api/chat/messages/:id/edit`, `/hide`, `/delete` | Equipo | Edita, oculta para la cuenta o elimina para todos. Un administrador puede eliminar cualquier mensaje |
 | `POST /api/chat/clear` | Equipo | Oculta el historial para la cuenta. Con `everyone`, un administrador lo elimina para todos |
-| `POST /api/chat/lifetime` | Administrador | Duración de los mensajes temporales en `days`: 1, 7, 14, 30, 180 o 365. Con 0 se desactivan. Borra enseguida los vencidos |
+| `POST /api/chat/lifetime` | Administrador | Duración de los mensajes temporales en `minutes`: 5, 60, 1440 (un día), 10080, 20160, 43200, 259200 o 525600. Con 0 se desactivan. Borra enseguida los vencidos |
 | `GET /api/chat/avatars/:id` | Equipo | Foto del autor de un mensaje |
 | `GET`, `POST /api/chat/notifications` | Equipo | Clave pública y suscripción del dispositivo: `enable`, `reconcile`, `status` o `disable` |
 

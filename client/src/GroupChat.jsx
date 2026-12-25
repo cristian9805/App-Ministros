@@ -88,7 +88,7 @@ function ChatBubble({ message, own, onActions }) {
   )
 }
 
-export default function GroupChat({ user, connected, chatVersion, chatChangeVersion, readId, lifetimeDays, onSessionChange, onRead, onHistoryCleared }) {
+export default function GroupChat({ user, connected, chatVersion, chatChangeVersion, readId, lifetimeMinutes, onSessionChange, onRead, onHistoryCleared }) {
   const [messages, setMessages] = useState([])
   const [ready, setReady] = useState(false)
   const [hasOlder, setHasOlder] = useState(false)
@@ -374,7 +374,7 @@ export default function GroupChat({ user, connected, chatVersion, chatChangeVers
     }
   }
 
-  const lifetime = chatLifetimes.find(({ days }) => days === lifetimeDays)
+  const lifetime = chatLifetimes.find(({ minutes }) => minutes === lifetimeMinutes)
   const selectedMessage = messageActions === null ? null : messages.find(({ id }) => id === messageActions)
 
   return (
@@ -429,7 +429,7 @@ export default function GroupChat({ user, connected, chatVersion, chatChangeVers
           )}
         </div>
       </dialog>
-      {lifetimeOpen && <ChatLifetime days={lifetimeDays} connected={connected}
+      {lifetimeOpen && <ChatLifetime minutes={lifetimeMinutes} connected={connected}
         onClose={() => setLifetimeOpen(false)} onSessionChange={onSessionChange} />}
       {selectedMessage && <ChatMessageActions message={selectedMessage} own={selectedMessage.authorId === user.id}
         canDelete={selectedMessage.authorId === user.id || Boolean(user.isAdmin)} connected={connected} onChanged={messageChanged} onClose={() => setMessageActions(null)} onSessionChange={onSessionChange} />}

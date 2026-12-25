@@ -14,7 +14,8 @@ export function createRepertoireStore(db) {
       mode TEXT NOT NULL CHECK (mode IN ('major', 'minor')),
       capo INTEGER NOT NULL DEFAULT 0 CHECK (capo BETWEEN 0 AND 12),
       source TEXT NOT NULL,
-      revision INTEGER NOT NULL DEFAULT 1
+      revision INTEGER NOT NULL DEFAULT 1,
+      added_at INTEGER NOT NULL DEFAULT 0
     ) STRICT;
     CREATE TABLE IF NOT EXISTS service_setlist (
       id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -36,6 +37,11 @@ export function createRepertoireStore(db) {
     if (!columns.includes('external_url')) {
       db.exec("ALTER TABLE repertoire ADD COLUMN external_url TEXT NOT NULL DEFAULT ''");
     }
+    if (!columns.includes('added_at')) {
+      // Antes no se guardaba la fecha. El número de fila conserva el orden de llegada y queda antes de cualquier fecha real.
+      db.exec('ALTER TABLE repertoire ADD COLUMN added_at INTEGER NOT NULL DEFAULT 0');
+      db.exec('UPDATE repertoire SET added_at = rowid');
+    }
     db.exec("INSERT OR IGNORE INTO service_setlist (id, song_ids) VALUES (1, '[]')");
     db.exec('COMMIT');
   } catch (error) {
@@ -43,15 +49,15 @@ export function createRepertoireStore(db) {
     throw error;
   }
 
-  const list = db.prepare('SELECT id, title, artist, external_url AS externalUrl, tone, mode FROM repertoire ORDER BY title COLLATE NOCASE, id');
+  const list = db.prepare('SELECT id, title, artist, external_url AS externalUrl, tone, mode, added_at AS addedAt FROM repertoire ORDER BY title COLLATE NOCASE, id');
   const all = db.prepare(`SELECT id, title, artist, external_url AS externalUrl, tone, mode, capo, source, revision
     FROM repertoire ORDER BY id`);
   const find = db.prepare(`SELECT id, title, artist, external_url AS externalUrl, tone, mode, capo, source, revision
     FROM repertoire WHERE id = ?`);
-  const insertSong = db.prepare('INSERT INTO repertoire (id, title, artist, external_url, tone, mode, capo, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+  const insertSong = db.prepare('INSERT INTO repertoire (id, title, artist, external_url, tone, mode, capo, source, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const replaceSong = db.prepare(`
-    INSERT INTO repertoire (id, title, artist, external_url, tone, mode, capo, source, revision)
-    VALUES (:id, :title, :artist, :externalUrl, :tone, :mode, :capo, :source, 2)
+    INSERT INTO repertoire (id, title, artist, external_url, tone, mode, capo, source, added_at, revision)
+    VALUES (:id, :title, :artist, :externalUrl, :tone, :mode, :capo, :source, :addedAt, 2)
     ON CONFLICT(id) DO UPDATE SET title = excluded.title, artist = excluded.artist, external_url = excluded.external_url,
       tone = excluded.tone, mode = excluded.mode, capo = excluded.capo, source = excluded.source, revision = revision + 1
   `);
@@ -74,11 +80,12 @@ export function createRepertoireStore(db) {
     all: () => all.all(),
     get: (id) => find.get(id),
     // La sincronización guarda la versión de la nube o una copia sin tocar la lista del servicio.
-    replace(id, { title, artist, externalUrl, tone, mode, capo, source }) {
-      replaceSong.run({ id, title, artist, externalUrl, tone, mode, capo, source });
+    // addedAt solo se usa si la canción es nueva en esta base.
+    replace(id, { title, artist, externalUrl, tone, mode, capo, source, addedAt = Date.now() }) {
+      replaceSong.run({ id, title, artist, externalUrl, tone, mode, capo, source, addedAt });
     },
-    saveCopy(id, { title, artist, externalUrl, tone, mode, capo, source }) {
-      insertSong.run(id, title, artist, externalUrl, tone, mode, capo, source);
+    saveCopy(id, { title, artist, externalUrl, tone, mode, capo, source, addedAt = Date.now() }) {
+      insertSong.run(id, title, artist, externalUrl, tone, mode, capo, source, addedAt);
     },
     importSong(id, { title, artist = '', externalUrl = '', tone, mode, capo = 0, source }) {
       // Repertorio y lista se guardan en la misma transacción. El ID evita duplicados si se reintenta.
@@ -91,7 +98,7 @@ export function createRepertoireStore(db) {
           if (songIds.length >= setlistLimit) {
             result = 'full';
           } else {
-            insertSong.run(id, title, artist, externalUrl, tone, mode, capo, source);
+            insertSong.run(id, title, artist, externalUrl, tone, mode, capo, source, Date.now());
             if (!writeSetlist([...songIds, id], revision)) throw new Error('La lista cambió durante la importación.');
             result = 'imported';
           }

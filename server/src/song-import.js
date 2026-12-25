@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseEnv, promisify } from 'node:util';
-import { alignedHeader, alignImportedChords, imageColumnText, expandTabs, isChordRow, isTone, normalizeImportedRows, normalizeNoteNotation, parseAlignedChart } from './chords.js';
+import { alignedHeader, alignImportedChords, imageColumnText, expandTabs, isChordRow, isTone, normalizeImportedRows, normalizeNoteNotation, normalizeSectionLabels, parseAlignedChart } from './chords.js';
 import { recognizeGeminiImage } from './gemini-song-image.js';
 import { alignScanToImage } from './image-alignment.js';
 
@@ -20,7 +20,7 @@ const execute = promisify(execFile);
 const reader = fileURLToPath(new URL('../scripts/read-song-document.ps1', import.meta.url));
 const keyLine = /^\s*(?:tono|tonalidad|key)\s*[:=]\s*((?:[A-G]|do|re|mi|fa|sol|la|si)\s*[#♯b♭]?)(?:\s*(menor|mayor|minor|major|[mM]))?\s*$/iu;
 const metadataLine = /^\s*(t[ií]tulo|artista|int[eé]rprete|cantante|agrupaci[oó]n|grupo)\s*[:=]\s*(.+)$/iu;
-const chartSection = /^\s*\[?(?:intro(?:ducci[oó]n)?|vers[oe]|estrofa|pre[ -]?coro|coro|puente|interludio|outro)\b[\s\]:()\dx×]*$/iu;
+const chartSection = /^\s*\[?(?:intro(?:ducci[oó]n)?|vers[oe]|estrofa|(?:pre[ -]?)?(?:coro|estribillo|refr[aá]n|refr[aã]o|chorus)|puente|interludio|outro)\b[\s\]:()\dx×]*$/iu;
 const introLine = /^\s*(?:intro(?:ducci[oó]n)?\s*:|\[intro\])/iu;
 const pageControls = /^(?:principal(?: +m[aá]s)?|cifra club|la cuerda|lacuerda\.net|guardar|compartir|imprimir)$/iu;
 // Los primeros bytes confirman el formato. La extensión del archivo no basta.
@@ -72,7 +72,8 @@ export function makeImportDraft(text, metadata = {}, { repairOcr = false } = {})
     output.push(line.trimEnd());
   }
 
-  const body = normalizeImportedRows(output, repairOcr).join('\n').replace(/^\n+|\n+$/gu, '');
+  // Los nombres de sección cambian aquí y no en la lectura, porque la imagen se mide con las palabras impresas.
+  const body = normalizeImportedRows(output, repairOcr).map(normalizeSectionLabels).join('\n').replace(/^\n+|\n+$/gu, '');
   const source = body ? alignedHeader + body : '';
   const chordCount = source ? parseAlignedChart(source).reduce((total, { notes }) => total + notes.length, 0) : 0;
   key ??= readKey(`Tono: ${cleanMetadata(metadata.key)}`);

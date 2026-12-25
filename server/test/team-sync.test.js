@@ -247,24 +247,28 @@ test('expired messages leave both computers and the cloud, and the duration is s
   assert.ok(messages().includes('viejo'));
 
   assert.equal(home.chat.removeExpired(), false);
-  home.chat.setLifetimeDays(7);
+  home.chat.setLifetimeMinutes(7 * 1440);
   assert.equal(home.chat.removeExpired(), true);
   assert.equal(home.chat.removeExpired(), false);
   await exchange(home, server);
   assert.ok(!messages().includes('viejo') && messages().includes('reciente'));
   for (const computer of [home, server]) {
     assert.ok(!computer.read(ana.id).includes('viejo') && computer.read(ana.id).includes('reciente'));
-    assert.equal(computer.chat.lifetimeDays(), 7);
+    assert.equal(computer.chat.lifetimeMinutes(), 7 * 1440);
     assert.equal(computer.service.getCountdownSeconds(), 25);
   }
 
   // Al desactivarlos también se comparte. Un valor desconocido en la nube no cambia el plazo.
-  server.chat.setLifetimeDays(0);
+  server.chat.setLifetimeMinutes(0);
   await exchange(server, home);
-  assert.equal(home.chat.lifetimeDays(), 0);
-  cloud.put('ajustes/mensajes-temporales', { lifetimeDays: 2 });
+  assert.equal(home.chat.lifetimeMinutes(), 0);
+  cloud.put('ajustes/mensajes-temporales', { lifetimeMinutes: 2 });
   await exchange(home);
-  assert.equal(home.chat.lifetimeDays(), 0);
+  assert.equal(home.chat.lifetimeMinutes(), 0);
+  // El plazo que guardó la primera versión, en días, sigue valiendo.
+  cloud.put('ajustes/mensajes-temporales', { lifetimeDays: 14 });
+  await exchange(home);
+  assert.equal(home.chat.lifetimeMinutes(), 14 * 1440);
 });
 
 test('roles edited in the Firebase console apply when the app is reloaded', async (t) => {

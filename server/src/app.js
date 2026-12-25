@@ -20,7 +20,7 @@ import { clientAddress, isSameOrigin, readSessionToken, sessionCookie } from './
 import { importLimit, readSongDocument, sourceLimit, sourceLimitLabel, supportsSongDocument } from './song-import.js';
 import { songCollections } from './song-sync.js';
 import { teamCollections } from './team-sync.js';
-import { isChatLifetime } from '../../shared/chat-lifetime.js';
+import { dayMinutes, isChatLifetime } from '../../shared/chat-lifetime.js';
 import { maxCountdownSeconds, minCountdownSeconds } from '../../shared/projection-countdown.js';
 
 // JSON puede ocupar hasta seis bytes por cada carácter de la letra. Se suma un margen para los demás datos.
@@ -308,29 +308,32 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     }
   }
 
-  // Borra los mensajes temporales vencidos y programa la próxima revisión: cada hora si duran un día,
-  // y con menos frecuencia, hasta una vez al día, con plazos mayores. Agruparlos ahorra lecturas de Firestore.
+  // Borra los mensajes temporales vencidos y programa la próxima revisión. Espera una parte del plazo,
+  // entre un minuto y un día, porque borrarlos en grupo ahorra lecturas de Firestore.
   function removeExpiredMessages() {
     if (chat.removeExpired()) {
       notifyChatChange();
       cloudSync?.notify();
     }
-    scheduleChatCleanup(Math.min(chat.lifetimeDays() || 24, 24));
+    scheduleChatCleanup();
   }
 
-  function scheduleChatCleanup(hours) {
+  function scheduleChatCleanup() {
+    // El servidor pudo cerrarse mientras se consultaba Firebase.
+    if (!db.isOpen) return;
     clearTimeout(chatCleanupTimer);
-    chatCleanupTimer = setTimeout(checkExpiredMessages, hours * 60 * 60 * 1000).unref();
+    const minutes = Math.min(Math.max((chat.lifetimeMinutes() || dayMinutes) / 24, 1), dayMinutes);
+    chatCleanupTimer = setTimeout(checkExpiredMessages, minutes * 60 * 1000).unref();
   }
 
   // En otra PC pudieron ampliar o desactivar el plazo. Con Firebase, no se borra nada sin consultarlo antes.
   async function checkExpiredMessages() {
     try {
-      if (cloudSync && !await cloudSync.connect()) scheduleChatCleanup(1);
+      if (cloudSync && chat.hasExpired() && !await cloudSync.connect()) scheduleChatCleanup();
       else removeExpiredMessages();
     } catch (error) {
       console.error('No se pudieron borrar los mensajes vencidos.', error);
-      scheduleChatCleanup(1);
+      scheduleChatCleanup();
     }
   }
 
@@ -345,7 +348,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   // Estado del servicio con la canción transpuesta. Es el mismo para todos. stateEvent() lo adapta a cada persona.
   function snapshot() {
     const service = store.getActive();
-    const settings = { countdownSeconds: store.getCountdownSeconds(), chatLifetimeDays: chat.lifetimeDays() };
+    const settings = { countdownSeconds: store.getCountdownSeconds(), chatLifetimeMinutes: chat.lifetimeMinutes() };
     const song = service?.songId ? repertoire.get(service.songId) : null;
     if (!song) {
       projectedChart = undefined;
@@ -934,12 +937,12 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       }
 
       if (path === '/api/chat/lifetime' && method === 'POST') {
-        const { days } = await readJson(request);
+        const { minutes } = await readJson(request);
         const user = auth.getSession(token);
         if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
         if (!user.isAdmin) throw new RequestError(403, 'Solo un administrador puede cambiar los mensajes temporales.');
-        if (!isChatLifetime(days)) throw new RequestError(422, 'Elige una de las duraciones disponibles.');
-        chat.setLifetimeDays(days);
+        if (!isChatLifetime(minutes)) throw new RequestError(422, 'Elige una de las duraciones disponibles.');
+        chat.setLifetimeMinutes(minutes);
         publish();
         removeExpiredMessages();
         return response.writeHead(204, { 'Cache-Control': 'no-store' }).end();
@@ -1139,8 +1142,8 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   // El latido evita que un proxy cierre el canal en las pausas. El cliente se reconecta si deja de recibirlo.
   const heartbeat = setInterval(() => publish(true), 15_000).unref();
   runCountdown();
-  if (!cloudSync) bringSongs();
-  // Con Firebase, esta revisión inicia la sincronización.
+  if (cloudSync) cloudSync.sync();
+  else bringSongs();
   checkExpiredMessages();
   server.on('close', () => {
     cloudSync?.close();

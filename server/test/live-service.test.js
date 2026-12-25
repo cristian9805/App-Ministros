@@ -35,9 +35,16 @@ test('leaves the existing live service active if storage receives two starts', (
   }
 });
 
+// Windows no borra una base abierta, así que las apps se cierran antes de borrar la carpeta.
+const openApps = new WeakMap();
+
 async function fixture(t, users) {
   const folder = await mkdtemp(join(tmpdir(), 'ministros-test-'));
-  t.after(() => rm(folder, { recursive: true, force: true }));
+  openApps.set(t, []);
+  t.after(async () => {
+    for (const open of openApps.get(t)) await open.close();
+    await rm(folder, { recursive: true, force: true });
+  });
   const path = join(folder, 'test.sqlite');
   const db = openDatabase(path);
   try {
@@ -1483,7 +1490,7 @@ test('extends a session while it is used and ends it after eight idle hours', as
 
 test('keeps the session cookie longer than the server session and renews it when the app opens', async (t) => {
   const app = await openApp(await fixture(t, [['ana', 'musician']]));
-  t.after(() => app.close());
+  openApps.get(t).push({ close: () => app.close() });
   const { cookie } = await app.login('ana');
   const opened = await app.request('/api/session', undefined, cookie);
   assert.equal(opened.status, 200);
@@ -1495,7 +1502,7 @@ test('keeps the session cookie longer than the server session and renews it when
 test('lets the team sign in together and limits failed attempts by user and device', async (t) => {
   const names = ['ana', 'daniel', 'eva', 'luis', 'marta', 'cristian'];
   const app = await openApp(await fixture(t, names.map((name) => [name, 'musician'])));
-  t.after(() => app.close());
+  openApps.get(t).push({ close: () => app.close() });
   const signIn = (username, password, address) => fetch(app.url + '/api/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': address },
@@ -1515,10 +1522,10 @@ test('lets the team sign in together and limits failed attempts by user and devi
 
 test('returns a removed song to the setlist with its saved content', async (t) => {
   const app = await openApp(await fixture(t, [['cristian', 'coordinator']]));
-  t.after(() => app.close());
+  openApps.get(t).push({ close: () => app.close() });
   const { cookie } = await app.login('cristian');
   const stream = states(app, cookie, true);
-  t.after(() => stream.return());
+  openApps.get(t).unshift({ close: () => stream.return() });
   const { setlist } = (await stream.next()).value;
   const [removed, ...rest] = setlist.songIds;
   const original = await (await app.request('/api/repertoire/songs/' + removed, undefined, cookie)).json();
@@ -1538,7 +1545,7 @@ test('returns a removed song to the setlist with its saved content', async (t) =
 test('saves a written song without a previous import and applies corrections made before a retry', async (t) => {
   const database = await fixture(t, [['cristian', 'coordinator'], ['ana', 'musician']]);
   let app = await openApp(database);
-  t.after(() => app.close());
+  openApps.get(t).push({ close: () => app.close() });
   const { cookie } = await app.login('cristian');
   const { cookie: musician } = await app.login('ana');
   const path = '/api/repertoire/imports/0b7f3c52-6a0e-4c1d-9a57-2f1f0c9d4e11';

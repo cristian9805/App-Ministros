@@ -11,7 +11,8 @@ export function createCloud() {
     offline: false,
     put(path, data) {
       const now = time();
-      documents.set(path, { id: path.split('/')[1], data: structuredClone(data), version: now, updatedAt: now });
+      const createdAt = documents.get(path)?.createdAt ?? now;
+      documents.set(path, { id: path.split('/')[1], data: structuredClone(data), version: now, updatedAt: now, createdAt });
       return now;
     },
     check() { if (this.offline) throw new Error('sin red'); },

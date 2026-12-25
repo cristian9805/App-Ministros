@@ -44,9 +44,9 @@ function decode(value) {
   return value.stringValue ?? value.booleanValue ?? value.doubleValue ?? value.timestampValue ?? null;
 }
 
-function decodeDocument({ name, fields = {}, updateTime }) {
+function decodeDocument({ name, fields = {}, createTime, updateTime }) {
   const { updatedAt, ...data } = Object.fromEntries(Object.entries(fields).map(([field, value]) => [field, decode(value)]));
-  return { id: name.slice(name.lastIndexOf('/') + 1), data, updatedAt, version: updateTime };
+  return { id: name.slice(name.lastIndexOf('/') + 1), data, updatedAt, createdAt: createTime, version: updateTime };
 }
 
 // Cliente mínimo de la API REST de Firestore. La cuenta de servicio se usa solo en el servidor.

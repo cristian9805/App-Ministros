@@ -12,17 +12,38 @@ const natural = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 const chordPattern = /^([A-G](?:#|b)?)([0-9a-zA-Z+#b°øΔ(),-]*)(?:\/([A-G](?:#|b)?))?$/u;
 const qualityPattern = /^(?:(?:maj|min|dim|aug|sus|add|omit|no|m|M|°|ø|Δ|[0-9+#b(),-]))*$/u;
 const spanishNotes = { do: 'C', re: 'D', mi: 'E', fa: 'F', sol: 'G', la: 'A', si: 'B' };
-const sectionLabel = /(?:intro(?:ducci[oó]n)?|estrofa|vers[oe]|pre[ -]?coro|coro|refr[aá]n|puente|interludio|instrumental|solo|final|outro|(?:primera|segunda|tercera) parte)(?:\s+\d+)?/iu.source;
+const chorus = '(?:coro|estribillo|refr[aá]n|refr[aã]o|chorus)';
+// Nombre con el que se guarda cada sección al importar. Cifra Club escribe «Estribillo» donde el grupo usa «Coro».
+const sectionNames = [
+  ['intro(?:ducci[oó]n)?', 'Intro'], ['pre[ -]?' + chorus, 'Pre-Coro'], [chorus, 'Coro'],
+  ['vers[oe]', 'Verso'], ['estrofa', 'Estrofa'], ['puente|bridge', 'Puente'], ['interludio|interlude', 'Interludio'],
+  ['instrumental', 'Instrumental'], ['solo', 'Solo'], ['final', 'Final'], ['outro', 'Outro'],
+  ['primera parte', 'Primera Parte'], ['segunda parte', 'Segunda Parte'], ['tercera parte', 'Tercera Parte'],
+].map(([words, name]) => ({ words, name, exact: new RegExp('^(?:' + words + ')$', 'iu') }));
+const sectionWords = '(?:' + sectionNames.map(({ words }) => words).join('|') + ')';
+const sectionLabel = sectionWords + '(?:\\s+\\d+)?';
+// Tras el nombre puede haber un número o una repetición, como «Coro 2:» o «Coro (x2)».
+const sectionEnd = '(?:[\\s\\d:.,()x×-]*)';
+const bracketedLabel = new RegExp('(^\\s*|\\s{3,})([[({]\\s*)(' + sectionWords + ')(' + sectionEnd + '[\\])}]:?)(\\s*)', 'giu');
+const bareLabel = new RegExp('^(\\s*)()(' + sectionWords + ')(' + sectionEnd + ')()$', 'iu');
+const progressionLabel = new RegExp('^(\\s*)()(' + sectionWords + ')((?:\\s+\\d+(?=[\\s:]))?:?)(\\s+)(?=\\S)', 'iu');
 const sectionName = new RegExp('^\\s*' + sectionLabel + '\\s*:?\\s*$', 'iu');
-const namedPrefix = new RegExp('^\\s*' + sectionLabel + '(?:\\s*:\\s*|\\s+)', 'iu');
+// Admite una aclaración, como «Intro (Final)».
+const namedPrefix = new RegExp('^\\s*' + sectionLabel + '(?:\\s*\\(' + sectionLabel + '\\))?(?:\\s*:\\s*|\\s+)', 'iu');
 const parenthesizedPrefix = new RegExp('^\\s*\\(' + sectionLabel + '\\)\\s*:?\\s*', 'iu');
 const repeatPrefix = /^\s*\/+\s*(?:[x\u00d7]\d+|\d+[x\u00d7])\s+/iu;
 // Una indicación al final de una progresión, como «Em7 C D segunda vuelta», no es letra.
 const trailingCue = /\s\(?(?:(?:primera|segunda|tercera|cuarta|[uú]ltima|\d+(?:ra|da|ta|[aª])?)\s+(?:vuelta|vez)|\d+\s+(?:vueltas|veces)|bis)\)?\s*$/iu;
 // Quien escribe la hoja puede usar cualquier etiqueta, incluso con erratas: «GUITARRA Am-G», «INTRUMENTAL C G Am».
-const freeLabel = /^\s*\(?\p{L}{3,}(?:\s+\p{L}{3,}){0,2}(?:\s+\d+)?\)?(?:\s*:\s*|\s+)(?=[A-G(])/u;
-const instrumentLabel = /^\s*\(?(?:guitarra|piano|teclado|bajo|bater[ií]a|viol[ií]n|saxo|trompeta)\b/iu;
-const medleyHeading = /^\s*\[canci[oó]n[ \t]+([1-9]\d*)\]\s*:\s*(\S.*?)\s*$/iu;
+// Entre sus palabras puede haber un enlace corto, como en «Solo de Guitarra 2: A# C/E».
+const freeLabel = /^\s*\(?\p{L}{3,}(?:\s+(?:(?:de|del|en|con|y|la|el)\s+){0,2}\p{L}{3,}){0,2}(?:\s+\d+)?\)?(?:\s*:\s*|\s+)(?=[A-G(])/u;
+const instruments = '(?:guitarra|piano|teclado|bajo|bater[ií]a|viol[ií]n|saxo|trompeta)';
+const instrumentLabel = new RegExp('^\\s*\\(?' + instruments + '\\b', 'iu');
+// El nombre también puede ir al final: «(C# D# Fm Cm) Instrumental».
+const trailingLabel = new RegExp('(?<=[\\s)])[(\\[]?(?:' + sectionLabel + '|' + instruments + ')[)\\]]?\\s*:?\\s*$', 'iu');
+// Una explicación larga termina en dos puntos: «(Figura del teclado antes del coro: F# A E)».
+const describedLabel = /^[^:]*\p{L}{3}[^:]*:\s*(?=[A-G])/u;
+const medleyHeading = /^\s*\[\s*canci[oó]n\s*([1-9]\d*)\s*(:?)\s*\]\s*(:?)\s*(\S.*?)\s*$/iu;
 const bracedSection = /^\s*\{([^{}]+)\}\s*$/u;
 export const alignedHeader = '#!columnas\n';
 
@@ -69,7 +90,8 @@ export function normalizeNoteNotation(token) {
 // mayúsculas o signos como m, 7 y #. Una letra separa sus palabras con un espacio o una coma.
 function isSungSyllables(words) {
   if (words.length < 2 || !words.every(({ bare }) => /^(?:do|re|mi|fa|sol|la|si|[A-G])$/iu.test(bare))) return false;
-  if (words.some(({ start }, index) => index > 0 && start - words[index - 1].start - words[index - 1].bare.length > 2)) return false;
+  // «La...la...la» se canta igual que «La la la»: los puntos pegados no separan columnas.
+  if (words.some(({ start, dotted }, index) => index > 0 && !dotted && start - words[index - 1].start - words[index - 1].bare.length > 2)) return false;
   const names = words.map(({ bare }) => bare.toLowerCase());
   return words.some(({ bare }) => /^(?:do|re|mi|fa|sol|la|si)$/u.test(bare)) ||
     (words.length > 2 && names[0].length > 1 && names.every((name) => name === names[0]));
@@ -88,16 +110,44 @@ function wordCue(text) {
   return cue && !cue[1].trim().split(/[\s-]+/u).some((word) => isChord(normalizeNoteNotation(word))) ? cue : null;
 }
 
+// Unifica el nombre de la sección en una línea importada: «[Estribillo]» pasa a «[Coro]» y «PRE CORO» a «Pre-Coro».
+// Lo que sigue en la misma línea conserva su columna, y la letra que menciona esas palabras no cambia.
+export function normalizeSectionLabels(line) {
+  const rename = (label, indent, open, words, end, gap, offset, whole) => {
+    const { name } = sectionNames.find(({ exact }) => exact.test(words));
+    // Una repetición como «(x2)» no ocupa una columna de la letra ni de los acordes.
+    const followed = /[^\s\d().:x×]/iu.test(whole.slice(offset + label.length));
+    const space = followed && gap ? ' '.repeat(Math.max(1, gap.length + words.length - name.length)) : gap;
+    return indent + open + name + end + space;
+  };
+  let result = line.replace(bracketedLabel, rename);
+  result = bareLabel.test(result) ? result.replace(bareLabel, rename)
+    : isChordRow(result) ? result.replace(progressionLabel, rename) : result;
+  // «(Repetir estribillo)» y «Último estribillo» son indicaciones, no letra.
+  const cue = /^\s*(?:\([^()]*\)|\[[^[\]]*\]|\S+(?:\s+\S+){0,2})\s*$/u.test(result);
+  return cue ? result.replace(/(?<!\p{L})(pre[ -]?)?estribillo(?!\p{L})/giu, (_, pre) => pre ? 'Pre-Coro' : 'Coro') : result;
+}
+
+// Separador de un popurrí. Los dos puntos son opcionales: «[Canción 1]: Título», «[Canción 1:] Título» o «[Canción 1] Título».
+function readMedleyHeading(line) {
+  const match = medleyHeading.exec(line);
+  if (!match) return null;
+  const [, number, innerColon, colon, title] = match;
+  // Sin dos puntos, «[Canción 1] G D Em» sigue siendo una fila de acordes con su etiqueta.
+  return innerColon || colon || !isChordRow(title) ? { number, title } : null;
+}
+
 // Notas de una fila de acordes. Un arreglo vacío indica que la línea es letra o un título.
 function alignedRow(printed, repairOcr = false) {
   const line = openNoteBrackets(printed);
   const notes = readProgression(line, repairOcr);
   if (notes.length) return notes;
-  const label = freeLabel.exec(line)?.[0];
+  const short = freeLabel.exec(line)?.[0];
+  const label = short ?? describedLabel.exec(line)?.[0];
   if (!label) return [];
   // Sin una etiqueta conocida hacen falta más acordes, escritos en cifrado, para no confundir una letra.
   const found = readProgression(line, repairOcr, label.length);
-  const minimum = label.includes(':') || instrumentLabel.test(label) ? 2 : 3;
+  const minimum = short?.includes(':') || instrumentLabel.test(label) ? 2 : 3;
   return found.length >= minimum && found.every(({ start }) => /[A-G]/u.test(line[start])) ? found : [];
 }
 
@@ -114,9 +164,11 @@ function readProgression(line, repairOcr, labelLength = 0) {
   const notes = [];
   const words = [];
   // Los separadores se ocultan solo para reconocer los acordes. Las posiciones y el texto no cambian.
-  const cue = trailingCue.exec(line.slice(offset)) ?? wordCue(line.slice(offset));
+  // Los puntos marcan duración y pueden unir dos acordes, como en «F....F/E» y «Dm.E». «N.C.» conserva los suyos.
+  const named = trailingLabel.exec(line.slice(offset));
+  const cue = trailingCue.exec(line.slice(offset)) ?? wordCue(line.slice(offset)) ?? named;
   const tokens = line.slice(offset, cue ? offset + cue.index : undefined)
-    .replace(/\/+(?:[xX\u00d7]\d+|\d+[xX\u00d7])(?=\s|[),.;:]|$)|-{2,}|-+(?=[A-G\s)]|$)|[\u2013\u2014]/gu,
+    .replace(/\/+(?:[xX\u00d7]\d+|\d+[xX\u00d7])(?=\s|[),.;:]|$)|-{2,}|-+(?=[A-G\s)]|$)|[\u2013\u2014]|\.{2,}|\u2026|(?<!\S)\d+ +[xX\u00d7](?=\s*$)|(?<!N)\.(?=\p{L})/gu,
       (separator) => ' '.repeat(separator.length))
     .matchAll(/[^\s()]+(?:\([0-9+#b,-]+\)(?:\/[A-G][#b\u266f\u266d]?)?)?/gu);
   for (const token of tokens) {
@@ -131,10 +183,14 @@ function readProgression(line, repairOcr, labelLength = 0) {
     }
     if (!isChord(chord)) return [];
     notes.push({ start: offset + token.index, length: bare.length, chord });
-    words.push({ start: token.index, bare });
+    const previous = words.at(-1);
+    const between = previous && line.slice(offset + previous.start + previous.bare.length, offset + token.index);
+    words.push({ start: token.index, bare, dotted: /^[.\u2026]+$/u.test(between ?? '') });
   }
   // «A última vez» puede ser letra. Dos acordes o más confirman la progresión.
   if (cue && notes.length < 2) return [];
+  // «A mi solo» es letra. Con el nombre al final, los acordes deben estar en cifrado.
+  if (cue && cue === named && words.some(({ bare }) => !/^[A-G]/u.test(bare))) return [];
   // Una etiqueta como «Intro:» confirma que lo que sigue es una progresión.
   return offset === 0 && isSungSyllables(words) ? [] : notes;
 }
@@ -217,7 +273,7 @@ function repairTrailingChords(lines) {
 
 function prepareAlignedColumns(lines) {
   // Cada encabezado del popurrí inicia una sección vertical a todo lo ancho.
-  const boundary = lines.some((line) => medleyHeading.test(line)) ? null : columnBoundary(lines);
+  const boundary = lines.some((line) => readMedleyHeading(line)) ? null : columnBoundary(lines);
   if (boundary === null) return { boundary, left: repairTrailingChords(lines) };
   return {
     boundary,
@@ -277,9 +333,9 @@ function parseAlignedRows(lines) {
   // Un acorde entre corchetes se proyecta en una fila separada, encima de la letra.
   const rows = [];
   for (const line of lines) {
-    const medley = medleyHeading.exec(line);
+    const medley = readMedleyHeading(line);
     if (medley) {
-      const [, number, title] = medley;
+      const { number, title } = medley;
       rows.push({ text: title, notes: [], heading: true, songPart: { number, title } });
       continue;
     }
@@ -361,7 +417,7 @@ export function editableChordRows(source) {
     while (lyricIndex < lines.length && !lines[lyricIndex].trim()) lyricIndex++;
     const lyric = lines[lyricIndex];
     if (!lyric || lyric.includes('\t') || !/\p{L}/u.test(lyric) ||
-        medleyHeading.test(lyric) || bracedSection.test(lyric) || sectionName.test(lyric) || alignedRow(lyric).length) return [];
+        readMedleyHeading(lyric) || bracedSection.test(lyric) || sectionName.test(lyric) || alignedRow(lyric).length) return [];
     return [{ index, lyricIndex, notes }];
   });
 }
@@ -613,9 +669,9 @@ export function parseChart(source) {
   for (const [index, rawLine] of source.split(/\r?\n/).entries()) {
     const line = rawLine.replace(/\s+$/u, '');
     if (!line.trim()) continue;
-    const medley = medleyHeading.exec(line);
+    const medley = readMedleyHeading(line);
     if (medley) {
-      const [, number, title] = medley;
+      const { number, title } = medley;
       section = { name: title, lines: [], songPart: { number, title } };
       result.push(section);
       continue;

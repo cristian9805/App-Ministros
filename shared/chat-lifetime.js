@@ -1,14 +1,19 @@
-// Plazos de los mensajes temporales del chat, en días. 0 los desactiva.
+// Plazos de los mensajes temporales del chat, en minutos. 0 los desactiva.
+
+const hour = 60;
+export const dayMinutes = 24 * hour;
 
 export const chatLifetimes = [
-  { days: 1, label: '1 día' },
-  { days: 7, label: '7 días' },
-  { days: 14, label: '2 semanas' },
-  { days: 30, label: '1 mes' },
-  { days: 180, label: '6 meses' },
-  { days: 365, label: '1 año' },
+  { minutes: 5, label: '5 minutos' },
+  { minutes: hour, label: '1 hora' },
+  { minutes: dayMinutes, label: '1 día' },
+  { minutes: 7 * dayMinutes, label: '7 días' },
+  { minutes: 14 * dayMinutes, label: '2 semanas' },
+  { minutes: 30 * dayMinutes, label: '1 mes' },
+  { minutes: 180 * dayMinutes, label: '6 meses' },
+  { minutes: 365 * dayMinutes, label: '1 año' },
 ];
 
 export function isChatLifetime(value) {
-  return value === 0 || chatLifetimes.some(({ days }) => days === value);
+  return value === 0 || chatLifetimes.some(({ minutes }) => minutes === value);
 }

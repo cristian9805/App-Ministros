@@ -15,7 +15,12 @@ const password = 'clave-de-prueba';
 
 async function createComputer(t, cloud) {
   const folder = await mkdtemp(join(tmpdir(), 'ministros-cero-'));
-  t.after(() => rm(folder, { recursive: true, force: true }));
+  // Windows no borra una base abierta, así que las apps se cierran antes de borrar la carpeta.
+  const closers = [];
+  t.after(async () => {
+    for (const close of closers) await close();
+    await rm(folder, { recursive: true, force: true });
+  });
   const database = join(folder, 'app.sqlite');
   const problems = [];
   const computer = {
@@ -47,7 +52,7 @@ async function createComputer(t, cloud) {
         server.closeAllConnections();
         await new Promise((resolve) => server.close(resolve));
       };
-      t.after(close);
+      closers.push(close);
       return {
         close,
         login: async (username) => (await post('/api/login', { username, password })).status,

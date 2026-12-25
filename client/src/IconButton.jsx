@@ -15,6 +15,7 @@ const icons = {
   plus: <path d="M12 5v14M5 12h14" />,
   refresh: <path d="M20 4v6h-6m6 0a8 8 0 1 0-.9 7" />,
   filter: <path d="M4 5h16v2l-6 6v5l-4 2v-7L4 7V5Z" />,
+  sort: <path d="M7 4v16m-3.5-3.5L7 20l3.5-3.5M17 20V4m-3.5 3.5L17 4l3.5 3.5" />,
   grip: <path d="M5 6h14M5 12h14M5 18h14" />,
   share: <path d="M12 15V3m-4 4 4-4 4 4M8 10H5v11h14V10h-3" />,
   logout: <path d="M10 5H5v14h5m-1-7h11m-4-4 4 4-4 4" />,
