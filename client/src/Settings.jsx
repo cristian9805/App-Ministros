@@ -1,14 +1,17 @@
-// Ajustes: perfil, instalación, notificaciones, tema, cuenta regresiva y miembros, según los permisos.
+// Ajustes: perfil, instalación, notificaciones, tema, cuenta regresiva, botones de partes, resaltado y miembros, según los permisos.
 
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { maxCountdownSeconds, minCountdownSeconds } from '../../shared/projection-countdown.js'
-import { saveCountdownSeconds } from './api.js'
+import { defaultSongHighlight, highlightBlinks, highlightIntensity } from '../../shared/song-highlight.js'
+import { saveCountdownSeconds, saveSongHighlight, saveSongParts } from './api.js'
+import IconButton from './IconButton.jsx'
 import InstallSteps from './InstallSteps.jsx'
 import { canRequestInstallation, isAppleMobile, isInstalled, isRunningInstalled, requestInstallation, subscribeToInstallation } from './pwa-install.js'
 import { useChatNotifications } from './useChatNotifications.js'
 import MembersSettings from './MembersSettings.jsx'
 import PageHeading from './PageHeading.jsx'
 import ProfileSettings from './ProfileSettings.jsx'
+import { blinkLines, currentTheme } from './song-highlight.js'
 import { changeTheme } from './theme.js'
 
 // Quien entró desde el navegador puede instalar la app después del registro.
@@ -91,7 +94,141 @@ function CountdownSettings({ seconds, connected, onSessionChange }) {
   )
 }
 
-export default function Settings({ user, invited, openMembers, onSessionChange, onSignOut, signingOut, onBack, countdownSeconds, connected }) {
+// El estado llega del servidor, así que el interruptor cambia cuando el cambio ya alcanzó a todos.
+function SongPartsSettings({ enabled, connected, onSessionChange }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function toggle() {
+    setBusy(true)
+    setError('')
+    try {
+      await saveSongParts(!enabled)
+    } catch (error) {
+      if (error.status === 401) onSessionChange(null)
+      else setError(error.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="settings-panel" aria-labelledby="song-parts-title">
+      <h2 id="song-parts-title" className="settings-title">Botones de partes</h2>
+      <button type="button" role="switch" aria-checked={enabled} aria-labelledby="song-parts-title"
+        className="button settings-switch" disabled={busy || !connected} onClick={toggle}>
+        <span aria-hidden="true" />
+      </button>
+      <p className="meta settings-note">Coro, puente y demás partes de la canción proyectada. Solo el coordinador ve los botones. Al tocar uno, el equipo ve dónde van.</p>
+      {error && <p className="error" role="alert">{error}</p>}
+    </section>
+  )
+}
+
+function HighlightRange({ label, unit = '', value, limits, step = 1, onChange }) {
+  const id = useId()
+  return (
+    <div className="highlight-field">
+      <label htmlFor={id}>{label}</label>
+      <input id={id} type="range" {...limits} step={step} value={value} onChange={(event) => onChange(Number(event.target.value))} />
+      <output htmlFor={id}>{value}{unit}</output>
+    </div>
+  )
+}
+
+// Color, intensidad, parpadeos y velocidad para cada tema. La muestra parpadea con cada cambio, antes de guardar.
+function SongHighlightSettings({ highlight, connected, onSessionChange }) {
+  const [theme, setTheme] = useState(currentTheme)
+  const [draft, setDraft] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [saved, setSaved] = useState(false)
+  const sample = useRef(null)
+  const stopBlinking = useRef(null)
+  const values = draft ?? highlight
+  const { color, intensity, blinks, speed } = values[theme]
+  const unchanged = JSON.stringify(values) === JSON.stringify(highlight)
+
+  function play() {
+    stopBlinking.current?.()
+    stopBlinking.current = blinkLines(sample.current, values[theme])
+  }
+
+  // Espera a que la persona termine de mover el control.
+  useEffect(() => {
+    const style = { color, intensity, blinks, speed }
+    const timer = setTimeout(() => {
+      stopBlinking.current?.()
+      stopBlinking.current = blinkLines(sample.current, style)
+    }, 250)
+    return () => clearTimeout(timer)
+  }, [theme, color, intensity, blinks, speed])
+
+  function change(style) {
+    setDraft({ ...values, [theme]: { ...values[theme], ...style } })
+    setSaved(false)
+    setError('')
+  }
+
+  async function save(event) {
+    event.preventDefault()
+    if (busy || unchanged || !connected) return
+    setBusy(true)
+    setError('')
+    try {
+      await saveSongHighlight(values)
+      setDraft(null)
+      setSaved(true)
+    } catch (error) {
+      if (error.status === 401) onSessionChange(null)
+      else setError(error.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="settings-panel" aria-labelledby="song-highlight-title">
+      <h2 id="song-highlight-title" className="settings-title">Resaltado de partes</h2>
+      <form className="highlight-settings" onSubmit={save}>
+        <div className="view-switch view-switch-icons" role="group" aria-label="Tema que se configura" data-secondary={theme === 'light'}>
+          {[['dark', 'Oscuro'], ['light', 'Claro']].map(([id, label]) => (
+            <button key={id} type="button" className="view-switch-option" aria-pressed={theme === id} onClick={() => setTheme(id)}>{label}</button>
+          ))}
+        </div>
+        <div ref={sample} className="highlight-sample" data-sample={theme}>
+          <div><span className="song-line"><b>G</b>          <b>D</b>       <b>Em</b></span></div>
+          <div><span className="song-line">Santo, santo, tú eres</span></div>
+        </div>
+        <div className="highlight-field">
+          <label htmlFor="highlight-color">Color</label>
+          <input id="highlight-color" type="color" value={color} onChange={(event) => change({ color: event.target.value })} />
+        </div>
+        <HighlightRange label="Intensidad" unit=" %" value={intensity} limits={highlightIntensity} step={5}
+          onChange={(intensity) => change({ intensity })} />
+        <HighlightRange label="Parpadeos" value={blinks} limits={highlightBlinks} onChange={(blinks) => change({ blinks })} />
+        <div className="highlight-field">
+          <label htmlFor="highlight-speed">Velocidad</label>
+          <select id="highlight-speed" value={speed} onChange={(event) => change({ speed: event.target.value })}>
+            <option value="slow">Lenta</option>
+            <option value="normal">Normal</option>
+            <option value="fast">Rápida</option>
+          </select>
+        </div>
+        <div className="highlight-actions">
+          <button type="submit" className="button button-main" disabled={busy || unchanged || !connected}>Guardar</button>
+          <IconButton icon="play" label="Probar" onClick={play} />
+          <IconButton icon="refresh" label="Volver a los valores iniciales de este tema" disabled={busy}
+            onClick={() => change(defaultSongHighlight[theme])} />
+        </div>
+      </form>
+      {error && <p className="error" role="alert">{error}</p>}
+      {saved && <p className="meta settings-note" role="status">Resaltado guardado para todo el equipo.</p>}
+    </section>
+  )
+}
+
+export default function Settings({ user, invited, openMembers, onSessionChange, onSignOut, signingOut, onBack, countdownSeconds, songParts, songHighlight, connected }) {
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme ?? 'dark')
   const lightTheme = theme === 'light'
 
@@ -116,6 +253,9 @@ export default function Settings({ user, invited, openMembers, onSessionChange, 
         </button>
       </section>
       {user.isAdmin && <CountdownSettings seconds={countdownSeconds} connected={connected} onSessionChange={onSessionChange} />}
+      {user.isAdmin && <SongPartsSettings enabled={songParts} connected={connected} onSessionChange={onSessionChange} />}
+      {user.isAdmin && songParts && songHighlight && <SongHighlightSettings highlight={songHighlight} connected={connected}
+        onSessionChange={onSessionChange} />}
       {(user.role === 'coordinator' || user.isAdmin) && <MembersSettings key={String(openMembers)}
         defaultOpen={openMembers} user={user} onSessionChange={onSessionChange} />}
     </section>

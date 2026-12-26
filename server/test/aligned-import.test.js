@@ -606,6 +606,30 @@ test('renames imported section labels to the names the team uses without moving 
   assert.equal(imageHeader(['Estribillo', 'Tono: C']).metadata.title, undefined);
 });
 
+test('renames section labels in pasted text when a song is saved', () => {
+  const save = (source) => rescanSongSource(source, { preserveInline: true });
+  assert.equal(save(alignedHeader + '[Coro]\nG\nCanta\n\n[Estribillo]\nC      G\nNuestro estribillo es Cristo'),
+    alignedHeader + '[Coro]\nG\nCanta\n\n[Coro]\nC      G\nNuestro estribillo es Cristo');
+  assert.equal(save('[Estribillo]\r\n[C]Santo'), '[Coro]\r\n[C]Santo');
+  assert.equal(save('[Estribillo] [C]Santo [G]eres'), '[Coro] [C]Santo [G]eres');
+  assert.equal(save('Pre-Estribillo\nLetra\tsin acordes'), 'Pre-Coro\nLetra\tsin acordes');
+  assert.equal(save('[Estribillo]  C  G'), alignedHeader + '[Coro]        C  G');
+  assert.equal(rescanSongSource('[Estribillo]\n[C]Santo'), alignedHeader + '[Coro]\nC\nSanto');
+  const saved = save('[Estribillo]\nC  G\nSanto');
+  assert.equal(save(saved), saved);
+});
+
+test('translates Portuguese section labels and leaves Portuguese and Spanish lyrics alone', () => {
+  const save = (source) => rescanSongSource(source, { preserveInline: true });
+  for (const [printed, expected] of [
+    ['[Ponte 1]', '[Puente 1]'], ['Ponte 2:', 'Puente 2:'], ['[Refrão]', '[Coro]'], ['[Pré-Refrão]', '[Pre-Coro]'],
+    ['PRE - CORO:', 'Pre-Coro:'], ['[Primeira Parte]', '[Primera Parte]'], ['[Terceira Parte]', '[Tercera Parte]'],
+    ['[Quarta Parte]', '[Cuarta Parte]'], ['[Introdução]', '[Intro]'], ['[Estrofe 1]', '[Estrofa 1]'], ['[Interlúdio]', '[Interludio]'],
+    ['[Último Refrão]', '[Último Coro]'], ['[Ponte Final]', '[Puente Final]'], ['[Ponte] C  G', '[Puente] C  G'],
+  ]) assert.equal(save(alignedHeader + printed), alignedHeader + expected);
+  for (const lyric of ['Ponte de pie', 'Ponte en pie y canta', 'Achei o filho!', 'És a ponte para o céu', 'Seu nome']) assert.equal(save(lyric), lyric);
+});
+
 test('migrates existing songs and saves artist edits without losing legacy data', () => {
   const db = openDatabase(':memory:');
   try {
@@ -619,16 +643,19 @@ test('migrates existing songs and saves artist edits without losing legacy data'
     assert.equal(old.artist, '');
     assert.equal(old.externalUrl, '');
     assert.equal(old.capo, 0);
+    assert.equal(old.pad, '');
     assert.equal(old.source, '[D]Canta hoy');
-    assert.equal(store.update(old.id, { ...old, artist: 'Coalo Zamorano', externalUrl: 'https://youtu.be/test', capo: 4 }), true);
+    assert.equal(store.update(old.id, { ...old, artist: 'Coalo Zamorano', externalUrl: 'https://youtu.be/test', capo: 4, pad: 'F' }), true);
     assert.equal(store.list().find(({ id }) => id === old.id).artist, 'Coalo Zamorano');
     assert.equal(store.list().find(({ id }) => id === old.id).externalUrl, 'https://youtu.be/test');
     assert.equal(arrangeSong(store.get(old.id)).artist, 'Coalo Zamorano');
-    const { artist, externalUrl, capo, ...legacyEdit } = store.get(old.id);
+    const { artist, externalUrl, capo, pad, ...legacyEdit } = store.get(old.id);
     assert.equal(store.update(old.id, legacyEdit), true);
     assert.equal(createRepertoireStore(db).get(old.id).artist, artist);
     assert.equal(createRepertoireStore(db).get(old.id).externalUrl, externalUrl);
     assert.equal(store.get(old.id).capo, capo);
+    assert.equal(pad, 'F');
+    assert.equal(store.get(old.id).pad, pad);
   } finally {
     db.close();
   }
@@ -649,6 +676,20 @@ test('keeps sung syllables as lyrics while reading Spanish chord rows', () => {
   for (const [row, expected] of rows) {
     assert.equal(makeImportDraft(row + '\nCanta hoy').source, alignedHeader + expected + '\nCanta hoy');
   }
+});
+
+test('reads and transposes chords with tensions while keeping repeats and lyrics apart', () => {
+  const read = (line, tone = 'C') => {
+    const { layout } = arrangeSong({ id: 1, title: 'Tensiones', source: alignedHeader + line, tone: 'C', capo: 0, mode: 'major' }, tone);
+    return layout[0].parts.filter(({ chord }) => chord).map(({ text }) => text);
+  };
+  assert.deepEqual(read('              D         E7(4/9)  E'), ['D', 'E7(4/9)', 'E']);
+  assert.deepEqual(read('D  E7(4/9)/G#  E', 'D'), ['E', 'F#7(4/9)/A#', 'F#']);
+  for (const chord of ['C7(9/13)', 'C7(#9/b13)', 'Bm7(5-)', 'Bm7(b5/9)', 'C(add9)', 'C7(sus4)', 'Cm(maj7)', 'Cm(M7)', 'A6/9', 'E7/9',
+    'E7/4(9)', 'C7(9)(13)', 'C7M(9)', 'C(9,11)', 'C#m7(11)/G#', 'Bº', 'G/B']) assert.deepEqual(read('D   ' + chord + '  E'), ['D', chord, 'E']);
+  assert.deepEqual(read('(A7-D)  G(x2)  Am (4x)'), ['A7', 'D', 'G', 'Am']);
+  assert.deepEqual(read('(F C Dm A)//2x'), ['F', 'C', 'Dm', 'A']);
+  for (const lyric of ['A 4/9 voces', 'Salmo 23(4/9)', 'Dios(2)']) assert.deepEqual(read(lyric), [], lyric);
 });
 
 test('reads chord rows with a trailing name, a description or a separate repeat count', () => {

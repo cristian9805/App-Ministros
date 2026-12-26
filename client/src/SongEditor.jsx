@@ -10,17 +10,24 @@ import { dismissDialog } from './motion.js'
 import { prepareSongFile, songFileAccept } from './song-file.js'
 import SongSheet from './SongSheet.jsx'
 import { formatSongKey, toSharpTone } from './song-key.js'
+import { songPad, writtenPad } from '../../shared/song-pad.js'
 
 // El formato con columnas y sus límites se definen en server/src/chords.js y song-import.js.
 const alignedHeader = '#!columnas\n'
 const sourceLimit = 48_000
+const automaticPad = 'auto'
 const modes = [['major', 'Mayor'], ['minor', 'Menor']]
-const blankSong = { title: '', artist: '', externalUrl: '', tone: '', mode: 'major', source: '' }
+const blankSong = { title: '', artist: '', externalUrl: '', tone: '', mode: 'major', pad: '', source: '' }
 
 function createSongId() {
   // randomUUID exige HTTPS. getRandomValues también funciona al probar desde la red local.
   const hex = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
   return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/u, '$1-$2-$3-$4-$5')
+}
+
+// El pad elegido tiene prioridad. El que estaba escrito solo se guarda aparte si el renglón ya no está.
+function withPad(song, keptPad) {
+  return { ...song, pad: song.pad || (writtenPad(song.source) ? '' : keptPad) }
 }
 
 export default function SongEditor({ id, tones, onClose, onSessionChange, onImportSaved }) {
@@ -33,12 +40,15 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
   const [error, setError] = useState('')
   const [sourceExpanded, setSourceExpanded] = useState(false)
   const [dirty, setDirty] = useState(false)
+  // Pad que estaba escrito en la hoja al abrirla. Se conserva si después se borra ese renglón.
+  const [keptPad, setKeptPad] = useState('')
   // El mismo ID en cada intento evita duplicar la canción si se repite el guardado.
   const [newSongId] = useState(createSongId)
   const dialog = useRef(null)
   const discardDialog = useRef(null)
   const originalFile = useRef(null)
   const editorScroll = useRef(null)
+  const editedSong = song && withPad(song, keptPad)
   const aligned = song?.source.startsWith(alignedHeader)
 
   useEffect(() => {
@@ -68,7 +78,10 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
   useEffect(() => {
     if (!id) return
     const controller = new AbortController()
-    getSong(id, controller.signal).then(setSong).catch((error) => {
+    getSong(id, controller.signal).then((saved) => {
+      setSong(saved)
+      setKeptPad(writtenPad(saved.source))
+    }).catch((error) => {
       if (controller.signal.aborted) return
       if (error.status === 401) onSessionChange(null)
       else setError(error.message)
@@ -95,8 +108,12 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
         artist: draft.artist || song?.artist || '',
         tone: draft.tone ?? song?.tone ?? '',
         mode: draft.tone ? draft.mode : song?.mode ?? draft.mode,
+        // Otro archivo para una canción nueva puede ser otra canción, así que empieza sin el pad anterior.
+        pad: id ? song?.pad ?? '' : '',
         source: draft.source,
       }
+      const importedPad = writtenPad(imported.source) || (id ? keptPad : '')
+      setKeptPad(importedPad)
       // Conserva el archivo original en memoria durante la edición para poder releer la imagen.
       const image = format === 'png' || format === 'jpg' ? file : null
       setDocument({ name: file.name, chordCount: draft.chordCount, notice: draft.importNotice, image })
@@ -104,7 +121,7 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
       setDirty(true)
       setPreview(null)
       setEditableRows([])
-      if (draft.importNotice && imported.tone) await loadPreview(imported)
+      if (draft.importNotice && imported.tone) await loadPreview(withPad(imported, importedPad))
     } catch (error) {
       if (error.status === 401) onSessionChange(null)
       else setError(error.message)
@@ -165,11 +182,11 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
     try {
       const action = event.nativeEvent.submitter?.value
       if (action === 'preview') {
-        await loadPreview(song, true)
+        await loadPreview(editedSong, true)
       } else {
-        if (id) await saveSong(id, song)
+        if (id) await saveSong(id, editedSong)
         else {
-          const saved = await saveNewSong(newSongId, song)
+          const saved = await saveNewSong(newSongId, editedSong)
           if (!Array.isArray(saved?.setlist?.songIds) || !Array.isArray(saved?.repertoire)) {
             throw new Error('El servidor guardó la canción, pero no confirmó la lista. Reinicia Iniciar-Ministros.cmd y vuelve a abrir la app.')
           }
@@ -271,6 +288,14 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
                   updateSong({ tone, mode })
                 }} />
               <CapoSelect value={song.capo} onChange={(capo) => updateSong({ capo })} />
+              <ChoiceGrid label="Pad" title="Elegir el pad de fondo" value={editedSong.pad ? toSharpTone(editedSong.pad) : automaticPad}
+                valueLabel={toSharpTone(songPad(editedSong)) || 'Según el tono'}
+                options={[...tones.map(({ id: pad }) => ({ value: pad, label: pad })),
+                  { value: automaticPad, label: 'Automático', wide: true, description: 'Usar la nota escrita en la hoja o la del tono' }]}
+                onChange={(pad) => {
+                  setKeptPad('')
+                  updateSong({ pad: pad === automaticPad ? '' : pad })
+                }} />
             </div>
             <div className="editor-source">
               <div className="editor-source-header">
@@ -285,7 +310,7 @@ export default function SongEditor({ id, tones, onClose, onSessionChange, onImpo
             </div>
             {error && <p className="error" role="alert">{error}</p>}
             <div className="editor-actions">
-              <button className="button button-main" value="save">{id ? 'Guardar canción' : 'Agregar a proyección'}</button>
+              <button className="button button-main" value="save">Guardar canción</button>
               <button className="button button-quiet" value="preview">Vista previa</button>
             </div>
           </fieldset>

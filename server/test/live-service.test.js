@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../src/app.js';
 import { createAuthStore } from '../src/auth-store.js';
+import { createCalendarStore } from '../src/calendar-store.js';
 import { configuredDatabase, defaultDatabase, openDatabase } from '../src/database.js';
 import { createServiceStore } from '../src/service-store.js';
 import { addDemoSongs } from './demo-songs.js';
@@ -373,6 +374,9 @@ test('edits the repertoire, orders the setlist and transposes a live song for si
     assert.equal((await send('preview', { ...chart, source: '[error]Letra' })).status, 422);
     assert.equal((await send('preview', { ...chart, capo: 13 })).status, 422);
     assert.equal((await send('preview', { ...chart, capo: 2.5 })).status, 422);
+    assert.equal((await send('preview', { ...chart, pad: 'Am' })).status, 422);
+    assert.equal((await (await send('preview', chart)).json()).padLabel, 'G');
+    assert.equal((await (await send('preview', { ...chart, pad: 'Eb' })).json()).padLabel, 'D#');
     const preview = await (await send('preview', chart)).json();
     assert.equal(preview.externalUrl, chart.externalUrl);
     const youtubePreview = await (await send('preview', { ...chart, externalUrl: 'https://youtu.be/example' })).json();
@@ -528,6 +532,82 @@ test('edits the repertoire, orders the setlist and transposes a live song for si
     const originalProjection = (await states(app, ana.cookie).next()).value.song;
     assert.deepEqual(originalProjection, joined);
     assert.deepEqual(await (await send('songs/' + id)).json(), original);
+  } finally {
+    await app.close();
+  }
+});
+
+test('administrators turn on the part buttons and every joined device follows the coordinator', async (t) => {
+  const database = await fixture(t, [['cristian', 'coordinator'], ['elena', 'coordinator'], ['ana', 'musician']]);
+  let app = await openApp(database);
+  try {
+    const admin = (await app.login('cristian')).cookie;
+    const coordinator = (await app.login('elena')).cookie;
+    const ana = (await app.login('ana')).cookie;
+    const path = '/api/settings/song-parts';
+    const first = (await states(app, ana, true).next()).value;
+    assert.equal(first.songParts, false);
+    assert.equal((await app.request(path, { enabled: true })).status, 401);
+    assert.equal((await app.request(path, { enabled: true }, coordinator)).status, 403);
+    for (const enabled of [1, 'true', null]) assert.equal((await app.request(path, { enabled }, admin)).status, 422);
+
+    const songId = 'nuevo-dia';
+    assert.equal((await app.action('start', admin)).status, 204);
+    const serviceId = (await states(app, admin).next()).value.id;
+    assert.equal((await app.action('join', ana, { serviceId })).status, 204);
+    assert.equal((await app.action('song', admin, { serviceId, songId })).status, 204);
+    const jump = { serviceId, songId, row: 2, origin: 'b'.repeat(32) };
+    assert.equal((await app.action('part', coordinator, jump)).status, 409);
+    assert.equal((await app.request(path, { enabled: true }, admin)).status, 204);
+    assert.equal((await app.action('part', ana, jump)).status, 403);
+    for (const invalid of [{ row: -1 }, { row: 1.5 }, { row: '1' }, { row: 10_000 }, { origin: 'x' }]) {
+      assert.equal((await app.action('part', coordinator, { ...jump, ...invalid })).status, 422);
+    }
+    assert.equal((await states(app, ana).next()).value.part, undefined);
+    assert.equal((await app.action('part', coordinator, jump)).status, 204);
+    // Quien se reconecta ve la parte señalada, y un cambio de tono la conserva.
+    const { part } = (await states(app, ana).next()).value;
+    assert.equal(part.row, 2);
+    assert.equal(part.origin, jump.origin);
+    assert.equal((await app.action('tone', coordinator, { serviceId, songId, tone: 'A' })).status, 204);
+    assert.deepEqual((await states(app, ana).next()).value.part, part);
+    // Al volver a la canción, el equipo empieza sin ninguna parte señalada.
+    for (const next of ['en-tu-presencia', songId]) {
+      assert.equal((await app.action('song', coordinator, { serviceId, songId: next })).status, 204);
+      assert.equal((await states(app, ana).next()).value.part, undefined);
+    }
+    assert.equal((await app.action('part', coordinator, jump)).status, 204);
+    assert.equal((await app.request(path, { enabled: false }, admin)).status, 204);
+    assert.equal((await states(app, ana).next()).value.part, undefined);
+    assert.equal((await app.request(path, { enabled: true }, admin)).status, 204);
+    await app.close();
+    app = await openApp(database);
+    assert.equal((await states(app, ana, true).next()).value.songParts, true);
+  } finally {
+    await app.close();
+  }
+});
+
+test('only administrators change the highlight that the whole team sees', async (t) => {
+  const database = await fixture(t, [['cristian', 'coordinator'], ['elena', 'coordinator'], ['ana', 'musician']]);
+  let app = await openApp(database);
+  try {
+    const admin = (await app.login('cristian')).cookie;
+    const coordinator = (await app.login('elena')).cookie;
+    const ana = (await app.login('ana')).cookie;
+    const path = '/api/settings/song-highlight';
+    const { songHighlight: initial } = (await states(app, ana, true).next()).value;
+    const changed = { ...initial, light: { color: '#3366cc', intensity: 40, blinks: 5, speed: 'fast' } };
+    assert.equal((await app.request(path, changed)).status, 401);
+    assert.equal((await app.request(path, changed, coordinator)).status, 403);
+    assert.equal((await app.request(path, changed, ana)).status, 403);
+    assert.equal((await app.request(path, { ...changed, dark: { ...initial.dark, color: 'red' } }, admin)).status, 422);
+    assert.deepEqual((await states(app, ana, true).next()).value.songHighlight, initial);
+    assert.equal((await app.request(path, changed, admin)).status, 204);
+    assert.deepEqual((await states(app, ana, true).next()).value.songHighlight, changed);
+    await app.close();
+    app = await openApp(database);
+    assert.deepEqual((await states(app, coordinator, true).next()).value.songHighlight, changed);
   } finally {
     await app.close();
   }
@@ -812,6 +892,24 @@ test('shares upcoming and past events, covers and reminders with existing and ne
       ['Servicio anterior']);
   } finally {
     await app.close();
+  }
+});
+
+test('includes the covers of the events in progress and of the next one', () => {
+  const db = openDatabase(':memory:');
+  try {
+    const calendar = createCalendarStore(db);
+    const now = Date.UTC(2026, 11, 27, 16);
+    for (const [name, minutes] of [['Pasado', -120], ['En curso', -119], ['Próximo', 30], ['Después', 60]]) {
+      calendar.create({ name, location: 'Templo', startsAt: now + minutes * 60_000, reminderMinutes: [15],
+        coverType: 'image/png', cover: Buffer.from('portada') });
+    }
+    const withCover = (time) => calendar.list(time).filter(({ coverPreview }) => coverPreview).map(({ name }) => name);
+    assert.deepEqual(withCover(now), ['En curso', 'Próximo']);
+    assert.deepEqual(withCover(now + 30 * 60_000), ['Próximo', 'Después']);
+    assert.deepEqual(withCover(now + 60 * 60_000), ['Próximo', 'Después']);
+  } finally {
+    db.close();
   }
 });
 
@@ -1155,8 +1253,13 @@ test('gives administrators the coordinator functions and restricts account remov
     await reader.cancel();
     assert.equal((await app.action('start', ana)).status, 204);
     assert.equal((await change('access', ana, { id: 'daniel', role: 'musician', isAdmin: true })).status, 403);
-    assert.equal((await change('access', ana, { id: 'daniel', role: 'coordinator' })).status, 204);
-    assert.equal((await change('access', ana, { id: 'daniel', role: 'musician' })).status, 204);
+    assert.equal((await change('access', ana, { id: 'daniel', role: 'coordinator' })).status, 403);
+    assert.equal((await change('update', ana, { id: 'daniel', role: 'coordinator' })).status, 403);
+    assert.equal((await change('position', ana, { id: 'daniel', position: 'Bajista' })).status, 403);
+    // El coordinador consulta la lista, sin nada que pueda cambiar.
+    for (const member of await (await app.request('/api/members', undefined, ana)).json()) {
+      assert.deepEqual([member.canChangeAccess, member.canResetPassword, member.canDelete], [false, false, false]);
+    }
     assert.equal((await change('delete', ana, { id: 'daniel' })).status, 403);
     const password = { password: 'ClaveNueva-42', confirmation: 'ClaveNueva-42' };
     assert.equal((await change('password', ana, { id: 'daniel', ...password })).status, 403);
@@ -1520,6 +1623,45 @@ test('lets the team sign in together and limits failed attempts by user and devi
   assert.equal(await signIn('daniel', testPassword, '10.0.0.9'), 200);
 });
 
+test('keeps the repertoire of the day within the setlist and only for coordinators', async (t) => {
+  const app = await openApp(await fixture(t, [['cristian', 'coordinator'], ['ana', 'musician']]));
+  openApps.get(t).push({ close: () => app.close() });
+  const { cookie } = await app.login('cristian');
+  const ana = await app.login('ana');
+  const stream = states(app, cookie, true);
+  openApps.get(t).unshift({ close: () => stream.return() });
+  const { setlist, today } = (await stream.next()).value;
+  assert.deepEqual(today, { songIds: [], revision: 1 });
+  const [first, second] = setlist.songIds;
+  const save = async (body, session = cookie) => (await app.request('/api/repertoire/today', body, session)).status;
+
+  assert.equal(await save({ songId: first, included: true }, ana.cookie), 403);
+  assert.equal(await save({ songId: 'no-existe', included: true }), 422);
+  assert.equal(await save({ songId: first }), 422);
+  assert.equal(await save({ songId: first, included: true }), 204);
+  assert.deepEqual((await stream.next()).value.today.songIds, [first]);
+  // Repetir la orden no duplica la canción.
+  assert.equal(await save({ songId: first, included: true }), 204);
+  assert.deepEqual((await stream.next()).value.today.songIds, [first]);
+  assert.equal(await save({ songId: second, included: true }), 204);
+  const both = (await stream.next()).value.today;
+  assert.deepEqual(both.songIds, [first, second]);
+  assert.equal(await save({ songIds: [second, first], revision: both.revision }), 204);
+  assert.equal(await save({ songIds: [], revision: both.revision }), 409);
+  assert.deepEqual((await stream.next()).value.today.songIds, [second, first]);
+
+  const musician = states(app, ana.cookie, true);
+  openApps.get(t).unshift({ close: () => musician.return() });
+  assert.ok(!Object.hasOwn((await musician.next()).value, 'today'));
+
+  // Al salir de la lista del servicio también sale del repertorio de hoy.
+  const rest = setlist.songIds.filter((id) => id !== second);
+  assert.equal((await app.request('/api/repertoire/setlist', { songIds: rest, revision: setlist.revision }, cookie)).status, 204);
+  assert.deepEqual((await stream.next()).value.today.songIds, [first]);
+  assert.equal(await save({ songId: first, included: false }), 204);
+  assert.deepEqual((await stream.next()).value.today.songIds, []);
+});
+
 test('returns a removed song to the setlist with its saved content', async (t) => {
   const app = await openApp(await fixture(t, [['cristian', 'coordinator']]));
   openApps.get(t).push({ close: () => app.close() });
@@ -1572,4 +1714,12 @@ test('saves a written song without a previous import and applies corrections mad
   // Una edición posterior no se sobrescribe con un intento anterior.
   assert.equal((await app.request(path, song, cookie)).status, 409);
   assert.equal((await read()).title, 'Título corregido');
+
+  const pasted = { ...song, title: 'Con parte pegada', source: song.source + '\n\n[Estribillo]\nC      G\nAleluya' };
+  assert.equal((await app.request('/api/repertoire/songs/' + id, { ...pasted, revision: (await read()).revision }, cookie)).status, 204);
+  assert.match((await read()).source, /\n\[Coro\]\nC      G\nAleluya$/u);
+  const other = '/api/repertoire/imports/0b7f3c52-6a0e-4c1d-9a57-2f1f0c9d4e12';
+  const second = await (await app.request(other, pasted, cookie)).json();
+  const stored = await (await app.request('/api/repertoire/songs/' + second.id, undefined, cookie)).json();
+  assert.match(stored.source, /\n\[Coro\]\nC      G\nAleluya$/u);
 });

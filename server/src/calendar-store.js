@@ -2,6 +2,7 @@
 // y ya no se usa. cover_thumbnail solo existe en eventos anteriores y tiene prioridad al mostrar la portada.
 
 import { randomUUID } from 'node:crypto';
+import { highlightedEvents } from '../../shared/event-schedule.js';
 
 export const calendarCoverLimit = 128 * 1024;
 const inlineCoverLimit = 32 * 1024;
@@ -74,10 +75,10 @@ export function createCalendarStore(db) {
   return {
     list(now = Date.now()) {
       const events = list.all().map(eventFromRow);
-      const next = events.find((event) => event.startsAt >= now);
-      // Solo el próximo evento, que se muestra destacado, incluye su portada en la lista.
-      if (next?.hasCover) {
-        withCoverPreview(next, findCover.get(next.id));
+      const highlighted = highlightedEvents(events, now);
+      // Solo los eventos destacados, en curso o el próximo, incluyen su portada en la lista.
+      for (const event of events) {
+        if (event.hasCover && highlighted.has(event.id)) withCoverPreview(event, findCover.get(event.id));
       }
       return events;
     },

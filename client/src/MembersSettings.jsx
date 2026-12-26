@@ -23,7 +23,7 @@ function MemberEditor({ member, user, onClose, onSaved, onSessionChange }) {
   // Solo se envía lo que cambió.
   const changes = {
     ...(member.canChangeAccess && role !== member.role && { role }),
-    ...(member.canChangeAccess && user.isAdmin && isAdmin !== member.isAdmin && { isAdmin }),
+    ...(member.canChangeAccess && isAdmin !== member.isAdmin && { isAdmin }),
     ...(user.isAdmin && position !== member.position && { position }),
     ...(member.canResetPassword && (password || confirmation) && { password, confirmation }),
   }
@@ -97,8 +97,8 @@ function MemberEditor({ member, user, onClose, onSaved, onSessionChange }) {
                   checked={(isAdmin ? 'coordinator' : role) === value}
                   onChange={() => setRole(value)} /> {label}</label>
               ))}
-              {user.isAdmin && <label><input type="checkbox" checked={isAdmin}
-                onChange={(event) => setIsAdmin(event.target.checked)} /> Administrador</label>}
+              <label><input type="checkbox" checked={isAdmin}
+                onChange={(event) => setIsAdmin(event.target.checked)} /> Administrador</label>
             </fieldset>
           )}
           {member.canResetPassword && (

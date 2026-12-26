@@ -1,4 +1,4 @@
-// Lista del servicio: búsqueda, favoritas, orden y proyección. Sin onEdit es de solo lectura, para los músicos.
+// Lista del servicio: búsqueda, favoritas, repertorio de hoy, orden y proyección. Sin onEdit es de solo lectura, para los músicos.
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import BackToTop from './BackToTop.jsx'
@@ -6,23 +6,28 @@ import IconButton, { Icon } from './IconButton.jsx'
 import { dismissDialog, isDialogBackdropClick, motionAllowed } from './motion.js'
 import PinnedHeading from './PinnedHeading.jsx'
 import { formatSongKey } from './song-key.js'
-import { filterSongIds, songOrders, songSearchTerms, sortSongIds } from './song-search.js'
+import { availableSongKeys, filterSongIds, songOrders, songSearchTerms, sortSongIds } from './song-search.js'
 import SavedSongs from './SavedSongs.jsx'
 import SongDetails from './SongDetails.jsx'
 import { useSetlistDrag } from './useSetlistDrag.js'
+import { useSongSwipe } from './useSongSwipe.js'
 
-export default function ServiceSetlist({ service, setlist, repertoire, userId, onSessionChange, disabled, act,
-  changeSetlist, removeSong, onImport, onEdit, countdownSeconds }) {
+// today es el repertorio de hoy. Solo lo recibe el coordinador.
+export default function ServiceSetlist({ service, setlist, today, repertoire, userId, onSessionChange, disabled, act,
+  changeSetlist, changeToday, removeSong, onImport, onEdit, countdownSeconds }) {
   const [queuedOrder, setQueuedOrder] = useState(null)
   const [removal, setRemoval] = useState(null)
   const [details, setDetails] = useState(null)
   const [songActions, setSongActions] = useState(null)
   const [showSaved, setShowSaved] = useState(false)
   const [query, setQuery] = useState('')
+  // La lupa de la barra fija reemplaza el campo de arriba, que queda fuera de la vista al bajar.
+  const [searchOpen, setSearchOpen] = useState(false)
   const [showKeyFilter, setShowKeyFilter] = useState(false)
   const [keyFilter, setKeyFilter] = useState('')
   const keyFilterId = useId()
-  const [favoritesOnly, setFavoritesOnly] = useState(false)
+  const [section, setSection] = useState('all')
+  const [clearingToday, setClearingToday] = useState(false)
   const favoritesKey = `ministros.songs.favorites.${userId}`
   const [favorites, setFavorites] = useState(() => {
     try {
@@ -44,27 +49,27 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
     return 'service'
   })
   const confirmation = useRef(null)
+  const clearConfirmation = useRef(null)
   const actionsDialog = useRef(null)
   const press = useRef(null)
   const suppressPreview = useRef(false)
   const readOnly = !onEdit
   const songsById = useMemo(() => new Map(repertoire.map((song) => [song.id, song])), [repertoire])
-  // El orden optimista solo se aplica mientras el servidor conserve la misma revisión.
-  const optimisticOrder = queuedOrder?.revision === setlist.revision ? queuedOrder : null
-  const orderedIds = optimisticOrder?.ids ?? setlist.songIds
+  const showingToday = section === 'today'
+  const arranged = showingToday ? today : setlist
+  // El orden optimista solo se aplica mientras el servidor conserve la misma revisión de esa lista.
+  const optimisticOrder = queuedOrder?.today === showingToday && queuedOrder.revision === arranged.revision ? queuedOrder : null
+  const orderedIds = (!showingToday && optimisticOrder?.ids) || setlist.songIds
   const songIds = orderedIds.filter((id) => songsById.has(id))
-  const availableKeys = new Set(songIds.map((id) => {
-    const { tone, mode } = songsById.get(id)
-    return formatSongKey(tone, mode)
-  }))
-  if (keyFilter) availableKeys.add(keyFilter)
   // El repertorio completo solo llega al coordinador. Estas canciones están guardadas fuera de la lista.
   const listedIds = new Set(orderedIds)
   const savedSongs = readOnly ? [] : repertoire.filter(({ id }) => !listedIds.has(id))
-  const songKeys = [...availableKeys].sort((first, second) => first.localeCompare(second, 'es'))
+  const songKeys = availableSongKeys(songIds, songsById, keyFilter)
   // Los contadores reflejan las listas completas. Los filtros solo cambian las tarjetas visibles.
   const favoriteSongIds = songIds.filter((id) => favorites.has(id))
-  const sectionIds = favoritesOnly ? favoriteSongIds : songIds
+  const todaySongIds = ((showingToday && optimisticOrder?.ids) || today?.songIds || []).filter((id) => songsById.has(id))
+  const inToday = new Set(todaySongIds)
+  const sectionIds = { all: songIds, favorites: favoriteSongIds, today: todaySongIds }[section]
   const terms = songSearchTerms(query)
   const filtering = terms.length > 0 || Boolean(keyFilter)
   const visibleIds = sortSongIds(filterSongIds(sectionIds, songsById, terms, keyFilter), songsById, order)
@@ -84,16 +89,20 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
     reordered.splice(to, 0, id)
     // Al reordenar favoritas, las demás canciones conservan su posición original.
     let favoriteIndex = 0
-    const ids = favoritesOnly ? songIds.map((songId) => favorites.has(songId) ? reordered[favoriteIndex++] : songId) : reordered
-    setQueuedOrder({ ids, revision: setlist.revision })
-    if (!await update(ids)) setQueuedOrder(null)
+    const ids = section === 'favorites'
+      ? songIds.map((songId) => favorites.has(songId) ? reordered[favoriteIndex++] : songId) : reordered
+    setQueuedOrder({ ids, today: showingToday, revision: arranged.revision })
+    if (!await (showingToday ? changeToday({ songIds: ids, revision: today.revision }) : update(ids))) setQueuedOrder(null)
   }
 
   const { list, drag, start, follow, finish, offsetAt } = useSetlistDrag({
-    revision: setlist.revision,
+    revision: arranged.revision,
     disabled: !canReorder || disabled || Boolean(optimisticOrder), move,
   })
   const busy = disabled || Boolean(drag || optimisticOrder)
+  const { swipe, start: startSwipe, follow: followSwipe, finish: finishSwipe, filterClick, close: closeSwipe } = useSongSwipe({
+    disabled: readOnly || busy,
+  })
   const canUseActions = songActions && !busy && songIds.includes(songActions.id)
   const canRemove = removal && !busy && service?.songId !== removal.id && service?.countdown?.songId !== removal.id && songIds.includes(removal.id)
 
@@ -111,12 +120,42 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
     return () => dialog.close()
   }, [songActions])
 
+  useEffect(() => {
+    if (!clearingToday) return
+    const dialog = clearConfirmation.current
+    dialog.showModal()
+    return () => dialog.close()
+  }, [clearingToday])
+
+  function toggleToday(id) {
+    changeToday({ songId: id, included: !inToday.has(id) })
+  }
+
+  function cancelClearing() {
+    dismissDialog(clearConfirmation.current, () => setClearingToday(false))
+  }
+
   // Los botones siguen a la vista al bajar. La otra lista se muestra desde el inicio.
-  function showSection(favorites) {
-    if (favorites === favoritesOnly) return
-    setFavoritesOnly(favorites)
+  function showSection(next) {
+    if (next === section) return
+    closeSwipe()
+    setSection(next)
     window.scrollTo(0, 0)
   }
+
+  function search(event) {
+    setQuery(event.target.value)
+    // Los resultados se muestran desde el primero aunque la búsqueda empiece a mitad de la lista.
+    if (searchOpen) window.scrollTo(0, 0)
+  }
+
+  function toggleSearch() {
+    if (searchOpen) setQuery('')
+    setSearchOpen(!searchOpen)
+  }
+
+  const searchField = <input type="search" aria-label="Canción, cantante o agrupación" placeholder="Canción o artista"
+    autoFocus={searchOpen} enterKeyHint="search" value={query} onChange={search} disabled={Boolean(drag)} />
 
   function changeOrder(value) {
     setOrder(value)
@@ -200,23 +239,34 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
     dismissDialog(confirmation.current, () => setRemoval(null))
   }
 
+  const sections = [
+    { id: 'all', icon: 'music', label: 'Todas', count: songIds.length },
+    { id: 'favorites', icon: 'heart', label: 'Favoritas', count: favoriteSongIds.length },
+    ...(readOnly ? [] : [{ id: 'today', icon: 'today', label: 'Repertorio de hoy', count: todaySongIds.length }]),
+  ]
+
   return (
     <section className="setlist-panel" aria-labelledby="setlist-title">
-      <PinnedHeading id="setlist-title" title="Canciones" action={!readOnly &&
-        <IconButton icon="plus" label="Añadir canción" className="button-main" disabled={busy} onClick={onImport} />}>
-        <div className="view-switch" role="group" aria-label="Filtrar canciones" data-secondary={favoritesOnly}>
-          <button type="button" className="view-switch-option" aria-pressed={!favoritesOnly} onClick={() => showSection(false)}>
-            Todas <span className="setlist-filter-count">{songIds.length}</span>
-          </button>
-          <button type="button" className="view-switch-option" aria-pressed={favoritesOnly} onClick={() => showSection(true)}>
-            Favoritas <span className="setlist-filter-count">{favoriteSongIds.length}</span>
-          </button>
+      <PinnedHeading id="setlist-title" title="Canciones" action={<>
+        {searchOpen && <div className="setlist-search pinned-search" role="search" aria-label="Buscar canciones">{searchField}</div>}
+        <IconButton icon={searchOpen ? 'close' : 'search'} label={searchOpen ? 'Cerrar búsqueda' : 'Buscar canción'} className="button-quiet pinned-search-toggle"
+          aria-expanded={searchOpen} disabled={Boolean(drag)} onClick={toggleSearch} />
+        {!readOnly && <IconButton icon="plus" label="Añadir canción" className="button-main" disabled={busy} onClick={onImport} />}
+      </>}>
+        <div className="view-switch view-switch-icons" role="group" aria-label="Filtrar canciones"
+          data-secondary={section === 'favorites'} data-tertiary={showingToday}>
+          {sections.map(({ id, icon, label, count }) => (
+            <button key={id} type="button" className="view-switch-option" aria-pressed={section === id}
+              aria-label={`${label}, ${count}`} title={label} onClick={() => showSection(id)}>
+              <Icon name={icon} />
+              {count > 0 && <span className="setlist-filter-count">{count}</span>}
+            </button>
+          ))}
         </div>
       </PinnedHeading>
       <div className="setlist-search setlist-song-search" role="search" aria-label="Buscar canciones">
         <div className="setlist-search-row">
-          <input type="search" aria-label="Canción, cantante o agrupación" placeholder="Canción o artista"
-            value={query} onChange={(event) => setQuery(event.target.value)} disabled={Boolean(drag)} />
+          {!searchOpen && searchField}
           {keyFilter && !showKeyFilter && <span className="badge setlist-tone" aria-hidden="true">{keyFilter}</span>}
           <IconButton icon="filter" label={keyFilter ? `Filtrar por tonalidad, activa: ${keyFilter}` : 'Filtrar por tonalidad'}
             className={keyFilter ? 'button-main' : 'button-quiet'} aria-expanded={showKeyFilter} aria-controls={keyFilterId}
@@ -229,6 +279,8 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
               {songOrders.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
             </select>
           </span>
+          {showingToday && todaySongIds.length > 0 && <IconButton icon="todayRemove" label="Vaciar repertorio de hoy" disabled={busy}
+            onClick={() => setClearingToday(true)} />}
         </div>
         <label className="setlist-key-filter" id={keyFilterId} hidden={!showKeyFilter}>
           Tonalidad
@@ -240,14 +292,21 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
       </div>
       {visibleIds.length ? (
         <ol ref={list} className={drag ? 'setlist-list setlist-reordering' : 'setlist-list'}
-          aria-label={favoritesOnly ? 'Canciones favoritas' : 'Lista del servicio'}>
+          aria-label={{ all: 'Lista del servicio', favorites: 'Canciones favoritas', today: 'Repertorio de hoy' }[section]}>
           {visibleIds.map((id, index) => {
             const song = songsById.get(id)
             const selected = service?.songId === id
             const dragging = drag?.index === index
+            const swiped = swipe?.id === id ? swipe : null
+            const todayLabel = `${inToday.has(id) ? 'Quitar del' : 'Agregar al'} repertorio de hoy: ${song.title}`
             return (
               <li key={id} className={`setlist-entry${selected ? ' setlist-selected' : ''}${dragging ? ' setlist-dragging' : ''}`}
-                style={{ '--setlist-offset': `${offsetAt(index)}px` }}>
+                style={{ '--setlist-offset': `${offsetAt(index)}px`, ...(swiped && { '--setlist-swipe': `${swiped.offset}px` }) }}
+                data-swiped={swiped ? (swiped.dragging ? 'dragging' : 'resting') : undefined}
+                {...(!readOnly && {
+                  onPointerDown: (event) => startSwipe(event, id), onPointerMove: followSwipe, onPointerUp: finishSwipe,
+                  onPointerCancel: finishSwipe, onLostPointerCapture: finishSwipe, onClickCapture: filterClick,
+                })}>
                 <button type="button" className={`row-text setlist-song setlist-song-open${readOnly ? '' : ' setlist-song-manage'}`}
                   aria-haspopup="dialog" aria-keyshortcuts={readOnly ? undefined : 'Shift+F10'}
                   onClick={(event) => {
@@ -275,6 +334,8 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
                   <span className="setlist-song-meta">
                     <span className="badge setlist-tone" title="Tonalidad">{formatSongKey(song.tone, song.mode)}</span>
                     {song.artist && <small>{song.artist}</small>}
+                    {inToday.has(id) && !showingToday && <span className="setlist-today-mark" role="img" aria-label="En el repertorio de hoy"
+                      title="En el repertorio de hoy"><Icon name="today" /></span>}
                   </span>
                 </button>
                 <div className="setlist-actions">
@@ -298,11 +359,18 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
                   </div>
                   {selected && <span className="badge success setlist-projection-status">En pantalla</span>}
                 </div>
+                {swiped && <IconButton icon={inToday.has(id) ? 'todayRemove' : 'todayAdd'} label={todayLabel} inert={!swiped.offset} disabled={busy}
+                  className={`setlist-swipe-action ${inToday.has(id) ? 'button-danger' : 'button-main'}`}
+                  onClick={() => {
+                    closeSwipe()
+                    toggleToday(id)
+                  }} />}
               </li>
             )
           })}
         </ol>
-      ) : <p className="setlist-empty" role="status">{favoritesOnly && !sectionIds.length ? 'Todavía no tienes favoritas en la lista del servicio.'
+      ) : <p className="setlist-empty" role="status">{section === 'favorites' && !sectionIds.length ? 'Todavía no tienes favoritas en la lista del servicio.'
+        : showingToday && !sectionIds.length ? 'En Todas, desliza una canción hacia la izquierda para agregarla aquí.'
         : filtering ? 'No hay canciones que coincidan.'
         : readOnly ? 'Todavía no hay canciones en la lista del servicio.' : 'Añade una canción para preparar el servicio.'}</p>}
       {savedSongs.length > 0 && (
@@ -320,7 +388,14 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
           onClick={(event) => {
             if (isDialogBackdropClick(event)) closeSongActions()
           }}>
-          <h2 id="song-actions-title">{songActions.title}</h2>
+          <div className="setlist-actions-heading">
+            <h2 id="song-actions-title">{songActions.title}</h2>
+            <IconButton icon={inToday.has(songActions.id) ? 'todayRemove' : 'todayAdd'} disabled={!canUseActions}
+              label={inToday.has(songActions.id) ? 'Quitar del repertorio de hoy' : 'Agregar al repertorio de hoy'} onClick={() => {
+                closeSongActions()
+                toggleToday(songActions.id)
+              }} />
+          </div>
           <div className="setlist-song-actions">
             {service && service.songId !== songActions.id && (
               <button type="button" className="button button-gold setlist-timed-action"
@@ -338,6 +413,20 @@ export default function ServiceSetlist({ service, setlist, repertoire, userId, o
                 closeSongActions()
                 setRemoval({ id: songActions.id, title: songActions.title })
               }}>Quitar o eliminar</button>
+          </div>
+        </dialog>
+      )}
+      {clearingToday && (
+        <dialog ref={clearConfirmation} className="remove-dialog" aria-labelledby="clear-today-title" aria-describedby="clear-today-message"
+          onCancel={(event) => { event.preventDefault(); cancelClearing() }}>
+          <h2 id="clear-today-title">Vaciar repertorio de hoy</h2>
+          <p id="clear-today-message">Las canciones seguirán en Todas.</p>
+          <div className="editor-actions">
+            <button type="button" className="button button-quiet" onClick={cancelClearing}>Cancelar</button>
+            <button type="button" className="button button-danger" disabled={busy} onClick={() => {
+              setClearingToday(false)
+              changeToday({ songIds: [], revision: today.revision })
+            }}>Vaciar</button>
           </div>
         </dialog>
       )}

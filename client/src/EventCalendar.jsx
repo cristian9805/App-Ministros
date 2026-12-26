@@ -1,6 +1,7 @@
 // Calendario del equipo. El coordinador crea y edita eventos. Todos pueden copiarlos a su calendario.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { highlightedEvents, isPastEvent } from '../../shared/event-schedule.js'
 import { createCalendarEvent, deleteCalendarEvent, getCalendar, updateCalendarEvent } from './api.js'
 import { detectCalendarPlatform, googleCalendarUrl, openCalendarFile } from './calendar-export.js'
 import { photoFileAccept, prepareEventCover } from './image-thumbnail.js'
@@ -14,6 +15,7 @@ const reminderOptions = new Map([[15, '15 minutos antes'], [30, '30 minutos ante
 const eventDate = new Intl.DateTimeFormat('es-CR', {
   dateStyle: 'long', timeStyle: 'short', timeZone: 'America/Costa_Rica',
 })
+const highlightLabels = { current: 'En curso', next: 'Próximo evento' }
 const calendarPlatform = detectCalendarPlatform(globalThis.navigator)
 
 function searchable(text) {
@@ -164,7 +166,9 @@ function CalendarAction({ event, reminderLabels }) {
   )
 }
 
-function EventCard({ event, featured = false, onEdit, accent }) {
+// highlight es current para un evento en curso, next para el próximo y undefined para los demás.
+function EventCard({ event, highlight, onEdit, accent }) {
+  const featured = Boolean(highlight)
   const reminderLabels = event.reminderMinutes.map((minutes) => reminderOptions.get(minutes)).join(', ')
   return (
     <li className={featured ? 'panel event-card event-card-featured' : 'panel event-card'} style={{ '--event-accent': accent }}>
@@ -173,7 +177,7 @@ function EventCard({ event, featured = false, onEdit, accent }) {
           loading={featured ? 'eager' : 'lazy'} fetchPriority={featured ? 'high' : undefined} decoding="async" />
       )}
       <div className="event-card-content">
-        {featured && <p className="event-feature-label">Próximo evento</p>}
+        {featured && <p className="event-feature-label">{highlightLabels[highlight]}</p>}
         <div className="event-card-title">
           <h2>{event.name}</h2>
           {onEdit && <IconButton icon="edit" label={'Editar ' + event.name} onClick={() => onEdit(event)} />}
@@ -254,9 +258,11 @@ export default function EventCalendar({ canManage = false, version, onSessionCha
     }
   }
 
-  const upcoming = shown?.filter((event) => event.startsAt >= now)
-  const past = shown?.filter((event) => event.startsAt < now).reverse()
-  const hasUpcoming = events?.some((event) => event.startsAt >= now)
+  const upcoming = shown?.filter((event) => !isPastEvent(event, now))
+  const past = shown?.filter((event) => isPastEvent(event, now)).reverse()
+  const hasUpcoming = events?.some((event) => !isPastEvent(event, now))
+  // Se calcula con el calendario completo para que una búsqueda no cambie cuál es el próximo evento.
+  const highlighted = highlightedEvents(ordered ?? [], now)
 
   return (
     <section className="event-calendar" aria-labelledby="calendar-title">
@@ -275,8 +281,8 @@ export default function EventCalendar({ canManage = false, version, onSessionCha
         <>
           {upcoming.length > 0 ? (
             <ul className="event-list" aria-label="Próximos eventos">
-              {upcoming.map((event, index) => (
-                <EventCard key={event.id} event={event} featured={index === 0} onEdit={canManage ? setEditor : undefined}
+              {upcoming.map((event) => (
+                <EventCard key={event.id} event={event} highlight={highlighted.get(event.id)} onEdit={canManage ? setEditor : undefined}
                   accent={accents.get(event.id)} />
               ))}
             </ul>

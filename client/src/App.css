@@ -92,7 +92,7 @@
 .layout { padding: 1.3rem 0 3.5rem; }
 .page-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; }
 .page-heading h1 { font-size: clamp(1.7rem, 6vw, 2.5rem); line-height: 1.15; overflow-wrap: anywhere; }
-.page-heading-actions { display: flex; align-items: center; justify-content: flex-end; }
+.page-heading-actions { display: flex; align-items: center; justify-content: flex-end; gap: .5rem; }
 .layout > .page-heading { margin-bottom: 1rem; }
 /* Canciones y Eventos dejan a la vista el título y sus botones. La cuenta regresiva, si está activa, queda encima. */
 .pinned-heading {
@@ -357,6 +357,35 @@ body:has(.expandable-sheet:fullscreen, .song-sheet-expanded) .song-countdown-glo
   color: inherit;
   font: inherit;
 }
+.highlight-settings { grid-column: 1 / -1; display: grid; gap: .65rem; max-width: 30rem; }
+.highlight-settings .view-switch-icons { grid-auto-columns: 6rem; }
+.highlight-settings .view-switch-icons::after { width: 6rem; }
+.highlight-field { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) 3rem; align-items: center; gap: .7rem; min-height: 44px; }
+.highlight-field :is(input, select) { width: 100%; min-height: 44px; margin: 0; accent-color: var(--accent); }
+.highlight-field :is(input[type="color"], select) {
+  padding: .3rem .45rem;
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+  background: var(--surface-raised);
+  color: inherit;
+  font: inherit;
+}
+.highlight-field output { color: var(--muted); font-variant-numeric: tabular-nums; text-align: end; }
+/* La muestra usa los colores de la hoja en el tema que se edita, aunque la app esté en el otro. */
+.highlight-sample {
+  --sample-chord: #a6d5ff;
+  overflow: hidden;
+  padding: .7rem .8rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #1b1e22;
+  color: #eff1f4;
+  font: 700 1rem / 1.28 "Courier New", monospace;
+  white-space: pre;
+}
+.highlight-sample[data-sample="light"] { --sample-chord: #0044cc; background: #e6ebf2; color: #141619; }
+.highlight-sample b { color: var(--sample-chord); }
+.highlight-actions { display: flex; align-items: center; gap: .55rem; }
 .members-list > summary { display: flex; align-items: center; gap: .45rem; min-height: 44px; cursor: pointer; }
 .members-list > summary::-webkit-details-marker { display: none; }
 .members-list > summary::after {
@@ -471,7 +500,7 @@ body:has(.member-editor-dialog[open]) { overflow: hidden; }
   .quick-nav button:not([aria-current]):hover { background: var(--surface-hover); color: var(--accent); }
 }
 .quick-nav-chat-icon { position: relative; display: inline-grid; }
-.quick-nav-unread, .setlist-filter-count {
+.quick-nav-unread {
   position: absolute;
   display: grid;
   place-items: center;
@@ -524,6 +553,8 @@ body:has(.member-editor-dialog[open]) { overflow: hidden; }
 .song-external-link-youtube .youtube-mark { fill: #f03; }
 .song-external-link-youtube .youtube-play { fill: #fff; }
 .sheet-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .75rem; }
+.pad-badge { gap: .35rem; white-space: nowrap; }
+.pad-badge svg { width: 1.1rem; height: 1.1rem; color: var(--gold); }
 .sheet-reconnecting:empty { position: absolute; }
 .sheet-reconnecting {
   flex-basis: 100%;
@@ -846,11 +877,36 @@ body:has(.member-editor-dialog[open]) { overflow: hidden; }
   font-weight: 750;
 }
 .view-switch-option[aria-pressed="true"], .view-switch-option:hover { color: var(--accent); }
-.setlist-filter-count {
-  inset: 0 .3rem auto auto;
-  background: var(--accent);
-  color: var(--on-accent);
+/* Canciones muestra sus listas con íconos en una sola barra. El coordinador tiene una más que los músicos. */
+.view-switch-icons {
+  grid-template-columns: none;
+  grid-auto-columns: 5.25rem;
+  grid-auto-flow: column;
+  width: fit-content;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--background);
+  /* El contorno separa la barra del fondo, con el título fijo o sin él. */
+  box-shadow: inset 0 0 0 1px var(--border);
 }
+.view-switch-icons::after {
+  inset: 3px auto 3px 3px;
+  width: 5.25rem;
+  height: auto;
+  border-radius: 9px;
+  background: var(--surface-hover);
+}
+:root[data-theme="light"] .view-switch-icons::after { background: var(--surface); }
+.view-switch-icons[data-tertiary="true"]::after { translate: 200% 0; }
+.view-switch-icons .view-switch-option {
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .4rem;
+  padding: 0;
+}
+.setlist-filter-count { font-size: .8rem; font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: no-preference) {
   .view-switch::after {
     transition: translate 300ms cubic-bezier(.22, .75, .25, 1);
@@ -858,6 +914,7 @@ body:has(.member-editor-dialog[open]) { overflow: hidden; }
   }
   /* Otro nombre reinicia el estiramiento al cambiar de lado. */
   .view-switch[data-secondary="true"]::after { animation-name: view-switch-stretch-secondary; }
+  .view-switch.view-switch-icons::after { animation: none; }
   .view-switch-option { transition: color 200ms ease; }
 }
 @keyframes view-switch-stretch { 40% { scale: 1.35 1; } 78% { scale: .94 1; } }
@@ -865,6 +922,13 @@ body:has(.member-editor-dialog[open]) { overflow: hidden; }
 .setlist-song-search { display: grid; gap: .5rem; }
 .setlist-search-row { display: flex; align-items: center; gap: .5rem; }
 .setlist-search-row input { flex: 1; min-width: 0; }
+/* La lupa aparece cuando el campo de búsqueda de la lista ya no está a la vista. */
+.pinned-heading:not([data-pinned]) .pinned-search-toggle[aria-expanded="false"] { display: none; }
+/* El campo ocupa el lugar del título para no hacer más alta la barra fija. */
+.page-heading:has(.pinned-search) h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.page-heading-actions:has(.pinned-search) { flex: 1; min-width: 0; }
+.pinned-search { flex: 1 1 8rem; min-width: 0; max-width: 22rem; margin-inline-end: auto; }
+.pinned-search input::-webkit-search-cancel-button { display: none; }
 .setlist-order { position: relative; }
 .setlist-order select {
   position: absolute;
@@ -906,8 +970,25 @@ body:has(.member-editor-dialog[open]) { overflow: hidden; }
   padding: .65rem .75rem;
   border-radius: 12px;
   background: var(--surface);
-  transform: translateY(var(--setlist-offset, 0px));
+  transform: translate(calc(-1 * var(--setlist-swipe, 0px)), var(--setlist-offset, 0px));
 }
+/* La acción ocupa el espacio que deja la tarjeta. El recorte evita que ensanche la página durante la animación
+   y el margen conserva las sombras. */
+.setlist-list:has(> [data-swiped]) { margin-inline: -12px; padding-inline: 12px; overflow-x: clip; }
+.button.setlist-swipe-action {
+  position: absolute;
+  inset: 0 auto 0 calc(100% + 8px);
+  width: max(0px, calc(var(--setlist-swipe, 0px) - 8px));
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 12px;
+}
+.setlist-today-mark { display: inline-flex; color: var(--gold); }
+.setlist-today-mark svg { width: 18px; height: 18px; }
+.setlist-actions-heading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.setlist-actions-heading h2 { min-width: 0; }
 .setlist-selected { background: var(--surface-selected); }
 .setlist-reordering .setlist-dragging { z-index: 1; box-shadow: 0 5px 18px #0008; }
 .setlist-song { flex: 1 1 6rem; gap: .3rem; overflow-wrap: anywhere; }
@@ -935,12 +1016,13 @@ body:has(.member-editor-dialog[open]) { overflow: hidden; }
 .setlist-song-manage + .setlist-actions { justify-items: end; }
 .saved-song-actions { display: flex; gap: .5rem; margin-inline-start: auto; }
 .setlist-controls { position: relative; z-index: 1; display: flex; gap: .15rem; }
+.setlist-song-manage + .setlist-actions .button { touch-action: pan-y; }
 .setlist-projection-status { white-space: nowrap; }
 .remove-dialog.setlist-actions-dialog { width: min(18rem, calc(100% - 2rem)); padding: .75rem; overflow-wrap: anywhere; }
 .setlist-song-actions { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .5rem; margin-top: .65rem; }
 .setlist-song-actions .button { padding-inline: .65rem; }
 .setlist-timed-action { grid-column: 1 / -1; }
-.setlist-grip { touch-action: none; user-select: none; }
+.setlist-song-manage + .setlist-actions .setlist-grip { touch-action: none; user-select: none; }
 .setlist-grip:enabled { cursor: grab; }
 .setlist-dragging .setlist-grip:enabled { cursor: grabbing; }
 /* La vista rápida crece desde su tarjeta. Abre a lo alto para que la letra no la cambie de tamaño al llegar. */
@@ -1200,6 +1282,56 @@ body:has(.song-fullscreen-dialog[open]) { overflow: hidden; }
   -webkit-text-stroke: .025em currentColor;
 }
 :root[data-theme="light"] :is(.aligned-chord, .chord-alignment-note) { color: #0044cc; }
+/* Partes y repeticiones, que no se cantan. No llevan relleno para que las columnas sigan alineadas. */
+.song-cue {
+  border-radius: .2em;
+  background: color-mix(in srgb, var(--gold) 16%, transparent);
+  color: var(--gold);
+  -webkit-text-stroke: .025em currentColor;
+}
+/* Botones de partes. La franja comparte la posición fija de los puntos del popurrí. */
+.song-parts-nav { width: auto; margin-top: .4rem; padding-block: 2px; gap: .35rem; background: color-mix(in srgb, var(--surface) 94%, transparent); }
+.song-parts-list { position: relative; display: flex; flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+.song-parts-songs { flex-shrink: 0; max-width: 50%; }
+.song-parts-songs:not(:last-child) { padding-inline-end: .3rem; border-inline-end: 1px solid var(--border); }
+/* El área de toque es más alta que el botón que se ve. */
+:is(.song-parts-song, .song-parts-button) {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: 36px;
+  height: 40px;
+  padding: 0 .16rem;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: .78rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+:is(.song-parts-song, .song-parts-button) span {
+  display: grid;
+  place-items: center;
+  height: 28px;
+  padding-inline: .6rem;
+  border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent);
+  border-radius: 999px;
+}
+.song-parts-song span { width: 28px; padding: 0; border-color: var(--medley-color); }
+.song-parts-song[aria-pressed="true"] span { background: var(--medley-color); color: #fff; box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--medley-color); }
+.song-parts-button[aria-pressed="true"] span { border-color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold); }
+.song-parts-button[data-here] span { border-color: var(--gold); background: var(--gold); color: var(--background); }
+:is(.song-parts-song, .song-parts-button):focus-visible { outline: 2px solid var(--gold); outline-offset: -3px; border-radius: .5rem; }
+.song-part { width: max-content; min-width: 100%; scroll-margin-block-start: calc(44px + .6rem); }
+.song-parts-nav ~ .aligned-sheet .medley-heading { scroll-margin-block-start: calc(44px + .6rem); }
+.expandable-sheet:is(:fullscreen, .song-sheet-expanded) :is(.song-part, .song-parts-nav ~ .aligned-sheet .medley-heading) { scroll-margin-block-start: .35rem; }
+/* El parpadeo de song-highlight.js cubre cada renglón de la primera a la última letra. */
+.song-line { border-radius: .2em; }
+.song-part-mark { position: relative; padding: 0; border: 0; font: inherit; line-height: inherit; white-space: inherit; text-align: start; cursor: pointer; }
+.medley-heading .song-part-mark { width: 100%; background: transparent; color: inherit; overflow-wrap: anywhere; }
+.song-cue.song-part-mark { vertical-align: baseline; }
+.song-cue.song-part-mark::after { content: ''; position: absolute; inset: -.5em -.6em; }
 button.aligned-chord {
   padding: 0;
   border: 0;
@@ -1245,6 +1377,8 @@ button.aligned-chord:is(:hover, :focus-visible) { text-decoration: underline; }
   .back-to-top { transform-origin: bottom; animation: back-to-top-enter 340ms ease-out; }
   .choice-grid-dialog[open] { animation: stretch-enter 320ms ease-out; }
   .choice-grid-dialog[open]::backdrop { animation: dialog-scrim-enter 200ms ease-out; }
+  .setlist-entry[data-swiped="resting"] { transition: transform 220ms cubic-bezier(.22, .75, .25, 1); }
+  .setlist-entry[data-swiped="resting"] .setlist-swipe-action { transition: width 220ms cubic-bezier(.22, .75, .25, 1); }
   .setlist-reordering .setlist-entry:not(.setlist-dragging) {
     transition: transform 185ms cubic-bezier(.22, .7, .25, 1);
   }

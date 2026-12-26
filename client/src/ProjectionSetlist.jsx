@@ -4,10 +4,10 @@ import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import IconButton, { Icon } from './IconButton.jsx'
 import { isDialogBackdropClick } from './motion.js'
 import { formatSongKey } from './song-key.js'
-import { filterSongIds, songSearchTerms } from './song-search.js'
+import { availableSongKeys, filterSongIds, songSearchTerms } from './song-search.js'
 import './ProjectionSetlist.css'
 
-export default function ProjectionSetlist({ songIds, repertoire, activeSongId, disabled, reconnecting, onSelect, countdownSeconds }) {
+export default function ProjectionSetlist({ songIds, todayIds, repertoire, activeSongId, disabled, reconnecting, onSelect, countdownSeconds }) {
   const id = useId()
   const dialog = useRef(null)
   const pointerStart = useRef(null)
@@ -18,11 +18,18 @@ export default function ProjectionSetlist({ songIds, repertoire, activeSongId, d
   const timedButton = useRef(null)
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
+  const [showKeys, setShowKeys] = useState(false)
+  const [keyFilter, setKeyFilter] = useState('')
+  // null muestra el repertorio de hoy si tiene canciones. Después se respeta lo que elija el coordinador.
+  const [todayChoice, setTodayChoice] = useState(null)
   const [error, setError] = useState(false)
   const [actionSongId, setActionSongId] = useState(null)
   const songsById = useMemo(() => new Map(repertoire.map((song) => [song.id, song])), [repertoire])
   const availableIds = songIds.filter((songId) => songsById.has(songId))
-  const visibleIds = open ? filterSongIds(availableIds, songsById, songSearchTerms(query)) : []
+  const showToday = todayChoice ?? todayIds.length > 0
+  const listIds = showToday ? todayIds.filter((songId) => songsById.has(songId)) : availableIds
+  const songKeys = open ? availableSongKeys(listIds, songsById, keyFilter) : []
+  const visibleIds = open ? filterSongIds(listIds, songsById, songSearchTerms(query), keyFilter) : []
 
   useLayoutEffect(() => {
     const panel = dialog.current
@@ -39,6 +46,8 @@ export default function ProjectionSetlist({ songIds, repertoire, activeSongId, d
 
   function reveal() {
     setQuery('')
+    setKeyFilter('')
+    setShowKeys(false)
     setError(false)
     setActionSongId(null)
     actionTrigger.current = null
@@ -128,12 +137,26 @@ export default function ProjectionSetlist({ songIds, repertoire, activeSongId, d
         }}>
         {open && <>
           <div className="panel-header">
-            <h2 id={`${id}-title`}>Canciones del servicio</h2>
+            <h2 id={`${id}-title`}>{showToday ? 'Repertorio de hoy' : 'Todas las canciones'}</h2>
             <IconButton icon="close" label="Cerrar lista de canciones" onClick={() => setOpen(false)} />
           </div>
-          <div className="setlist-search">
-            <input type="search" aria-label="Buscar canción, cantante o agrupación" placeholder="Buscar canción o agrupación"
+          <div className="setlist-search setlist-search-row">
+            <input type="search" aria-label="Buscar canción, cantante o agrupación" placeholder="Canción o artista"
               value={query} onChange={(event) => setQuery(event.target.value)} />
+            <IconButton icon="today" label="Ver solo el repertorio de hoy" className={showToday ? 'button-main' : 'button-quiet'}
+              aria-pressed={showToday} onClick={() => {
+                setTodayChoice(!showToday)
+                setActionSongId(null)
+              }} />
+            <IconButton icon="filter" label={keyFilter ? `Filtrar por tonalidad, activa: ${keyFilter}` : 'Filtrar por tonalidad'}
+              className={keyFilter ? 'button-main' : 'button-quiet'} aria-expanded={showKeys} aria-controls={`${id}-keys`}
+              onClick={() => setShowKeys(!showKeys)} />
+          </div>
+          <div id={`${id}-keys`} className="projection-keys" role="group" aria-label="Tonalidad" hidden={!showKeys || !songKeys.length}>
+            {songKeys.map((key) => (
+              <button type="button" key={key} className={`button ${key === keyFilter ? 'button-main' : 'button-gold'}`}
+                aria-pressed={key === keyFilter} onClick={() => setKeyFilter(key === keyFilter ? '' : key)}>{key}</button>
+            ))}
           </div>
           {reconnecting && <p className="meta" role="status">Sin conexión. Reconectando.</p>}
           {error && <p className="error" role="alert">No se pudo proyectar la canción. Inténtalo de nuevo.</p>}
@@ -148,7 +171,7 @@ export default function ProjectionSetlist({ songIds, repertoire, activeSongId, d
             </div>
           )}
           {visibleIds.length ? (
-            <ol className="setlist-list projection-setlist-songs" aria-label="Lista del servicio" hidden={Boolean(actionSongId)}>
+            <ol className="setlist-list projection-setlist-songs" aria-label={showToday ? 'Repertorio de hoy' : 'Lista del servicio'} hidden={Boolean(actionSongId)}>
               {visibleIds.map((songId) => {
                 const { title, artist, tone, mode } = songsById.get(songId)
                 const selected = songId === activeSongId
@@ -184,7 +207,8 @@ export default function ProjectionSetlist({ songIds, repertoire, activeSongId, d
                 )
               })}
             </ol>
-          ) : !actionSongId && <p className="setlist-empty" role="status">{availableIds.length ? 'No hay canciones que coincidan.' : 'La lista del servicio está vacía.'}</p>}
+          ) : !actionSongId && <p className="setlist-empty" role="status">{listIds.length ? 'No hay canciones que coincidan.'
+            : showToday ? 'Agrega canciones desde Canciones: deslízalas hacia la izquierda.' : 'La lista del servicio está vacía.'}</p>}
         </>}
       </dialog>
     </>

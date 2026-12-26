@@ -54,6 +54,8 @@
   overscroll-behavior: contain;
 }
 .projection-setlist-songs[hidden] { display: none; }
+.projection-keys:not([hidden]) { display: flex; flex-wrap: wrap; gap: .4rem; }
+.projection-keys .button { min-width: 48px; min-height: 40px; padding: .3rem .6rem; }
 .projection-song-actions { display: grid; gap: .55rem; overflow-wrap: anywhere; }
 .button.projection-setlist-song {
   display: flex;

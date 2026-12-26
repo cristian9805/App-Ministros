@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { eventInProgressMs, highlightedEvents, isPastEvent } from '../../shared/event-schedule.js';
+import { songPad, writtenPad } from '../../shared/song-pad.js';
 import { musicalPositions, usesPianoForChords } from '../../shared/musical-positions.js';
 import { runInNewContext } from 'node:vm';
 import { findGuitarChord, findGuitarChordRoot, guitarChordRoots, guitarChords, searchGuitarChords } from '../../client/src/guitar-chords.js';
@@ -8,7 +10,114 @@ import { openLiveConnection } from '../../client/src/live-connection.js';
 import { mergeLiveSnapshot } from '../../client/src/live-snapshot.js';
 import { isBlackPianoKey, pianoChordNotes } from '../../client/src/piano-chords.js';
 import { formatSongKey, toSharpTone } from '../../client/src/song-key.js';
-import { filterSongIds, songOrders, songSearchTerms, sortSongIds } from '../../client/src/song-search.js';
+import { readYoutubeVideo, youtubePlayerUrl } from '../../client/src/youtube-video.js';
+import { markSongCues, trimSongLine } from '../../client/src/song-cues.js';
+import { defaultSongHighlight, parseSongHighlight, readSongHighlight } from '../../shared/song-highlight.js';
+import { findSongSections, readSectionName } from '../../client/src/song-sections.js';
+import { alignedHeader, arrangeSong, parseAlignedChart } from '../src/chords.js';
+import { availableSongKeys, filterSongIds, songOrders, songSearchTerms, sortSongIds } from '../../client/src/song-search.js';
+
+// Encierra entre « » lo que la app resalta en cada renglón.
+function markedLines(...lines) {
+  const { layout } = arrangeSong({ id: 'a', title: 'A', tone: 'C', mode: 'major', source: alignedHeader + lines.join('\n') });
+  return layout.map((row) => markSongCues(row).map(({ text, cue }) => cue ? `«${text}»` : text).join(''));
+}
+
+test('marks song parts and repetitions without changing the text', () => {
+  const cases = [
+    '«[Coro 1]»', '«[Segunda Parte]»', '«[Coro]» «x3»', '«[Sube tono A]»', '«CORO X2»', '«PRE - CORO:»', '«Verso 1»', '«(solo)»',
+    '«1 Solo guitarra»', '«Coro:» Santo, santo', '«Tono: A»', 'Que el cielo se una a la tierra «//x2»', 'Clame, me oíste ...«// 2x»',
+    '«//»Fuego (Fuego)', 'Tuyo el dominio, amén «//»', 'Llena la tierra «(X2)»', 'Me hizo libre «(x2 + x2 acapella)»', 'Santo «bis»',
+    '«INTRO:» F C G Am7', '( C# D# Fm Cm) «Instrumental»', 'Em7 C D Bm7 «segunda vuelta»', '(F C Dm A)«X2»', '«[Intro]» G G/B Em',
+  ];
+  assert.deepEqual(markedLines(...cases.map((line) => line.replace(/[«»]/gu, ''))), cases);
+});
+
+test('keeps lyrics, chords and medley titles out of the song cues', () => {
+  const lyrics = ['Solo quiero verte sonreír', 'Me gozaré en Jehová (¡gózate!)', 'Todos los versos que conseguí cantar', 'Setenta veces 7',
+    'G/B Am C/E', '( C G/B F )', '1 [A-A-E-G, C-D E G]', 'Santo        final', 'https://ejemplo.com/a'];
+  assert.deepEqual(markedLines(...lyrics), lyrics);
+  const { layout } = arrangeSong({ id: 'a', title: 'A', tone: 'C', mode: 'major', source: alignedHeader + '[Cancion 1]: Coro' });
+  assert.deepEqual(layout[0].songPart, { number: '1', title: 'Coro' });
+});
+
+test('trims the highlighted line without losing the gaps between words or the position of its pieces', () => {
+  const line = trimSongLine([{ text: '   ' }, { text: 'G', chord: true }, { text: '    ' }, { text: 'D ', chord: true }, { text: '  ' }]);
+  assert.equal(line.indent, '   ');
+  assert.deepEqual(line.parts.map(({ text }) => text), ['', 'G', '    ', 'D', '']);
+  assert.deepEqual(trimSongLine([{ text: '  Santo,  santo ' }]), { indent: '  ', parts: [{ text: 'Santo,  santo' }] });
+  assert.deepEqual(trimSongLine([]), { indent: '', parts: [] });
+  assert.ok(trimSongLine([{ text: '   ' }]).parts.every(({ text }) => !text));
+});
+
+test('reads the highlight of both themes and rejects unknown values', () => {
+  assert.deepEqual(readSongHighlight(defaultSongHighlight), defaultSongHighlight);
+  const { dark, light } = defaultSongHighlight;
+  assert.deepEqual(readSongHighlight({ dark: { ...dark, color: '#ABCDEF', extra: 1 }, light, extra: 1 }), { dark: { ...dark, color: '#abcdef' }, light });
+  for (const invalid of [{ color: 'red' }, { color: '#fff' }, { intensity: 5 }, { intensity: 25.5 }, { blinks: 0 }, { blinks: 7 },
+    { blinks: '3' }, { speed: 'toString' }, { speed: undefined }]) {
+    assert.equal(readSongHighlight({ dark, light: { ...light, ...invalid } }), null);
+  }
+  for (const invalid of [null, undefined, {}, { dark }]) assert.equal(readSongHighlight(invalid), null);
+  for (const invalid of [undefined, null, '', '{', '[]']) assert.equal(parseSongHighlight(invalid), null);
+});
+
+test('splits a song and a medley into the parts shown as buttons', () => {
+  const blocks = (lines) => {
+    const { layout, mobileLayout } = arrangeSong({ id: 'a', title: 'A', tone: 'C', mode: 'major', source: alignedHeader + lines.join('\n') });
+    return findSongSections(mobileLayout ?? layout).map(({ row, end, song, title, name, label }) => [row, end, song, title ?? label, name]);
+  };
+  assert.deepEqual(blocks(['Tono: C', '[Primera Parte]', 'Santo', '', 'Digno', '', '[Coro] x3', 'Gloria //x2', '', '[Coro]', 'Gloria', '']), [
+    [1, 5, 0, '1ª parte', 'Primera Parte'], [6, 8, 0, 'Coro', 'Coro'], [9, 11, 0, 'Coro', 'Coro, vez 2'],
+  ]);
+  assert.deepEqual(blocks(['[Cancion 1:] Fuego', '[Coro]', 'Fuego', '', '[Cancion 2:] Coro celestial', 'Letra', '[Coro]', 'Gozo']), [
+    [0, 1, 0, 'Fuego', undefined], [1, 3, 0, 'Coro', 'Coro'],
+    [4, 5, 1, 'Coro celestial', undefined], [6, 8, 1, 'Coro', 'Coro'],
+  ]);
+  // La letra que sigue a una introducción no es parte de ella.
+  assert.deepEqual(blocks(['[Intro] G  C  D', '', 'Santo', '', '[Solo]', '', 'G  C', 'D  G', '', 'Digno']), [
+    [0, 1, 0, 'Intro', 'Intro'], [4, 8, 0, 'Solo', 'Solo'],
+  ]);
+  assert.deepEqual(blocks(['Santo, santo', '//x2', '[Sube tono A]']), []);
+});
+
+test('names a part without its repetitions and ignores other cues', () => {
+  for (const [text, expected] of [['CORO X2', 'Coro'], ['PRE - CORO:', 'Pre-Coro'], ['1 Solo guitarra', 'Solo 1'], ['[Puente 2]', 'Puente 2'],
+    ['//1x Intro', 'Intro'], ['Intro (2X)', 'Intro'], ['//Intermedio//', 'Intermedio'], ['Solo de Guitarra 2:', 'Solo 2'],
+    ['CORO TONO ARRIBA', 'Coro'], ['[Estribillo]', 'Coro']]) {
+    const { name, number } = readSectionName(text);
+    assert.equal(name + (number ? ' ' + number : ''), expected, text);
+  }
+  for (const text of ['//x2', '[Sube tono A]', 'Tono: A', 'segunda vuelta', '(Figura del teclado antes del coro:', '(2 veces)']) {
+    assert.equal(readSectionName(text), null, text);
+  }
+});
+
+test('lists the keys of a song list and keeps the selected one', () => {
+  const songs = new Map([['a', { tone: 'G', mode: 'major' }], ['b', { tone: 'Bb', mode: 'minor' }], ['c', { tone: 'G', mode: 'major' }]]);
+  assert.deepEqual(availableSongKeys(['a', 'b', 'c'], songs), ['A#m', 'G']);
+  assert.deepEqual(availableSongKeys(['a'], songs, 'D'), ['D', 'G']);
+  assert.deepEqual(availableSongKeys([], songs), []);
+});
+
+test('reads the video of a YouTube link and leaves other links alone', () => {
+  const id = 'dQw4w9WgXcQ';
+  for (const link of [`https://youtu.be/${id}?si=abc`, `https://www.youtube.com/watch?v=${id}&list=RD1`, `https://m.youtube.com/watch?v=${id}`,
+    `https://music.youtube.com/watch?v=${id}`, `https://youtube.com/shorts/${id}`, `https://www.youtube.com/live/${id}`]) {
+    assert.deepEqual(readYoutubeVideo(link), { id, start: 0 }, link);
+  }
+  for (const [time, start] of [['90', 90], ['90s', 90], ['1h2m3s', 3723], ['2m', 120], ['x', 0]]) {
+    assert.equal(readYoutubeVideo(`https://youtu.be/${id}?t=${time}`).start, start);
+  }
+  for (const link of ['', 'https://open.spotify.com/track/1', 'https://www.youtube.com/@canal', 'https://www.youtube.com/playlist?list=PL1',
+    'https://youtu.be/corto', `https://youtube.com.example.org/watch?v=${id}`]) {
+    assert.equal(readYoutubeVideo(link), null, link);
+  }
+  const player = new URL(youtubePlayerUrl(id, { start: 12.7, autoplay: true, origin: 'https://ministros.example.test' }));
+  assert.equal(player.pathname, `/embed/${id}`);
+  assert.equal(player.searchParams.get('start'), '12');
+  assert.equal(player.searchParams.get('playsinline'), '1');
+});
 
 test('guitar diagrams play the advertised notes in standard tuning', () => {
   const tuning = [40, 45, 50, 55, 59, 64];
@@ -20,7 +129,7 @@ test('guitar diagrams play the advertised notes in standard tuning', () => {
     5: [0, 7], 6: [0, 4, 7, 9], m6: [0, 3, 7, 9], 'm(maj7)': [0, 3, 7, 11], madd9: [0, 2, 3, 7],
     add11: [0, 4, 5, 7], 9: [0, 2, 4, 7, 10], maj9: [0, 2, 4, 7, 11], m9: [0, 2, 3, 7, 10],
     // La digitación de m11 omite la novena y la de 13 omite la onceava.
-    m11: [0, 3, 5, 7, 10], 13: [0, 2, 4, 7, 9, 10], '7sus4': [0, 5, 7, 10],
+    m11: [0, 3, 5, 7, 10], 13: [0, 2, 4, 7, 9, 10], '7sus4': [0, 5, 7, 10], '9sus4': [0, 2, 5, 7, 10],
     '7b5': [0, 4, 6, 10], '7#5': [0, 4, 8, 10], '7b9': [0, 1, 4, 7, 10], '7#9': [0, 3, 4, 7, 10],
   };
   for (const { symbol, positions } of guitarChords) {
@@ -96,6 +205,55 @@ test('song symbols open the matching library chord without falling back to anoth
   assert.equal(findGuitarChord('B#'), findGuitarChord('C'));
   assert.equal(findGuitarChord('Cmaj11'), undefined);
   assert.equal(findGuitarChord('N.C.'), undefined);
+});
+
+test('opens chords with a bass on the second, the seventh or the dominant third for every root', () => {
+  const notes = guitarChordRoots.map(({ symbol }) => symbol);
+  for (const [index, root] of notes.entries()) {
+    for (const [quality, interval] of [['', 2], ['', 10], ['7', 4]]) {
+      const symbol = `${root}${quality}/${notes[(index + interval) % 12]}`;
+      assert.equal(findGuitarChord(symbol)?.symbol, symbol);
+      assert.equal(pianoChordNotes(findGuitarChord(symbol))[0].bass, true, symbol);
+    }
+  }
+  const firstShape = (symbol) => findGuitarChord(symbol).positions[0].map(({ fret }) => fret ?? 'x').join('');
+  assert.deepEqual(['G/A', 'C/D', 'D/C', 'D7/F#'].map(firstShape), ['x05433', 'xx0010', 'x30232', '200212']);
+  assert.equal(findGuitarChord('B♭/C').symbol, 'A#/C');
+});
+
+test('reads a bare fourth and extensions in parentheses as the existing chord', () => {
+  const spellings = {
+    D4: 'Dsus4', 'A7(9)': 'A9', 'A7(b9)': 'A7b9', 'A7(♭9)': 'A7b9', 'A7(9-)': 'A7b9', 'A7(#9)': 'A7#9', 'A7(#5)': 'A7#5',
+    'A7(b5)': 'A7b5', 'A7(13)': 'A13', 'A7(4)': 'A7sus4', 'Bm7(b5)': 'Bm7b5', 'Am7(9)': 'Am9', 'Am7(11)': 'Am11',
+    'C7M(9)': 'Cmaj9', 'C(9)': 'Cadd9', 'Cm(add9)': 'Cmadd9', 'Bb4': 'A#sus4', 'Cm(maj7)': 'Cm(maj7)',
+  };
+  for (const [written, symbol] of Object.entries(spellings)) assert.equal(findGuitarChord(written)?.symbol, symbol, written);
+  assert.equal(findGuitarChord('E7(4/9)').symbol, 'E9sus4');
+  assert.equal(findGuitarChord('B♭7/9').symbol, 'A#9');
+  assert.equal(findGuitarChord('C7(b13)'), undefined);
+});
+
+test('reads the new chord spellings in a sheet without taking them for lyrics', () => {
+  const symbols = ['G/A', 'C/D', 'D/C', 'D7/F#', 'D4', 'A7(9)', 'Bm7(b5)'];
+  const chart = JSON.stringify(parseAlignedChart(alignedHeader + symbols.join('   ') + '\nCanta alegre mi alma al Señor'));
+  for (const symbol of symbols) assert.ok(chart.includes(`"${symbol}"`), symbol);
+});
+
+test('keeps an event in progress for two hours and highlights the real next event', () => {
+  const now = Date.UTC(2026, 11, 27, 16);
+  const minute = 60_000;
+  const event = (id, minutes) => ({ id, startsAt: now + minutes * minute });
+  assert.equal(eventInProgressMs, 120 * minute);
+  assert.deepEqual([0, -1, -119, -120, -121, 1].map((minutes) => isPastEvent(event('a', minutes), now)),
+    [false, false, false, true, true, false]);
+
+  const highlighted = (...events) => Object.fromEntries(highlightedEvents(events, now));
+  assert.deepEqual(highlighted(event('past', -120), event('next', 5), event('later', 60)), { next: 'next' });
+  assert.deepEqual(highlighted(event('current', 0), event('next', 60), event('later', 90)), { current: 'current', next: 'next' });
+  // Otro evento que empieza dentro de las dos horas también queda en curso.
+  assert.deepEqual(highlighted(event('first', -100), event('second', -10), event('next', 300)),
+    { first: 'current', second: 'current', next: 'next' });
+  assert.deepEqual(highlighted(event('past', -300)), {});
 });
 
 test('defaults chords to piano for keyboard players and guitar for everyone else', () => {
@@ -291,6 +449,25 @@ test('selects the sharp equivalent for saved flats and preserves the song mode i
   assert.deepEqual(['Db', 'Eb', 'Gb', 'Ab', 'Bb'].map(toSharpTone), ['C#', 'D#', 'F#', 'G#', 'A#']);
   assert.equal(formatSongKey('Bb', 'minor'), 'A#m');
   assert.equal(formatSongKey('D', 'major'), 'D');
+});
+
+test('proposes a major pad, reads the one written in the sheet and moves it with the sounding key', () => {
+  assert.deepEqual(['PAD en G', 'Pad: Sol#', '[pad Am]', 'PAD EN Bb', 'pad de fondo en la'].map(writtenPad), ['G', 'G#', 'A', 'Bb', 'A']);
+  assert.deepEqual(['Padre en gloria', 'Pad', 'El pad en G suena', 'Padre'].map(writtenPad), ['', '', '', '']);
+  const song = { id: 'a', title: 'A', tone: 'G', mode: 'minor', source: alignedHeader + 'Gm   Cm\nCanta hoy' };
+  assert.equal(songPad(song), 'G');
+  assert.equal(arrangeSong(song).padLabel, 'G');
+  assert.equal(arrangeSong(song, 'A').padLabel, 'A');
+  // Con capo y el mismo tono, el pad no cambia aunque se toque otra forma.
+  assert.equal(arrangeSong(song, 'G', 3).padLabel, 'G');
+  const written = { ...song, tone: 'A', source: alignedHeader + 'PAD en F\nAm   F\nCanta hoy' };
+  const firstRow = (arranged) => arranged.layout[0].parts.map(({ text }) => text).join('');
+  assert.equal(arrangeSong(written).padLabel, 'F');
+  assert.equal(firstRow(arrangeSong(written)), 'PAD en F');
+  assert.equal(arrangeSong(written, 'B').padLabel, 'G');
+  assert.equal(firstRow(arrangeSong(written, 'B')), 'PAD en G');
+  assert.equal(arrangeSong({ ...written, pad: 'D' }).padLabel, 'D');
+  assert.equal(firstRow(arrangeSong({ ...written, tone: 'G', source: alignedHeader + 'PAD en Ab\nG   C\nCanta' })), 'PAD en Ab');
 });
 
 test('combines the song search with the saved key and preserves major and minor', () => {

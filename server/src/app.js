@@ -22,6 +22,8 @@ import { songCollections } from './song-sync.js';
 import { teamCollections } from './team-sync.js';
 import { dayMinutes, isChatLifetime } from '../../shared/chat-lifetime.js';
 import { maxCountdownSeconds, minCountdownSeconds } from '../../shared/projection-countdown.js';
+import { readSongHighlight } from '../../shared/song-highlight.js';
+import { songPad } from '../../shared/song-pad.js';
 
 // JSON puede ocupar hasta seis bytes por cada carácter de la letra. Se suma un margen para los demás datos.
 const songRequestLimit = sourceLimit * 6 + 4096;
@@ -172,12 +174,14 @@ function validateCalendarEvent({ name, location, date, time, reminderMinutes, co
   return { ...event, cover, coverType };
 }
 
-// Revisa una canción antes de verla, guardarla o sincronizarla. rescan vuelve a buscar los acordes en el texto
+// Revisa una canción antes de verla, guardarla o sincronizarla. rescan vuelve a buscar los acordes y unifica los nombres de sección
 // y preserveInline deja entre corchetes los que ya estaban así.
 function validateSong(data, { rescan = false, preserveInline = false } = {}) {
-  const { title, artist, tone, mode, capo, source: draft } = data ?? {};
+  const { title, artist, tone, mode, capo, pad, source: draft } = data ?? {};
   const externalUrl = validateSongLink(data?.externalUrl);
   if (capo !== undefined) validateCapo(capo);
+  // Vacío deja que el pad salga de la hoja o del tono.
+  if (pad !== undefined && pad !== '' && !isTone(pad)) throw new RequestError(422, 'Elige una nota válida para el pad de fondo.');
   if (artist !== undefined && (typeof artist !== 'string' || artist.length > 120 || /[\r\n]/u.test(artist))) {
     throw new RequestError(422, 'El artista o agrupación admite hasta 120 caracteres en una línea.');
   }
@@ -197,7 +201,7 @@ function validateSong(data, { rescan = false, preserveInline = false } = {}) {
       ? parseAlignedChart(source).some(({ text, notes }) => text.trim() || notes.length)
       : parseChart(source).length;
     if (!hasContent) throw new Error('Escribe la letra o agrega al menos un acorde.');
-    return { title: title.trim(), artist: artist?.trim(), externalUrl, tone, mode, capo, source, revision: data.revision };
+    return { title: title.trim(), artist: artist?.trim(), externalUrl, tone, mode, capo, pad, source, revision: data.revision };
   } catch (error) {
     throw new RequestError(422, error.message);
   }
@@ -221,6 +225,8 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   let pendingRegistrations = 0;
   // La canción proyectada ya transpuesta. Se reutiliza mientras no cambien el tono, el capo ni su contenido.
   let projectedChart;
+  // Parte que señaló el coordinador. Se pierde al reiniciar el servidor.
+  let currentPart;
   let countdownTimer;
   let chatCleanupTimer;
   // Sin una llave de Firebase, los datos se guardan solo en SQLite.
@@ -348,8 +354,12 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   // Estado del servicio con la canción transpuesta. Es el mismo para todos. stateEvent() lo adapta a cada persona.
   function snapshot() {
     const service = store.getActive();
-    const settings = { countdownSeconds: store.getCountdownSeconds(), chatLifetimeMinutes: chat.lifetimeMinutes() };
+    const settings = { countdownSeconds: store.getCountdownSeconds(), chatLifetimeMinutes: chat.lifetimeMinutes(),
+      songParts: store.getSongParts(), songHighlight: store.getSongHighlight() };
     const song = service?.songId ? repertoire.get(service.songId) : null;
+    // Otra canción, una edición o el interruptor apagado dejan sin efecto la parte señalada.
+    if (currentPart && (!settings.songParts || currentPart.serviceId !== service?.id || currentPart.songId !== song?.id ||
+        currentPart.revision !== song.revision)) currentPart = undefined;
     if (!song) {
       projectedChart = undefined;
       return { service, song: null, settings };
@@ -380,9 +390,10 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       const joined = active.joinedIds.includes(user.id);
       service = { id: active.id, joined, songId: joined ? active.songId : null, song: joined ? song : null };
     }
+    if (service?.song && currentPart) service.part = currentPart.mark;
     if (service && active.countdown) {
       const next = repertoire.get(active.countdown.songId);
-      service.countdown = next ? { ...active.countdown, title: next.title, tone: next.tone, mode: next.mode,
+      service.countdown = next ? { ...active.countdown, title: next.title, tone: next.tone, mode: next.mode, pad: songPad(next),
         remainingMs: Math.min(maxCountdownSeconds * 1000, Math.max(0, active.countdown.endsAt - Date.now())) } : undefined;
     }
     const state = { service, ...(catalog || user.isAdmin ? settings : {}), ...catalog };
@@ -427,10 +438,11 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     return `event: chat-history\ndata: ${chat.hiddenThrough(id)}\n\nevent: chat\ndata: ${chat.latestIncomingId(id)}\n\n${chatChangeNotice}`;
   }
 
-  // Lleva a los demás dispositivos a la parte del popurrí que tocó el coordinador. No se guarda: quien se conecta
-  // después no se desplaza. origin permite que el dispositivo que envió la orden ignore su propio aviso.
-  function publishSongPart(service, { songId, part, origin }) {
-    const message = `event: song-part\ndata: ${JSON.stringify({ songId, part, origin })}\n\n`;
+  // Lleva a los demás dispositivos a la parte que tocó el coordinador. origin permite que el dispositivo que envió
+  // la orden ignore su propio aviso. Un salto del popurrí ({ part }) no se guarda. Una parte señalada ({ row, id })
+  // queda en currentPart, para que quien se conecta después también vea dónde va el equipo.
+  function publishSongPart(service, jump) {
+    const message = `event: song-part\ndata: ${JSON.stringify(jump)}\n\n`;
     for (const [response, token] of connections) {
       const user = auth.getSession(token);
       if (user && (user.role === 'coordinator' || (service.joinedIds.includes(user.id) && canJoinService(service, user.id)))) {
@@ -485,7 +497,11 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
   }
 
   function coordinatorCatalog() {
-    return { repertoire: repertoire.list(), setlist: repertoire.getSetlist() };
+    const setlist = repertoire.getSetlist();
+    const { songIds, revision } = repertoire.getToday();
+    // Otra PC puede enviar el repertorio de hoy antes que la lista del servicio.
+    const today = { songIds: songIds.filter((id) => setlist.songIds.includes(id)), revision };
+    return { repertoire: repertoire.list(), setlist, today };
   }
 
   // El coordinador ve todo el repertorio. El músico, solo las canciones de la lista del servicio.
@@ -595,18 +611,18 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       musicians: isCoordinator ? teamRoster() : [], tones: isCoordinator ? tones : [] };
   }
 
-  // Lista los miembros o aplica un cambio. auth-store.js vuelve a comprobar los permisos al guardar.
+  // Lista los miembros, también para el coordinador, o aplica un cambio, solo de un administrador. auth-store.js vuelve a comprobar los permisos al guardar.
   async function manageMembers(request, response, token, action) {
     const user = auth.getSession(token);
     if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
-    if (!user.isAdmin && (user.role !== 'coordinator' || (action && !['access', 'update'].includes(action)))) {
+    if (!user.isAdmin && (action || user.role !== 'coordinator')) {
       throw new RequestError(403, 'Tu cuenta no tiene permiso para realizar esta acción.');
     }
     if (!action) {
       cloudSync?.refresh('usuarios');
       const members = auth.manageableMembers().map((member) => ({
         ...member,
-        canChangeAccess: member.id !== user.id && !isProtected(member) && (Boolean(user.isAdmin) || !member.isAdmin),
+        canChangeAccess: Boolean(user.isAdmin) && member.id !== user.id && !isProtected(member),
         canResetPassword: Boolean(user.isAdmin) && (!isProtected(member) || user.id === member.id),
         canDelete: Boolean(user.isAdmin) && member.id !== user.id && !isProtected(member),
       }));
@@ -673,7 +689,26 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     }
   }
 
-  // Vista previa de una canción, orden de la lista del servicio o edición de una canción guardada.
+  // Con songId agrega o quita una canción. Repetir la orden no la duplica. Con songIds guarda el orden completo.
+  function writeToday({ songId, included, songIds, revision }) {
+    const today = repertoire.getToday();
+    const listed = repertoire.getSetlist().songIds;
+    if (songIds !== undefined) {
+      validateSongIds(songIds);
+      if (!songIds.every((id) => listed.includes(id))) throw new RequestError(422, 'El repertorio de hoy solo admite canciones de la lista del servicio.');
+      if (!Number.isSafeInteger(revision) || !repertoire.updateToday(songIds, revision)) {
+        throw new RequestError(409, 'El repertorio de hoy cambió en otro dispositivo. Revísalo y vuelve a intentarlo.');
+      }
+      return;
+    }
+    if (typeof songId !== 'string' || typeof included !== 'boolean') throw new RequestError(422, 'Elige una canción de la lista.');
+    if (included === today.songIds.includes(songId)) return;
+    if (included && !listed.includes(songId)) throw new RequestError(422, 'La canción ya no está en la lista del servicio.');
+    const others = today.songIds.filter((id) => id !== songId && listed.includes(id));
+    repertoire.updateToday(included ? [...others, songId] : others, today.revision);
+  }
+
+  // Vista previa de una canción, orden de las listas o edición de una canción guardada.
   // Las revisiones evitan sobrescribir un cambio hecho en otro dispositivo.
   async function writeRepertoire(request, token, route, id) {
     const body = await readJson(request, songRequestLimit);
@@ -699,6 +734,8 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
       if (body.serviceId !== undefined || !Number.isSafeInteger(revision) || !repertoire.updateSetlist(songIds, revision)) {
         throw new RequestError(409, 'La lista cambió en otro dispositivo. Revisa el orden y vuelve a intentarlo.');
       }
+    } else if (route === 'today') {
+      writeToday(body);
     } else {
       const song = validateSong(body, { rescan: true, preserveInline: true });
       if (!Number.isSafeInteger(song.revision) || !repertoire.update(id, song)) {
@@ -745,7 +782,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
     if (result === 'exists') {
       // El primer intento pudo guardarse sin que llegara la respuesta. Aplica las correcciones hechas después.
       const saved = repertoire.get(id);
-      const changed = ['title', 'artist', 'externalUrl', 'tone', 'mode', 'capo', 'source']
+      const changed = ['title', 'artist', 'externalUrl', 'tone', 'mode', 'capo', 'pad', 'source']
         .some((field) => song[field] !== undefined && song[field] !== saved[field]);
       if (!changed) return { id, ...coordinatorCatalog() };
       if (!repertoire.update(id, { ...song, revision: 1 })) {
@@ -808,12 +845,24 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
         throw new RequestError(409, 'La canción en pantalla cambió.');
       }
       if (action === 'part') {
-        const { song } = snapshot();
+        const { song, settings } = snapshot();
+        if (body.row !== undefined) {
+          if (!settings.songParts) throw new RequestError(409, 'Los botones de partes están desactivados.');
+          // Sin layout, la app arma las filas a partir de las secciones.
+          const rows = (song.mobileLayout ?? song.layout)?.length ?? 10_000;
+          if (!Number.isInteger(body.row) || body.row < 0 || body.row >= rows || !/^[0-9a-f]{32}$/.test(body.origin)) {
+            throw new RequestError(422, 'Esa parte ya no está en la canción.');
+          }
+          const mark = { row: body.row, id: randomUUID(), origin: body.origin };
+          currentPart = { serviceId: active.id, songId: song.id, revision: song.revision, mark };
+          publishSongPart(active, { songId: song.id, ...mark });
+          return;
+        }
         const parts = (song.layout ?? song.sections).filter(({ songPart }) => songPart);
         if (!Number.isInteger(body.part) || !parts[body.part] || !/^[0-9a-f]{32}$/.test(body.origin)) {
           throw new RequestError(422, 'Esa parte ya no está en la canción.');
         }
-        publishSongPart(active, body);
+        publishSongPart(active, { songId: body.songId, part: body.part, origin: body.origin });
         return;
       }
       if (action === 'reset-song') {
@@ -876,6 +925,29 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
           throw new RequestError(422, `Indica entre ${minCountdownSeconds} y ${maxCountdownSeconds} segundos enteros.`);
         }
         store.setCountdownSeconds(seconds);
+        publish();
+        return response.writeHead(204, { 'Cache-Control': 'no-store' }).end();
+      }
+
+      if (method === 'POST' && path === '/api/settings/song-parts') {
+        const body = await readJson(request);
+        const user = auth.getSession(token);
+        if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
+        if (!user.isAdmin) throw new RequestError(403, 'Solo un administrador puede cambiar los botones de partes.');
+        if (typeof body?.enabled !== 'boolean') throw new RequestError(422, 'Indica si los botones de partes están activos.');
+        store.setSongParts(body.enabled);
+        publish();
+        return response.writeHead(204, { 'Cache-Control': 'no-store' }).end();
+      }
+
+      if (method === 'POST' && path === '/api/settings/song-highlight') {
+        const body = await readJson(request);
+        const user = auth.getSession(token);
+        if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');
+        if (!user.isAdmin) throw new RequestError(403, 'Solo un administrador puede cambiar el resaltado de partes.');
+        const highlight = readSongHighlight(body);
+        if (!highlight) throw new RequestError(422, 'Revisa el color, la intensidad, los parpadeos y la velocidad de cada tema.');
+        store.setSongHighlight(highlight);
         publish();
         return response.writeHead(204, { 'Cache-Control': 'no-store' }).end();
       }
@@ -1066,7 +1138,7 @@ export function createApp({ database, secureCookies = false, publicOrigin, serve
           return sendJson(response, 200, result.event);
         }
       }
-      const repertoireRoute = /^\/api\/repertoire\/(setlist|preview|import|imports\/([a-f0-9-]{36})|songs\/([a-z0-9-]{1,64})(\/delete)?)$/.exec(path);
+      const repertoireRoute = /^\/api\/repertoire\/(setlist|today|preview|import|imports\/([a-f0-9-]{36})|songs\/([a-z0-9-]{1,64})(\/delete)?)$/.exec(path);
       if (repertoireRoute && (method === 'GET' || method === 'POST')) {
         const user = auth.getSession(token);
         if (!user) throw new RequestError(401, 'Inicia sesión para continuar.');

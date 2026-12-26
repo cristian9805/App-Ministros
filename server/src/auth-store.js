@@ -208,12 +208,11 @@ export function createAuthStore(db) {
       return accountTransaction(() => {
         const actor = getSession(token);
         if (!actor) return 'unauthorized';
-        if (!actor.isAdmin && (actor.role !== 'coordinator' || isAdmin !== undefined ||
-            position !== undefined || credentials)) return 'forbidden';
+        if (!actor.isAdmin) return 'forbidden';
         const target = findAccount.get(id);
         if (!target || target.deleted_at !== null) return 'missing';
         const locked = isProtected({ id, isAdmin: target.is_admin });
-        if (accessChanged && ((target.is_admin && !actor.isAdmin) || locked || id === actor.id)) return 'forbidden';
+        if (accessChanged && (locked || id === actor.id)) return 'forbidden';
         if (credentials && locked && actor.id !== id) return 'forbidden';
 
         if (accessChanged) {

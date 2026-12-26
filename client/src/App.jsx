@@ -2,7 +2,8 @@
 
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { defaultCountdownSeconds } from '../../shared/projection-countdown.js'
-import { deleteSong, getSession, logout, saveSetlist, sendAction } from './api.js'
+import { defaultSongHighlight } from '../../shared/song-highlight.js'
+import { deleteSong, getSession, logout, saveSetlist, saveToday, sendAction } from './api.js'
 import BrandMark from './BrandMark.jsx'
 import CapoSelect from './CapoSelect.jsx'
 import ChoiceGrid from './ChoiceGrid.jsx'
@@ -23,6 +24,7 @@ import SongSheet from './SongSheet.jsx'
 import SongCountdown from './SongCountdown.jsx'
 import StartupScreen from './StartupScreen.jsx'
 import { motionAllowed } from './motion.js'
+import { SongHighlightContext } from './song-highlight.js'
 import { quickNavIndex } from './navigation.js'
 import { pagesSlide } from './page-transition.js'
 import { readInstallHandoff, rememberInstallHandoff, rememberNotificationAnswer } from './pwa-install.js'
@@ -56,11 +58,11 @@ function PanelHeader({ title, children }) {
 }
 
 // Inicio, Canciones y Eventos del coordinador. Inicio alterna entre la proyección y su guitarra personal.
-function CoordinatorView({ session, snapshot, view, navigate, connected, calendarVersion, disabled, act, changeSetlist, removeSong, onSessionChange,
+function CoordinatorView({ session, snapshot, view, navigate, connected, calendarVersion, disabled, act, changeSetlist, changeToday, removeSong, onSessionChange,
   onImportSaved, countdownNotice, countdownSeconds, onSongPart, sendSongPart }) {
   const [editor, setEditor] = useState(null)
   const [guitarSelected, setGuitarSelected] = useState(false)
-  const { service, repertoire, setlist } = snapshot
+  const { service, repertoire, setlist, today, songParts } = snapshot
   const activeSong = service?.song
   const attendees = service?.event
     ? session.musicians.filter(({ id }) => service.event.participantIds.includes(id)) : session.musicians
@@ -82,10 +84,11 @@ function CoordinatorView({ session, snapshot, view, navigate, connected, calenda
               {guitarSelected ? (
                 <GuitarSongSheet key={`${service.id}:${activeSong.id}:${activeSong.revision}`} projectedSong={activeSong}
                   userId={session.user.id} tones={session.tones} onSessionChange={onSessionChange} reconnecting={!connected}
-                  countdownNotice={countdownNotice} onSongPart={onSongPart} sendSongPart={sendSongPart} />
+                  countdownNotice={countdownNotice} onSongPart={onSongPart} sendSongPart={sendSongPart}
+                  songParts={songParts} songPart={service.part} />
               ) : <SongSheet song={activeSong} className="projected-sheet" allowFullscreen reconnecting={!connected} countdownNotice={countdownNotice}
-                onSongPart={onSongPart} sendSongPart={sendSongPart}
-                fullscreenTools={<ProjectionSetlist songIds={setlist.songIds} repertoire={repertoire} activeSongId={service.songId}
+                onSongPart={onSongPart} sendSongPart={sendSongPart} songParts={songParts} songPart={service.part}
+                fullscreenTools={<ProjectionSetlist songIds={setlist.songIds} todayIds={today.songIds} repertoire={repertoire} activeSongId={service.songId}
                   disabled={disabled} reconnecting={!connected} countdownSeconds={countdownSeconds}
                   onSelect={(songId, timed) => act(timed ? 'countdown' : 'song', { songId })} />} toneControl={
                 <div className="live-tone">
@@ -138,8 +141,8 @@ function CoordinatorView({ session, snapshot, view, navigate, connected, calenda
         </div>
       )}
       {view === 'list' && (
-        <ServiceSetlist service={service} setlist={setlist} repertoire={repertoire} userId={session.user.id} onSessionChange={onSessionChange}
-          disabled={disabled} act={act} changeSetlist={changeSetlist} removeSong={removeSong} onImport={() => setEditor({})} onEdit={(id) => setEditor({ id })}
+        <ServiceSetlist service={service} setlist={setlist} today={today} repertoire={repertoire} userId={session.user.id} onSessionChange={onSessionChange}
+          disabled={disabled} act={act} changeSetlist={changeSetlist} changeToday={changeToday} removeSong={removeSong} onImport={() => setEditor({})} onEdit={(id) => setEditor({ id })}
           countdownSeconds={countdownSeconds} />
       )}
       {view === 'events' && (
@@ -155,7 +158,7 @@ function CoordinatorView({ session, snapshot, view, navigate, connected, calenda
 }
 
 // La confirmación de asistencia llega por el mismo canal que la proyección.
-function MusicianView({ session, service, connected, countdownNotice, onSongPart }) {
+function MusicianView({ session, service, connected, countdownNotice, onSongPart, songParts }) {
   if (!service) {
     return (
       <section className="service-banner musician-standby">
@@ -186,7 +189,7 @@ function MusicianView({ session, service, connected, countdownNotice, onSongPart
   return (
     <>
       {song ? <SongSheet song={song} className="projected-sheet" allowFullscreen reconnecting={!connected} countdownNotice={countdownNotice}
-        onSongPart={onSongPart} /> : (
+        onSongPart={onSongPart} songParts={songParts} songPart={service.part} /> : (
         <section className="panel waiting">
           <h2>Esperando la primera canción</h2>
           <p>La letra y los acordes aparecerán aquí.</p>
@@ -198,7 +201,7 @@ function MusicianView({ session, service, connected, countdownNotice, onSongPart
 
 // Las mismas vistas para el músico, sin controles de edición.
 function MusicianPages({ session, snapshot, view, connected, calendarVersion, onSessionChange, countdownNotice, onSongPart }) {
-  const { service, repertoire, setlist } = snapshot
+  const { service, repertoire, setlist, songParts } = snapshot
 
   if (view === 'events') return <EventCalendar version={calendarVersion} onSessionChange={onSessionChange} />
   if (view === 'list') {
@@ -206,7 +209,8 @@ function MusicianPages({ session, snapshot, view, connected, calendarVersion, on
       userId={session.user.id} onSessionChange={onSessionChange} />
       : <><PageHeading title="Canciones" /><p className="panel waiting" role="status">Esperando la lista del servicio.</p></>
   }
-  return <MusicianView session={session} service={service} connected={connected} countdownNotice={countdownNotice} onSongPart={onSongPart} />
+  return <MusicianView session={session} service={service} connected={connected} countdownNotice={countdownNotice} onSongPart={onSongPart}
+    songParts={songParts} />
 }
 
 // El título fijo de Canciones y Eventos baja lo que ocupa la cuenta regresiva.
@@ -309,12 +313,13 @@ function LiveApp({ session, onSessionChange }) {
 
   // No usa send() para que los demás controles sigan disponibles mientras viaja el salto.
   // Sin conexión, el salto queda solo en este dispositivo. Enviarlo más tarde movería al equipo fuera de tiempo.
-  function sendSongPart(songId, part) {
+  // jump es { part }, la posición de una canción del popurrí, o { row }, la fila de una parte de la hoja.
+  function sendSongPart(songId, jump) {
     if (!connected) return
     setError('')
-    sendAction('part', { serviceId: service.id, songId, part, origin: deviceId }).catch((error) => {
+    sendAction('part', { serviceId: service.id, songId, ...jump, origin: deviceId }).catch((error) => {
       if (error.status === 401) onSessionChange(null)
-      else setError('No se pudo llevar al equipo a esa parte. Toca el punto otra vez.')
+      else setError('No se pudo llevar al equipo a esa parte. Tócala otra vez.')
     })
   }
 
@@ -341,7 +346,7 @@ function LiveApp({ session, onSessionChange }) {
   )
 
   return (
-    <>
+    <SongHighlightContext value={snapshot?.songHighlight ?? defaultSongHighlight}>
       <Header showBrandName={false}>
         <div className="topbar-actions">
           <span className={`connection ${connected ? 'online' : ''}`} role="status">
@@ -357,7 +362,7 @@ function LiveApp({ session, onSessionChange }) {
         {error && <p className="error" role="alert">{error}</p>}
         {settingsOpen ? (
           <Settings user={session.user} invited={session.invited} openMembers={view === 'members'} onSessionChange={onSessionChange}
-            countdownSeconds={countdownSeconds} connected={connected}
+            countdownSeconds={countdownSeconds} songParts={snapshot?.songParts ?? false} songHighlight={snapshot?.songHighlight} connected={connected}
             signingOut={pending} onSignOut={signOut} onBack={canNavigate ? undefined : () => navigate('home')} />
         ) : !canNavigate ? (
           <><PageHeading title="Sin convocatoria" /><p className="panel waiting">Tu cuenta no está convocada para este servicio.</p></>
@@ -383,6 +388,7 @@ function LiveApp({ session, onSessionChange }) {
             disabled={!connected || pending}
             act={act}
             changeSetlist={(value) => send(() => saveSetlist(value))}
+            changeToday={(value) => send(() => saveToday(value))}
             removeSong={(id) => send(() => deleteSong(id))}
             onSessionChange={onSessionChange}
             onImportSaved={applySetlist}
@@ -397,7 +403,7 @@ function LiveApp({ session, onSessionChange }) {
         )}
       </main>
       {canNavigate && <QuickNav view={view} onNavigate={navigate} unreadCount={unreadCount} />}
-    </>
+    </SongHighlightContext>
   )
 }
 

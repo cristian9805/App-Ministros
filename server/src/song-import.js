@@ -20,7 +20,7 @@ const execute = promisify(execFile);
 const reader = fileURLToPath(new URL('../scripts/read-song-document.ps1', import.meta.url));
 const keyLine = /^\s*(?:tono|tonalidad|key)\s*[:=]\s*((?:[A-G]|do|re|mi|fa|sol|la|si)\s*[#♯b♭]?)(?:\s*(menor|mayor|minor|major|[mM]))?\s*$/iu;
 const metadataLine = /^\s*(t[ií]tulo|artista|int[eé]rprete|cantante|agrupaci[oó]n|grupo)\s*[:=]\s*(.+)$/iu;
-const chartSection = /^\s*\[?(?:intro(?:ducci[oó]n)?|vers[oe]|estrofa|(?:pre[ -]?)?(?:coro|estribillo|refr[aá]n|refr[aã]o|chorus)|puente|interludio|outro)\b[\s\]:()\dx×]*$/iu;
+const chartSection = /^\s*\[?(?:intro(?:ducci[oó]n|du[cç][aã]o)?|vers[oe]|estrof[ae]|(?:pr[eé] ?-? ?)?(?:coro|estribillo|refr[aá]n|refr[aã]o|chorus)|puente|ponte|interl[uú]dio|outro)\b[\s\]:()\dx×]*$/iu;
 const introLine = /^\s*(?:intro(?:ducci[oó]n)?\s*:|\[intro\])/iu;
 const pageControls = /^(?:principal(?: +m[aá]s)?|cifra club|la cuerda|lacuerda\.net|guardar|compartir|imprimir)$/iu;
 // Los primeros bytes confirman el formato. La extensión del archivo no basta.

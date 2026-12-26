@@ -22,6 +22,16 @@ export function filterSongIds(ids, songsById, terms, key = '') {
   })
 }
 
+// Tonalidades presentes en una lista. La elegida se conserva aunque ya no quede ninguna canción con ella.
+export function availableSongKeys(ids, songsById, selected = '') {
+  const keys = new Set(ids.map((id) => {
+    const { tone, mode } = songsById.get(id)
+    return formatSongKey(tone, mode)
+  }))
+  if (selected) keys.add(selected)
+  return [...keys].sort((first, second) => first.localeCompare(second, 'es'))
+}
+
 const byText = new Intl.Collator('es', { numeric: true, sensitivity: 'base' }).compare
 const byTitle = (first, second) => byText(first.title, second.title)
 

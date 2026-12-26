@@ -133,6 +133,35 @@ test('a song edited on both computers keeps both versions', async (t) => {
   }
 });
 
+test('the pad reaches the other computer and survives an edit from an older version', async (t) => {
+  const cloud = createCloud();
+  const server = createComputer(t, cloud);
+  const home = createComputer(t, cloud);
+  await server.sync();
+  await home.sync();
+  // Una canción sin pad propio no se vuelve a subir por el campo nuevo.
+  const { version } = cloud.documents.get('canciones/nuevo-dia');
+  await server.sync();
+  assert.equal(cloud.documents.get('canciones/nuevo-dia').version, version);
+
+  server.edit('nuevo-dia', { pad: 'C' });
+  await server.sync();
+  await home.sync();
+  assert.equal(home.repertoire.get('nuevo-dia').pad, 'C');
+
+  const { pad, ...older } = cloud.documents.get('canciones/nuevo-dia').data;
+  assert.equal(pad, 'C');
+  cloud.put('canciones/nuevo-dia', { ...older, title: 'Editada en otra versión' });
+  await home.sync();
+  assert.equal(home.repertoire.get('nuevo-dia').title, 'Editada en otra versión');
+  assert.equal(home.repertoire.get('nuevo-dia').pad, 'C');
+
+  home.edit('nuevo-dia', { pad: '' });
+  await home.sync();
+  await server.sync();
+  assert.equal(server.repertoire.get('nuevo-dia').pad, '');
+});
+
 test('the projected song stays in the list until the service moves on', async (t) => {
   const cloud = createCloud();
   const server = createComputer(t, cloud, { projected: ['nuevo-dia'] });
@@ -147,6 +176,26 @@ test('the projected song stays in the list until the service moves on', async (t
   server.projected.length = 0;
   await server.sync();
   assert.ok(!server.repertoire.getSetlist().songIds.includes('nuevo-dia'));
+});
+
+test('the repertoire of the day reaches the other computer after its first change', async (t) => {
+  const cloud = createCloud();
+  const server = createComputer(t, cloud);
+  const home = createComputer(t, cloud);
+  await server.sync();
+  await home.sync();
+  assert.ok(!cloud.documents.has('listas/hoy'));
+  home.repertoire.updateToday(['nuevo-dia', 'en-tu-presencia'], 1);
+  await home.sync();
+  await server.sync();
+  assert.deepEqual(server.repertoire.getToday().songIds, ['nuevo-dia', 'en-tu-presencia']);
+  const { version } = cloud.documents.get('listas/hoy');
+  await server.sync();
+  assert.equal(cloud.documents.get('listas/hoy').version, version);
+  server.repertoire.remove('nuevo-dia');
+  await server.sync();
+  await home.sync();
+  assert.deepEqual(home.repertoire.getToday().songIds, ['en-tu-presencia']);
 });
 
 test('unusable cloud documents never damage the local songs', async (t) => {

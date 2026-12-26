@@ -1,12 +1,18 @@
 // Visor de una canción: letra y acordes alineados, zoom, popurrís y pantalla completa.
 
-import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import ChordDialog from './ChordDialog.jsx'
 import { findGuitarChord } from './guitar-chords.js'
-import IconButton from './IconButton.jsx'
+import IconButton, { Icon } from './IconButton.jsx'
 import { dismissWithMotion, motionAllowed } from './motion.js'
 import { keepScreenAwake } from './screen-wake-lock.js'
+import { markSongCues, trimSongLine } from './song-cues.js'
+import { blinkLines, currentTheme, SongHighlightContext } from './song-highlight.js'
+import { deviceId } from './song-parts.js'
+import { findSongSections } from './song-sections.js'
 import { useDefaultChordPiano } from './useDefaultChordPiano.js'
+import VideoWindow from './VideoWindow.jsx'
+import { readYoutubeVideo, youtubeHosts } from './youtube-video.js'
 
 const defaultZoom = 100
 const minimumZoom = 60
@@ -17,22 +23,31 @@ const medleyColors = ['#d97706', '#266fe0', '#23865b', '#a949c1', '#d44765', '#0
 const mobileScreen = window.matchMedia('(max-width: 767px), (hover: none) and (pointer: coarse)')
 
 // El servidor ya valida el enlace. Aquí solo se elige el ícono de la plataforma.
-function SongExternalLink({ href }) {
+// onShowVideo existe si el video se puede ver sobre la canción. Sin él, el enlace abre otra pestaña.
+function SongExternalLink({ href, onShowVideo }) {
   if (!href) return null
   let platform
   try {
     const host = new URL(href).hostname.toLowerCase()
     if (host === 'open.spotify.com' || host === 'spotify.link') platform = 'Spotify'
-    else if (['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be'].includes(host)) platform = 'YouTube'
+    else if (youtubeHosts.includes(host)) platform = 'YouTube'
   } catch {
     return null
   }
   if (!platform) return null
 
+  const label = onShowVideo ? 'Ver video de la canción aquí' : `Abrir canción en ${platform}`
+  function showVideo(event) {
+    // Con una tecla modificadora, el navegador abre el enlace como siempre.
+    if (!onShowVideo || event.ctrlKey || event.metaKey || event.shiftKey) return
+    event.preventDefault()
+    onShowVideo()
+  }
+
   return (
     <a className={`song-external-link song-external-link-${platform.toLowerCase()}`} href={href}
       target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
-      aria-label={`Abrir canción en ${platform}`} title={`Abrir canción en ${platform}`}>
+      aria-label={label} title={label} onClick={showVideo}>
       {platform === 'Spotify' ? (
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <circle cx="12" cy="12" r="11" />
@@ -68,6 +83,13 @@ function medleyScrollContainer(sheet) {
   return document.scrollingElement
 }
 
+// Posición en la página sin contar el desplazamiento ni las animaciones de entrada, que mueven los elementos al abrir la app.
+function layoutTop(element) {
+  let top = 0
+  for (let current = element; current; current = current.offsetParent) top += current.offsetTop
+  return top
+}
+
 // Posición de la hoja en la pantalla. La animación de ampliar empieza desde ahí.
 function sheetOrigin(element) {
   const { top, right, bottom, left } = element.getBoundingClientRect()
@@ -81,7 +103,7 @@ function legacyLayout(sections) {
   const rows = []
   for (const { name, lines, songPart } of sections) {
     if (rows.length) rows.push({ parts: [], columns: 0 })
-    if (name) rows.push({ parts: [{ text: name }], columns: name.length, songPart })
+    if (name) rows.push({ parts: [{ text: name }], columns: name.length, heading: true, songPart })
     for (const line of lines) {
       const parts = []
       let lyrics = ''
@@ -102,14 +124,65 @@ function legacyLayout(sections) {
   return rows
 }
 
+// Separa las filas de cada bloque de las que quedan entre ellos.
+function groupRows(rows, sections) {
+  const groups = []
+  let next = 0
+  for (const section of sections) {
+    if (section.row > next) groups.push({ row: next, rows: rows.slice(next, section.row) })
+    groups.push({ section, row: section.row, rows: rows.slice(section.row, section.end) })
+    next = section.end
+  }
+  if (next < rows.length) groups.push({ row: next, rows: rows.slice(next) })
+  return groups
+}
+
+// Botones de partes. En un popurrí, los números eligen la canción y quedan marcados mientras se ven sus partes.
+function SongPartsNav({ sections, destinations, selected, selectedSong, here, onSelect }) {
+  const nav = useRef(null)
+  const songs = sections.filter(({ title }) => title !== undefined)
+  const parts = sections.filter(({ title, song }) => title === undefined && song === selectedSong)
+  const colorOf = (row) => ({ '--medley-color': destinations.get(row)?.color })
+
+  // Acerca el botón marcado sin mover la hoja, que scrollIntoView también desplazaría.
+  useEffect(() => {
+    for (const button of nav.current.querySelectorAll('[aria-pressed="true"]')) {
+      const list = button.parentElement
+      list.scrollTo({ left: button.offsetLeft - (list.clientWidth - button.offsetWidth) / 2, behavior: motionAllowed() ? 'smooth' : 'auto' })
+    }
+  }, [selected, selectedSong])
+
+  return (
+    <nav ref={nav} className="medley-nav song-parts-nav" aria-label="Partes de la canción" style={colorOf(songs[selectedSong]?.row)}>
+      {songs.length > 0 && <div className="song-parts-list song-parts-songs" role="group" aria-label="Canciones del popurrí">
+        {songs.map(({ row, song, title }) => (
+          <button key={row} type="button" className="song-parts-song" style={colorOf(row)} aria-pressed={song === selectedSong}
+            aria-label={`Canción ${destinations.get(row).number}: ${title}`} title={title}
+            onClick={() => onSelect(row)}><span>{destinations.get(row).number}</span></button>
+        ))}
+      </div>}
+      {parts.length > 0 && <div className="song-parts-list" role="group" aria-label="Partes">
+        {parts.map((part) => (
+          <button key={part.row} type="button" className="song-parts-button" aria-label={part.name} aria-pressed={part === selected}
+            data-here={part === here || undefined} onClick={() => onSelect(part.row)}><span>{part.label}</span></button>
+        ))}
+      </div>}
+    </nav>
+  )
+}
+
 // leaving marca la canción anterior, que se desvanece sobre la nueva sin recibir toques.
-function AlignedChart({ song, mobile, zoom, onZoom, leaving = false, onLeft, onSongPart, sendSongPart }) {
+function AlignedChart({ song, mobile, zoom, onZoom, leaving = false, onLeft, onSongPart, sendSongPart,
+  songParts = false, songPart, followedPartRef, fullscreen }) {
   const { capo, sections } = song
-  const alignedLayout = (mobile ? song.mobileLayout : null) ?? song.layout
+  // Las partes se identifican por su fila. Con una sola columna, la fila es la misma en todos los dispositivos.
+  const alignedLayout = (mobile || songParts ? song.mobileLayout : null) ?? song.layout
   // layout es una lista de filas. Cada fila tiene fragmentos de texto o acordes y su ancho en columnas.
   const layout = useMemo(() => alignedLayout ?? legacyLayout(sections), [alignedLayout, sections])
   const viewport = useRef(null)
   const medleyScroll = useRef(null)
+  const stopBlinking = useRef(null)
+  const highlight = useContext(SongHighlightContext)
   const sectionId = useId()
   const [selectedChord, selectChord] = useState(null)
   const defaultPiano = useDefaultChordPiano()
@@ -126,46 +199,94 @@ function AlignedChart({ song, mobile, zoom, onZoom, leaving = false, onLeft, onS
     })
     return sections
   }, [layout, sectionId])
-  const chart = useMemo(() => layout.map(({ parts }, index) => {
+  // La parte señalada parpadea para todos. Los botones son solo del coordinador, que es quien recibe sendSongPart.
+  const canPoint = songParts && Boolean(sendSongPart)
+  const songSections = useMemo(() => songParts ? findSongSections(layout) : [], [layout, songParts])
+  const chart = useMemo(() => layout.map((row, index) => {
     const destination = destinations.get(index)
+    const section = songSections.find(({ row }) => row === index)
     if (destination) return (
       <div key={index} id={destination.id} role="heading" aria-level={3} className="medley-heading"
-        style={{ '--medley-color': destination.color }}>{destination.title}</div>
+        style={{ '--medley-color': destination.color }}>
+        {section && canPoint ? <button type="button" className="song-part-mark" data-part-row={index}>
+          <span className="song-line">{destination.title}</span>
+        </button> : <span className="song-line">{destination.title}</span>}
+      </div>
     )
+    const { indent, parts } = trimSongLine(markSongCues(row))
     return <div key={index}>
-      {parts.length ? parts.map(({ text, chord }, partIndex) => chord && text !== 'N.C.' ? (
+      {parts.some(({ text }) => text) ? <>{indent}<span className="song-line">{parts.map(({ text, chord, cue }, partIndex) => !text ? null : chord && text !== 'N.C.' ? (
         <button type="button" className="aligned-chord" key={partIndex} aria-haspopup="dialog"
           aria-label={`Ver diagrama de ${text}`} onClick={() => selectChord({ symbol: text })}>{text}</button>
-      ) : (
-        <span className={chord ? 'aligned-chord' : undefined} key={partIndex}>{text}</span>
-      )) : '\u00a0'}
+      ) : canPoint && section?.mark === partIndex ? (
+        <button type="button" className="song-cue song-part-mark" key={partIndex} data-part-row={index}
+          aria-label={`Ir a ${section.name}`}>{text}</button>
+      ) : chord || cue ? (
+        <span className={chord ? 'aligned-chord' : 'song-cue'} key={partIndex}>{text}</span>
+      ) : text)}</span></> : '\u00a0'}
     </div>
-  }), [destinations, layout, selectChord])
+  }), [canPoint, destinations, layout, selectChord, songSections])
+
+  // here es la parte que ve todo el equipo. picked es la que se acaba de tocar y vale hasta que llega el aviso.
+  const [picked, pick] = useState(null)
+  const partId = songPart?.id
+  const here = songSections.find(({ row }) => row === songPart?.row)
+  const chosen = picked && picked.after === partId ? songSections.find(({ row }) => row === picked.row) : undefined
+  const selected = chosen ?? here
+  const selectedSong = selected?.song ?? 0
+
+  function goToPart(row) {
+    pick({ row, after: partId })
+    scrollToSection(`${sectionId}-${row}`, blink)
+    sendSongPart(song.id, { row })
+  }
+
+  // El parpadeo empieza cuando la hoja llega, para que se vea completo.
+  function blink(section) {
+    stopBlinking.current?.()
+    stopBlinking.current = blinkLines(section, highlight[currentTheme()])
+  }
+
+  // La hoja a pantalla completa empieza arriba, así que al abrirla vuelve a la parte señalada.
+  const followTeam = useEffectEvent(() => {
+    if (!here) return
+    const repeated = followedPartRef.current === partId
+    followedPartRef.current = partId
+    // Quien tocó la parte ya se desplazó al tocarla.
+    const own = !repeated && songPart.origin === deviceId && picked?.row === here.row
+    if (own || (repeated && !fullscreen)) return
+    scrollToSection(`${sectionId}-${here.row}`, repeated ? undefined : blink)
+  })
+
+  useEffect(() => {
+    if (!leaving && partId) followTeam()
+  }, [leaving, partId, fullscreen])
 
   useEffect(() => () => medleyScroll.current?.(), [])
 
   // Sigue al coordinador cuando toca un punto en otro dispositivo. Los desplazamientos a mano no se comparten.
   const followSongPart = useEffectEvent(({ songId, part }) => {
     const destination = [...destinations.values()][part]
-    if (songId === song.id && destination) scrollToMedleySong(destination.id)
+    if (songId === song.id && destination) scrollToSection(destination.id)
   })
 
   useEffect(() => {
     if (!leaving) return onSongPart?.((jump) => followSongPart(jump))
   }, [leaving, onSongPart])
 
-  // Desplaza la hoja hasta una canción del popurrí. Cualquier gesto de la persona detiene la animación.
-  function scrollToMedleySong(id) {
+  // Desplaza la hoja hasta una parte o una canción del popurrí. Cualquier gesto de la persona detiene la animación.
+  // onArrive recibe el elemento al llegar o cuando la persona detiene el desplazamiento.
+  function scrollToSection(id, onArrive) {
     medleyScroll.current?.()
     const heading = document.getElementById(id)
     if (!heading) return
 
     const sheet = viewport.current
     const container = medleyScrollContainer(sheet)
-    const containerTop = container === document.scrollingElement ? 0 : container.getBoundingClientRect().top + container.clientTop
+    const containerTop = container === document.scrollingElement ? 0 : layoutTop(container) + container.clientTop
     const start = container.scrollTop
     const margin = parseFloat(getComputedStyle(heading).scrollMarginBlockStart)
-    const target = start + heading.getBoundingClientRect().top - containerTop - margin
+    const target = layoutTop(heading) - containerTop - margin
     const end = Math.max(0, Math.min(target, container.scrollHeight - container.clientHeight))
     const left = sheet.scrollLeft
     const distance = Math.max(Math.abs(end - start), Math.abs(left))
@@ -173,6 +294,7 @@ function AlignedChart({ song, mobile, zoom, onZoom, leaving = false, onLeft, onS
     if (!distance || !motionAllowed()) {
       sheet.scrollLeft = 0
       container.scrollTop = end
+      onArrive?.(heading)
       return
     }
 
@@ -187,18 +309,23 @@ function AlignedChart({ song, mobile, zoom, onZoom, leaving = false, onLeft, onS
       medleyScroll.current = null
     }
 
+    function arrive() {
+      stop()
+      onArrive?.(heading)
+    }
+
     function animate(now) {
       const progress = Math.min(1, Math.max(0, (now - started) / duration))
       const eased = progress * progress * (3 - 2 * progress)
       sheet.scrollLeft = left * (1 - eased)
       container.scrollTop = start + (end - start) * eased
       if (progress < 1) frame = requestAnimationFrame(animate)
-      else stop()
+      else arrive()
     }
 
     medleyScroll.current = stop
     for (const event of ['wheel', 'pointerdown', 'keydown']) {
-      window.addEventListener(event, stop, { capture: true, passive: true, signal: input.signal })
+      window.addEventListener(event, arrive, { capture: true, passive: true, signal: input.signal })
     }
     frame = requestAnimationFrame(animate)
   }
@@ -246,21 +373,32 @@ function AlignedChart({ song, mobile, zoom, onZoom, leaving = false, onLeft, onS
       onAnimationEnd={(event) => {
         if (leaving && event.target === event.currentTarget) onLeft()
       }}>
-      {destinations.size > 0 && (
+      {canPoint && songSections.length > 0 && (
+        <SongPartsNav sections={songSections} destinations={destinations} selected={selected} selectedSong={selectedSong}
+          here={here} onSelect={goToPart} />
+      )}
+      {!canPoint && destinations.size > 0 && (
         <nav className="medley-nav" aria-label="Saltar a una canción del popurrí">
           {[...destinations.values()].map(({ id, number, title, color }, part) => (
             <button key={id} type="button" className="medley-jump" aria-label={`Canción ${number}: ${title}`}
               title={`Canción ${number}: ${title}`} aria-controls={id} style={{ '--medley-color': color }}
               onClick={() => {
-                scrollToMedleySong(id)
-                sendSongPart?.(song.id, part)
+                scrollToSection(id)
+                sendSongPart?.(song.id, { part })
               }} />
           ))}
         </nav>
       )}
       <div ref={viewport} className="aligned-sheet" tabIndex={zoom > defaultZoom ? 0 : undefined} role="region" aria-label="Letra y acordes">
-        <div className="aligned-chart" style={{ '--chart-columns': columns, '--chart-zoom': zoom / defaultZoom }}>
-          {chart}
+        <div className="aligned-chart" style={{ '--chart-columns': columns, '--chart-zoom': zoom / defaultZoom }}
+          onClick={canPoint ? (event) => {
+            const mark = event.target.closest('[data-part-row]')
+            if (mark) goToPart(Number(mark.dataset.partRow))
+          } : undefined}>
+          {songSections.length ? groupRows(chart, songSections).map(({ section, rows, row }) => section ? (
+            <div key={row} id={section.title === undefined ? `${sectionId}-${row}` : undefined}
+              className={section.title === undefined ? 'song-part' : undefined}>{rows}</div>
+          ) : rows) : chart}
         </div>
       </div>
       {selectedChord && !leaving && <ChordDialog chord={findGuitarChord(selectedChord.symbol)} symbol={selectedChord.symbol} capo={capo}
@@ -277,8 +415,11 @@ function chartKey({ id, revision, tone, capo }) {
 
 // allowFullscreen identifica la proyección en vivo. toneControl reemplaza las etiquetas de tono y capo.
 // onSongPart recibe los saltos del popurrí de otros dispositivos. sendSongPart comparte los de este y solo lo tiene el coordinador.
+// padLabel reemplaza el pad de la canción: la partitura personal muestra el que suena en la proyección.
+// songParts activa las partes, con botones solo para el coordinador, y songPart es la parte que señaló el coordinador.
 export default function SongSheet({ song, className = '', showFit = false, toneControl, allowFullscreen = false,
-  reconnecting = false, fullscreenTools, countdownNotice, onSongPart, sendSongPart }) {
+  reconnecting = false, fullscreenTools, countdownNotice, onSongPart, sendSongPart, songParts, songPart,
+  padLabel = song.padLabel }) {
   const [zoom, setZoom] = useState(defaultZoom)
   const [nativeFullscreen, setNativeFullscreen] = useState(false)
   const [expanded, setExpanded] = useState(false)
@@ -288,14 +429,24 @@ export default function SongSheet({ song, className = '', showFit = false, toneC
   const dialog = useRef(null)
   const fullscreenButton = useRef(null)
   const restoreFocus = useRef(false)
+  const followedPart = useRef(null)
   const mobile = useSyncExternalStore(subscribeToScreen, isMobileScreen)
   // La canción nueva se muestra de inmediato. La anterior solo permanece mientras termina el fundido.
   const [charts, setCharts] = useState({ song, leaving: null })
+  const [videoOpen, setVideoOpen] = useState(false)
+  const playback = useRef(null)
   if (charts.song !== song) {
     const changed = charts.song.id !== song.id
+    if (changed) setVideoOpen(false)
     setCharts({ song, leaving: changed ? (allowFullscreen && motionAllowed() ? charts.song : null) : charts.leaving })
   }
   const { leaving } = charts
+  const video = allowFullscreen ? readYoutubeVideo(song.externalUrl) : null
+
+  function toggleVideo() {
+    playback.current = { time: video.start, playing: true }
+    setVideoOpen(!videoOpen)
+  }
 
   useEffect(() => {
     if (!allowFullscreen) return
@@ -362,13 +513,14 @@ export default function SongSheet({ song, className = '', showFit = false, toneC
         <div key={song.id} className="sheet-title">
           <div className="sheet-title-row">
             <h2>{song.title}</h2>
-            <SongExternalLink href={song.externalUrl} />
+            <SongExternalLink href={song.externalUrl} onShowVideo={video ? toggleVideo : undefined} />
           </div>
           {song.artist && <span className="meta">{song.artist}</span>}
         </div>
         <div className="sheet-tools">
           {toneControl ?? <span className="badge neutral" title="Tonalidad">{song.toneLabel}</span>}
           {!toneControl && song.capo > 0 && <span className="badge neutral">Capo {song.capo}</span>}
+          {padLabel && <span className="badge neutral pad-badge" title="Pad de fondo"><Icon name="pad" />Pad {padLabel}</span>}
           {song.capo > 0 && song.shapeToneLabel && (
             <span className="badge neutral">Forma de {song.shapeToneLabel}</span>
           )}
@@ -387,10 +539,13 @@ export default function SongSheet({ song, className = '', showFit = false, toneC
       <div className="song-charts">
         {[leaving, song].filter(Boolean).map((shown) => (
           <AlignedChart key={chartKey(shown)} song={shown} mobile={mobile} zoom={zoom} onZoom={setZoom}
-            onSongPart={onSongPart} sendSongPart={sendSongPart} leaving={shown !== song} onLeft={() => setCharts((current) => ({ ...current, leaving: null }))} />
+            onSongPart={onSongPart} sendSongPart={sendSongPart} songParts={songParts} songPart={shown === song ? songPart : undefined}
+            followedPartRef={followedPart} fullscreen={fullscreen} leaving={shown !== song} onLeft={() => setCharts((current) => ({ ...current, leaving: null }))} />
         ))}
       </div>
       {fullscreen && fullscreenTools}
+      {video && videoOpen && <VideoWindow key={video.id} videoId={video.id} href={song.externalUrl} title={song.title}
+        playback={playback} onClose={() => setVideoOpen(false)} />}
     </article>
   )
 

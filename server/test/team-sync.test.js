@@ -271,6 +271,19 @@ test('expired messages leave both computers and the cloud, and the duration is s
   assert.equal(home.chat.lifetimeMinutes(), 14 * 1440);
 });
 
+test('the song highlight is shared between computers and ignores a broken document', async (t) => {
+  const cloud = createCloud();
+  const home = await createComputer(t, cloud, 'casa');
+  const server = await createComputer(t, cloud, 'inicial');
+  const highlight = { ...home.service.getSongHighlight(), dark: { color: '#3366cc', intensity: 40, blinks: 5, speed: 'fast' } };
+  home.service.setSongHighlight(highlight);
+  await exchange(home, server);
+  assert.deepEqual(server.service.getSongHighlight(), highlight);
+  cloud.put('ajustes/resaltado-de-partes', { songHighlight: '{' });
+  await exchange(home);
+  assert.deepEqual(home.service.getSongHighlight(), highlight);
+});
+
 test('roles edited in the Firebase console apply when the app is reloaded', async (t) => {
   const cloud = createCloud();
   const home = await createComputer(t, cloud, 'casa');

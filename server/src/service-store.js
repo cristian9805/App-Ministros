@@ -1,8 +1,9 @@
 // Servicio en vivo: canción en pantalla, tono, capo, cuenta regresiva y asistencia.
-// Pertenece a esta PC y no se sincroniza con Firebase, salvo la duración de la cuenta regresiva.
+// Pertenece a esta PC y no se sincroniza con Firebase, salvo la duración de la cuenta regresiva, los botones de partes y su resaltado.
 
 import { randomUUID } from 'node:crypto';
 import { defaultCountdownSeconds, maxCountdownSeconds, minCountdownSeconds } from '../../shared/projection-countdown.js';
+import { defaultSongHighlight, parseSongHighlight } from '../../shared/song-highlight.js';
 
 export function createServiceStore(db) {
   // El índice único parcial permite un servicio abierto. La clave compuesta evita duplicar ingresos.
@@ -30,6 +31,14 @@ export function createServiceStore(db) {
       id INTEGER PRIMARY KEY CHECK (id = 1),
       countdown_seconds INTEGER NOT NULL CHECK (countdown_seconds BETWEEN ${minCountdownSeconds} AND ${maxCountdownSeconds})
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS song_part_settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS song_highlight_settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      style TEXT NOT NULL
+    ) STRICT;
   `);
   const serviceColumns = new Set(db.prepare('PRAGMA table_info(services)').all().map(({ name }) => name));
   if (!serviceColumns.has('capo_override')) {
@@ -56,6 +65,12 @@ export function createServiceStore(db) {
   const findCountdownSeconds = db.prepare('SELECT countdown_seconds AS seconds FROM projection_settings WHERE id = 1');
   const saveCountdownSeconds = db.prepare(`INSERT INTO projection_settings (id, countdown_seconds) VALUES (1, ?)
     ON CONFLICT(id) DO UPDATE SET countdown_seconds = excluded.countdown_seconds`);
+  const findSongParts = db.prepare('SELECT enabled FROM song_part_settings WHERE id = 1');
+  const saveSongParts = db.prepare(`INSERT INTO song_part_settings (id, enabled) VALUES (1, ?)
+    ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled`);
+  const findSongHighlight = db.prepare('SELECT style FROM song_highlight_settings WHERE id = 1');
+  const saveSongHighlight = db.prepare(`INSERT INTO song_highlight_settings (id, style) VALUES (1, ?)
+    ON CONFLICT(id) DO UPDATE SET style = excluded.style`);
   const findTone = db.prepare('SELECT tone FROM service_tones WHERE service_id = ?');
   const removeTone = db.prepare('DELETE FROM service_tones WHERE service_id = ?');
   const updateTone = db.prepare(`
@@ -74,6 +89,19 @@ export function createServiceStore(db) {
     },
     setCountdownSeconds(seconds) {
       saveCountdownSeconds.run(seconds);
+    },
+    // Los botones de partes empiezan apagados hasta que un administrador los active.
+    getSongParts() {
+      return findSongParts.get()?.enabled === 1;
+    },
+    setSongParts(enabled) {
+      saveSongParts.run(Number(enabled));
+    },
+    getSongHighlight() {
+      return parseSongHighlight(findSongHighlight.get()?.style) ?? defaultSongHighlight;
+    },
+    setSongHighlight(highlight) {
+      saveSongHighlight.run(JSON.stringify(highlight));
     },
     // Reconstruye el estado desde SQLite, incluso después de reiniciar el servidor.
     getActive() {

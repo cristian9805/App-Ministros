@@ -149,6 +149,13 @@ export function useLiveService(userId, onSessionChange) {
 
     function receiveSongPart(event) {
       const jump = JSON.parse(event.data)
+      // Con los botones de partes, el salto señala dónde va el equipo y sí es parte del estado.
+      if (jump.row !== undefined) {
+        const { songId, ...part } = jump
+        setSnapshot((previous) => previous?.service?.song?.id === songId
+          ? { ...previous, service: { ...previous.service, part } } : previous)
+        return
+      }
       // Este dispositivo ya se desplazó al tocar el punto.
       if (jump.origin !== deviceId) songPartListeners.current.forEach((listener) => listener(jump))
     }

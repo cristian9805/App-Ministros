@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { dayMinutes, isChatLifetime } from '../../shared/chat-lifetime.js';
 import { maxCountdownSeconds, minCountdownSeconds } from '../../shared/projection-countdown.js';
+import { parseSongHighlight } from '../../shared/song-highlight.js';
 import { eraseAccount, loginKey, revokeAccountSessions } from './auth-store.js';
 import { copyTitle } from './song-sync.js';
 
@@ -226,6 +227,25 @@ function settingsCollection(db) {
         return { countdownSeconds };
       },
     },
+    'partes-de-cancion': {
+      find: db.prepare('SELECT enabled AS songParts FROM song_part_settings WHERE id = 1'),
+      save: db.prepare(`INSERT INTO song_part_settings (id, enabled) VALUES (1, :songParts)
+        ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled`),
+      read({ songParts }) {
+        check(songParts === 0 || songParts === 1);
+        return { songParts };
+      },
+    },
+    'resaltado-de-partes': {
+      find: db.prepare('SELECT style AS songHighlight FROM song_highlight_settings WHERE id = 1'),
+      save: db.prepare(`INSERT INTO song_highlight_settings (id, style) VALUES (1, :songHighlight)
+        ON CONFLICT(id) DO UPDATE SET style = excluded.style`),
+      read({ songHighlight }) {
+        const highlight = parseSongHighlight(songHighlight);
+        check(highlight);
+        return { songHighlight: JSON.stringify(highlight) };
+      },
+    },
     'mensajes-temporales': {
       find: db.prepare('SELECT lifetime_minutes AS lifetimeMinutes FROM chat_settings WHERE id = 1'),
       save: db.prepare(`INSERT INTO chat_settings (id, lifetime_minutes) VALUES (1, :lifetimeMinutes)
@@ -240,7 +260,7 @@ function settingsCollection(db) {
 
   return {
     name: 'ajustes',
-    fields: ['countdownSeconds', 'lifetimeMinutes'],
+    fields: ['countdownSeconds', 'lifetimeMinutes', 'songParts', 'songHighlight'],
     refresh: true,
     list: () => Object.entries(settings).flatMap(([id, { find }]) => {
       const data = find.get();

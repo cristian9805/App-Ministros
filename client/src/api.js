@@ -93,6 +93,16 @@ export function saveCountdownSeconds(seconds) {
   return post('/api/settings/countdown', { seconds })
 }
 
+// Muestra u oculta los botones de partes en la canción proyectada de todo el equipo.
+export function saveSongParts(enabled) {
+  return post('/api/settings/song-parts', { enabled })
+}
+
+// Cambia el parpadeo de la parte señalada. Lleva el estilo del tema oscuro y el del claro.
+export function saveSongHighlight(highlight) {
+  return post('/api/settings/song-highlight', highlight)
+}
+
 // Órdenes del servicio en vivo: start, join, song, countdown, cancel-countdown, tone, capo, reset-song, part y end.
 export function sendAction(action, body, signal) {
   return post(`/api/service/${action}`, body, signal)
@@ -139,6 +149,11 @@ export function previewSong(song, rescan = false) {
 
 export function saveSetlist(setlist) {
   return post('/api/repertoire/setlist', setlist)
+}
+
+// Repertorio de hoy: { songId, included } agrega o quita una canción, y { songIds, revision } guarda el orden.
+export function saveToday(today) {
+  return post('/api/repertoire/today', today)
 }
 
 export function getCalendar(signal) {

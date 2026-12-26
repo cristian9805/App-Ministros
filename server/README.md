@@ -30,7 +30,7 @@ El servidor usa el módulo HTTP y la base SQLite que incluye Node.js 24. Su úni
 | --- | --- |
 | [app.js](src/app.js) | Rutas, validación, permisos y avisos en vivo |
 | [auth-store.js](src/auth-store.js), [session-http.js](src/session-http.js), [login-limiter.js](src/login-limiter.js) | Cuentas, sesiones, cookie y límite de intentos |
-| [service-store.js](src/service-store.js), [repertoire-store.js](src/repertoire-store.js) | Servicio en vivo, canciones y lista del servicio |
+| [service-store.js](src/service-store.js), [repertoire-store.js](src/repertoire-store.js) | Servicio en vivo, canciones, lista del servicio y repertorio de hoy |
 | [calendar-store.js](src/calendar-store.js) | Eventos y portadas |
 | [chat-store.js](src/chat-store.js), [chat-push.js](src/chat-push.js) | Mensajes y notificaciones |
 | [chords.js](src/chords.js) | Lectura, transposición y distribución de acordes |
@@ -66,10 +66,12 @@ En la columna de acceso, **equipo** incluye a los coordinadores y a los músicos
 | `GET /api/session` | Sesión | Datos de la persona y sus permisos. Renueva la cookie |
 | `GET`, `POST /api/profile` | Sesión | Perfil completo. `POST` cambia o quita la foto |
 | `GET /api/members` | Coordinador | Miembros y qué se puede cambiar en cada uno |
-| `POST /api/members/update` | Coordinador | Cambia juntos el rol, el servicio musical y la contraseña. Un coordinador solo puede cambiar el rol |
-| `POST /api/members/access` | Coordinador | Cambia solo el rol |
+| `POST /api/members/update` | Administrador | Cambia juntos el rol, el servicio musical y la contraseña |
+| `POST /api/members/access` | Administrador | Cambia solo el rol |
 | `POST /api/members/position`, `/password`, `/delete` | Administrador | Cambia el servicio musical, la contraseña o elimina la cuenta |
 | `POST /api/settings/countdown` | Administrador | Duración de la cuenta regresiva |
+| `POST /api/settings/song-parts` | Administrador | Activa o desactiva los botones de partes con `enabled` |
+| `POST /api/settings/song-highlight` | Administrador | Cambia el parpadeo de la parte señalada. `dark` y `light` llevan `color`, `intensity`, `blinks` y `speed` |
 
 ### Servicio en vivo
 
@@ -81,7 +83,7 @@ En la columna de acceso, **equipo** incluye a los coordinadores y a los músicos
 | `POST /api/service/song` | Coordinador | Proyecta una canción de la lista |
 | `POST /api/service/countdown`, `/cancel-countdown` | Coordinador | Programa la próxima canción o cancela el envío |
 | `POST /api/service/tone`, `/capo`, `/reset-song` | Coordinador | Ajustes en vivo de la canción en pantalla |
-| `POST /api/service/part` | Coordinador | Lleva a los demás dispositivos a una parte del popurrí en pantalla. `part` es su posición desde 0 y `origin` identifica al dispositivo que envía. No se guarda |
+| `POST /api/service/part` | Coordinador | Lleva a los demás dispositivos a una parte del popurrí en pantalla. `part` es su posición desde 0 y `origin` identifica al dispositivo que envía. No se guarda. Con los botones de partes activos recibe `row`, la fila de la hoja donde empieza la parte. Esa parte queda señalada en memoria hasta cambiar o editar la canción |
 | `GET /api/service/songs/:id` | Equipo | Canción de la lista. Admite `capo` y `tone` para una vista personal |
 
 Excepto `start`, las órdenes incluyen `serviceId`, para que una pestaña antigua no cambie el servicio siguiente.
@@ -93,9 +95,10 @@ Excepto `start`, las órdenes incluyen `serviceId`, para que una pestaña antigu
 | `POST /api/repertoire/import?format=` | Coordinador | Lee un archivo `docx`, `pdf`, `png` o `jpg` de hasta 10 MB y devuelve un borrador. No guarda |
 | `POST /api/repertoire/preview` | Coordinador | Vista previa. Con `rescan` vuelve a buscar los acordes |
 | `POST /api/repertoire/imports/:id` | Coordinador | Guarda una canción nueva y la añade a la lista. Repetir el mismo `id` no la duplica |
-| `GET`, `POST /api/repertoire/songs/:id` | Coordinador | Lee o edita una canción |
+| `GET`, `POST /api/repertoire/songs/:id` | Coordinador | Lee o edita una canción. `pad` es la nota del pad de fondo, o vacío para proponerla. Si no llega, se conserva |
 | `POST /api/repertoire/songs/:id/delete` | Coordinador | Elimina una canción del repertorio |
 | `POST /api/repertoire/setlist` | Coordinador | Guarda el orden de la lista del servicio |
+| `POST /api/repertoire/today` | Coordinador | Repertorio de hoy. Con `songId` e `included` agrega o quita una canción de la lista del servicio. Con `songIds` y `revision` guarda el orden completo |
 
 ### Calendario
 
@@ -129,7 +132,7 @@ Excepto `start`, las órdenes incluyen `serviceId`, para que una pestaña antigu
 | `chat` | Número del último mensaje recibido |
 | `chat-change` | Se editó, ocultó, eliminó o venció un mensaje. La app vuelve a leer los que muestra |
 | `chat-history` | Último mensaje oculto al vaciar el chat |
-| `song-part` | El coordinador tocó el punto de una parte del popurrí. La app se desplaza a ella, salvo en el dispositivo que lo envió |
+| `song-part` | El coordinador tocó una parte de la canción. La app se desplaza a ella, salvo en el dispositivo que lo envió. Con `row`, también la resalta, y el estado del servicio la repite en `part` |
 | `calendar` | Cambiaron los eventos. La app los vuelve a consultar |
 
 ## Base de datos
@@ -141,11 +144,13 @@ Cada módulo crea sus tablas al abrir la app y añade las columnas que falten en
 | `accounts`, `invited_members` | auth-store.js | `usuarios` |
 | `sessions` | auth-store.js | No |
 | `repertoire` | repertoire-store.js | `canciones` |
-| `service_setlist` | repertoire-store.js | `listas` |
+| `service_setlist`, `today_setlist` | repertoire-store.js | `listas/servicio` y `listas/hoy` |
 | `calendar_events` | calendar-store.js | `eventos` |
 | `group_chat_messages` | chat-store.js | `mensajes` |
 | `group_chat_hidden_messages`, `group_chat_history` | chat-store.js | Dentro de `mensajes` y `usuarios` |
 | `projection_settings` | service-store.js | `ajustes/general` |
+| `song_part_settings` | service-store.js | `ajustes/partes-de-cancion` |
+| `song_highlight_settings` | service-store.js | `ajustes/resaltado-de-partes` |
 | `chat_settings` | chat-store.js | `ajustes/mensajes-temporales` |
 | `services`, `service_attendance`, `service_tones` | service-store.js | No |
 | `chat_push_identity`, `chat_push_devices` | chat-push.js | No |

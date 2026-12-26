@@ -1,0 +1,44 @@
+/* Ventanita de YouTube sobre la canción proyectada. */
+
+.video-window {
+  --video-width: 15rem;
+  --video-height: calc(var(--video-width) * 9 / 16 + 44px);
+  --video-left: max(.5rem, env(safe-area-inset-left, 0px));
+  --video-right: max(.5rem, env(safe-area-inset-right, 0px));
+  /* Fuera de la pantalla completa queda encima de la barra inferior. */
+  --video-bottom: calc(4.9rem + env(safe-area-inset-bottom, 0px));
+  position: fixed;
+  z-index: 4;
+  left: clamp(var(--video-left), var(--video-x, 100%), 100% - var(--video-width) - var(--video-right));
+  top: clamp(max(.5rem, env(safe-area-inset-top, 0px)), var(--video-y, 100%), 100% - var(--video-height) - var(--video-bottom));
+  width: var(--video-width);
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--surface-raised);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--border), 0 8px 26px var(--scrim);
+}
+.expandable-sheet:is(:fullscreen, .song-sheet-expanded) .video-window { --video-bottom: max(.5rem, env(safe-area-inset-bottom, 0px)); }
+.video-window-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 44px;
+  color: var(--muted);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+.video-window-bar:active { cursor: grabbing; }
+.video-window-bar .icon-button { background: transparent; color: var(--text); }
+.video-window-bar .icon-button:hover { background: var(--surface-hover); }
+.video-window iframe { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; background: #000; }
+
+/* En horizontal deja libre la pestaña de la lista, que ocupa el centro del borde derecho. */
+@media (max-height: 440px) {
+  .expandable-sheet .video-window { --video-width: 13rem; --video-right: calc(3.6rem + env(safe-area-inset-right, 0px)); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .video-window { animation: stretch-enter 320ms ease-out; }
+}

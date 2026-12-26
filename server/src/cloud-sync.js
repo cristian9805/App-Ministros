@@ -18,6 +18,7 @@ const resetPath = 'sistema/reinicio';
 //
 // Cada colección define:
 //   name, fields     nombre en Firestore y campos que se comparan
+//   optional         campos añadidos después. Solo se comparan si tienen valor, así lo ya sincronizado no se sube otra vez
 //   list, get        contenido local
 //   read             valida un documento de la nube o lanza un error
 //   merge            resuelve un documento que cambió en los dos lugares
@@ -73,8 +74,10 @@ export function createCloudSync(db, { cloud, collections, storage, resetRequest,
   }
   for (const { name, refresh } of collections) if (!refresh) cursors.set(name, readState.get(`cursor/${name}`)?.value);
 
-  const digest = ({ fields }, data) =>
-    createHash('sha256').update(JSON.stringify(fields.map((field) => data[field]))).digest('base64url');
+  const digest = ({ fields, optional = [] }, data) => createHash('sha256').update(JSON.stringify([
+    ...fields.map((field) => data[field]),
+    ...optional.filter((field) => data[field]).map((field) => ({ [field]: data[field] })),
+  ])).digest('base64url');
 
   function transaction(write) {
     db.exec('BEGIN IMMEDIATE');

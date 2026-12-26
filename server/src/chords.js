@@ -3,23 +3,22 @@
 // - Sin él, cada acorde va entre corchetes delante de su sílaba, como «[Am]Santo».
 // Una nota ocupa la columna start y length caracteres. chord es el acorde en cifrado, sin transponer.
 
+import { instrumentWords as instruments, sectionNames } from '../../shared/section-names.js';
+import { replaceWrittenPad, songPad, writtenPad } from '../../shared/song-pad.js';
+
 // Tonos que se aceptan al guardar. sharps, majorKeys y minorKeys dan el nombre de cada semitono.
 const toneNames = ['C', 'C#', 'Db', 'D', 'D#', 'Eb', 'E', 'F', 'F#', 'Gb', 'G', 'G#', 'Ab', 'A', 'A#', 'Bb', 'B'];
 const sharps = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const majorKeys = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 const minorKeys = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'G#', 'A', 'Bb', 'B'];
 const natural = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
-const chordPattern = /^([A-G](?:#|b)?)([0-9a-zA-Z+#b°øΔ(),-]*)(?:\/([A-G](?:#|b)?))?$/u;
-const qualityPattern = /^(?:(?:maj|min|dim|aug|sus|add|omit|no|m|M|°|ø|Δ|[0-9+#b(),-]))*$/u;
+// Una barra seguida de un número separa tensiones, como en «E7(4/9)» y «A6/9». Seguida de una nota, indica el bajo.
+const chordPattern = /^([A-G](?:#|b)?)((?:[0-9a-zA-Z+#b°ºøΔ(),-]|\/(?=(?:[#b+-]|maj|add|sus|omit|no|M)?\d))*)(?:\/([A-G](?:#|b)?))?$/u;
+const qualityPattern = /^(?:(?:maj|min|dim|aug|sus|add|omit|no|m|M|°|º|ø|Δ|[0-9+#b(),/-]))*$/u;
+// Tensiones entre paréntesis pegadas al acorde: «(4/9)», «(5-)», «(add9)», «(maj7)». «(x2)» es una repetición.
+const tensions = /[^\s()]+(?:\((?:maj|min|dim|aug|sus|add|omit|no|m|M|[0-9+#b\u266f\u266d,/-])*\d[+#b\u266f\u266d-]?\)[^\s()]*)*/gu;
 const spanishNotes = { do: 'C', re: 'D', mi: 'E', fa: 'F', sol: 'G', la: 'A', si: 'B' };
-const chorus = '(?:coro|estribillo|refr[aá]n|refr[aã]o|chorus)';
-// Nombre con el que se guarda cada sección al importar. Cifra Club escribe «Estribillo» donde el grupo usa «Coro».
-const sectionNames = [
-  ['intro(?:ducci[oó]n)?', 'Intro'], ['pre[ -]?' + chorus, 'Pre-Coro'], [chorus, 'Coro'],
-  ['vers[oe]', 'Verso'], ['estrofa', 'Estrofa'], ['puente|bridge', 'Puente'], ['interludio|interlude', 'Interludio'],
-  ['instrumental', 'Instrumental'], ['solo', 'Solo'], ['final', 'Final'], ['outro', 'Outro'],
-  ['primera parte', 'Primera Parte'], ['segunda parte', 'Segunda Parte'], ['tercera parte', 'Tercera Parte'],
-].map(([words, name]) => ({ words, name, exact: new RegExp('^(?:' + words + ')$', 'iu') }));
+const sectionPatterns = sectionNames.map(({ words, name }) => ({ name, exact: new RegExp('^(?:' + words + ')$', 'iu') }));
 const sectionWords = '(?:' + sectionNames.map(({ words }) => words).join('|') + ')';
 const sectionLabel = sectionWords + '(?:\\s+\\d+)?';
 // Tras el nombre puede haber un número o una repetición, como «Coro 2:» o «Coro (x2)».
@@ -37,7 +36,6 @@ const trailingCue = /\s\(?(?:(?:primera|segunda|tercera|cuarta|[uú]ltima|\d+(?:
 // Quien escribe la hoja puede usar cualquier etiqueta, incluso con erratas: «GUITARRA Am-G», «INTRUMENTAL C G Am».
 // Entre sus palabras puede haber un enlace corto, como en «Solo de Guitarra 2: A# C/E».
 const freeLabel = /^\s*\(?\p{L}{3,}(?:\s+(?:(?:de|del|en|con|y|la|el)\s+){0,2}\p{L}{3,}){0,2}(?:\s+\d+)?\)?(?:\s*:\s*|\s+)(?=[A-G(])/u;
-const instruments = '(?:guitarra|piano|teclado|bajo|bater[ií]a|viol[ií]n|saxo|trompeta)';
 const instrumentLabel = new RegExp('^\\s*\\(?' + instruments + '\\b', 'iu');
 // El nombre también puede ir al final: «(C# D# Fm Cm) Instrumental».
 const trailingLabel = new RegExp('(?<=[\\s)])[(\\[]?(?:' + sectionLabel + '|' + instruments + ')[)\\]]?\\s*:?\\s*$', 'iu');
@@ -110,14 +108,16 @@ function wordCue(text) {
   return cue && !cue[1].trim().split(/[\s-]+/u).some((word) => isChord(normalizeNoteNotation(word))) ? cue : null;
 }
 
-// Unifica el nombre de la sección en una línea importada: «[Estribillo]» pasa a «[Coro]» y «PRE CORO» a «Pre-Coro».
+// Unifica el nombre de la sección en una línea importada, pegada o escrita: «[Estribillo]» pasa a «[Coro]» y «PRE CORO» a «Pre-Coro».
 // Lo que sigue en la misma línea conserva su columna, y la letra que menciona esas palabras no cambia.
 export function normalizeSectionLabels(line) {
+  // Un acorde entre corchetes ya va pegado a su sílaba y no depende de la columna.
+  const inline = Array.from(line.matchAll(/\[([^[\]]+)\]/gu)).some(([, value]) => isChord(normalizeNoteNotation(value.trim())));
   const rename = (label, indent, open, words, end, gap, offset, whole) => {
-    const { name } = sectionNames.find(({ exact }) => exact.test(words));
+    const { name } = sectionPatterns.find(({ exact }) => exact.test(words));
     // Una repetición como «(x2)» no ocupa una columna de la letra ni de los acordes.
     const followed = /[^\s\d().:x×]/iu.test(whole.slice(offset + label.length));
-    const space = followed && gap ? ' '.repeat(Math.max(1, gap.length + words.length - name.length)) : gap;
+    const space = followed && gap && !inline ? ' '.repeat(Math.max(1, gap.length + words.length - name.length)) : gap;
     return indent + open + name + end + space;
   };
   let result = line.replace(bracketedLabel, rename);
@@ -125,7 +125,10 @@ export function normalizeSectionLabels(line) {
     : isChordRow(result) ? result.replace(progressionLabel, rename) : result;
   // «(Repetir estribillo)» y «Último estribillo» son indicaciones, no letra.
   const cue = /^\s*(?:\([^()]*\)|\[[^[\]]*\]|\S+(?:\s+\S+){0,2})\s*$/u.test(result);
-  return cue ? result.replace(/(?<!\p{L})(pre[ -]?)?estribillo(?!\p{L})/giu, (_, pre) => pre ? 'Pre-Coro' : 'Coro') : result;
+  if (!cue) return result;
+  result = result.replace(/(?<!\p{L})(pr[eé] ?-? ?)?(?:estribillo|refr[aã]o)(?!\p{L})/giu, (_, pre) => pre ? 'Pre-Coro' : 'Coro');
+  // «Ponte» también es una palabra de la letra, como en «Ponte de pie». Dentro de una indicación solo cambia entre corchetes.
+  return result.replace(/\[[^[\]]*\]/gu, (label) => label.replace(/(?<!\p{L})ponte(?!\p{L})/giu, 'Puente'));
 }
 
 // Separador de un popurrí. Los dos puntos son opcionales: «[Canción 1]: Título», «[Canción 1:] Título» o «[Canción 1] Título».
@@ -168,9 +171,9 @@ function readProgression(line, repairOcr, labelLength = 0) {
   const named = trailingLabel.exec(line.slice(offset));
   const cue = trailingCue.exec(line.slice(offset)) ?? wordCue(line.slice(offset)) ?? named;
   const tokens = line.slice(offset, cue ? offset + cue.index : undefined)
-    .replace(/\/+(?:[xX\u00d7]\d+|\d+[xX\u00d7])(?=\s|[),.;:]|$)|-{2,}|-+(?=[A-G\s)]|$)|[\u2013\u2014]|\.{2,}|\u2026|(?<!\S)\d+ +[xX\u00d7](?=\s*$)|(?<!N)\.(?=\p{L})/gu,
+    .replace(/\/+(?:[xX\u00d7]\d+|\d+[xX\u00d7])(?=\s|[),.;:]|$)|-{2,}|-+(?=[A-G\s]|$)|(?<!\([0-9+#b,/-]*)-+(?=\))|[\u2013\u2014]|\.{2,}|\u2026|(?<!\S)\d+ +[xX\u00d7](?=\s*$)|(?<!N)\.(?=\p{L})/gu,
       (separator) => ' '.repeat(separator.length))
-    .matchAll(/[^\s()]+(?:\([0-9+#b,-]+\)(?:\/[A-G][#b\u266f\u266d]?)?)?/gu);
+    .matchAll(tensions);
   for (const token of tokens) {
     if (/^(?:[x×]\d+|\d+[x×]|[|/:%.,;()]+|-|\[\?\])$/iu.test(token[0])) continue;
     const notation = token[0];
@@ -369,13 +372,15 @@ export function parseAlignedChart(source) {
   return [...parseAlignedRows(left.flat()), ...parseAlignedRows(right?.flat() ?? [])];
 }
 
-// Vuelve a buscar acordes en el texto del editor. Si los hay, lo guarda en el formato de columnas.
+// Vuelve a buscar acordes en el texto del editor y unifica los nombres de sección. Si hay acordes, usa el formato de columnas.
 export function rescanSongSource(source, { preserveInline = false } = {}) {
   const aligned = source.startsWith(alignedHeader);
-  const lines = (aligned ? source.slice(alignedHeader.length) : source).split(/\r\n?|\n/u).map(expandTabs);
+  const lines = (aligned ? source.slice(alignedHeader.length) : source).split(/\r\n?|\n/u)
+    .map((line) => normalizeSectionLabels(expandTabs(line)));
+  const plain = () => source.split(/(\r\n?|\n)/u).map(normalizeSectionLabels).join('');
   if (preserveInline) {
     // Las filas añadidas activan el formato de columnas. Los acordes entre corchetes se conservan.
-    return aligned || lines.some((line) => alignedRow(line).length) ? alignedHeader + lines.join('\n') : source;
+    return aligned || lines.some((line) => alignedRow(line).length) ? alignedHeader + lines.join('\n') : plain();
   }
   let hasChords = false;
   const rescanned = lines.flatMap((line) => {
@@ -391,7 +396,7 @@ export function rescanSongSource(source, { preserveInline = false } = {}) {
     }
     return [chordLine, lyricRow.text];
   });
-  return aligned || hasChords ? alignedHeader + rescanned.join('\n') : source;
+  return aligned || hasChords ? alignedHeader + rescanned.join('\n') : plain();
 }
 
 // La línea solo contiene acordes, sin etiquetas ni separadores.
@@ -723,6 +728,11 @@ export function arrangeSong(song, targetTone = song.tone, capo = song.capo ?? 0,
   // La partitura se transpone a la forma que se toca.
   const difference = (semitone(shapeTone) - semitone(song.tone) + 12) % 12;
   const suffix = song.mode === 'minor' ? 'm' : '';
+  // El pad acompaña al tono que suena, no a la forma que se toca con el capo.
+  const pad = sharps[(semitone(songPad(song)) + semitone(targetTone) - semitone(song.tone) + 12) % 12];
+  const written = writtenPad(song.source);
+  // Un renglón como «PAD en Ab» queda como se escribió mientras indique la nota que suena.
+  const showPad = (text) => written && semitone(written) !== semitone(pad) ? replaceWrittenPad(text, pad) : text;
 
   function transpose(note) {
     // Presenta los bemoles como sostenidos aunque el tono y el capo no desplacen la canción.
@@ -751,10 +761,12 @@ export function arrangeSong(song, targetTone = song.tone, capo = song.capo ?? 0,
     // Las etiquetas visibles usan sostenidos junto con el sufijo de modo.
     toneLabel: sharps[semitone(targetTone)] + suffix,
     shapeToneLabel: sharps[semitone(shapeTone)] + suffix,
+    padLabel: pad,
   };
   if (song.source.startsWith(alignedHeader)) {
     // Un acorde transpuesto puede cambiar de largo. Los espacios se ajustan para que los siguientes no se muevan.
-    const arrangeRow = ({ text, notes, heading, songPart }) => {
+    const arrangeRow = ({ text: line, notes, heading, songPart }) => {
+      const text = notes.length ? line : showPad(line);
       const parts = [];
       let offset = 0;
       let columns = 0;
@@ -813,7 +825,7 @@ export function arrangeSong(song, targetTone = song.tone, capo = song.capo ?? 0,
     sections: parseChart(song.source).map(({ name, lines, songPart }) => ({
       name,
       ...(songPart && { songPart }),
-      lines: lines.map((line) => line.map(({ lyric, chord }) => ({ lyric, chord: transposeChord(chord) }))),
+      lines: lines.map((line) => line.map(({ lyric, chord }) => ({ lyric: line.length > 1 || chord ? lyric : showPad(lyric), chord: transposeChord(chord) }))),
     })),
   };
 }
